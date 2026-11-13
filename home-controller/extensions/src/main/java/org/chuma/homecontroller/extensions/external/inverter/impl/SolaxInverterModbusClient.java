@@ -29,7 +29,8 @@ public class SolaxInverterModbusClient {
     private static final int ARM_VERSION_MAJOR_REGISTER = 0x0080;
     private static final int ARM_VERSION_MINOR_REGISTER = 0x0083;
     private final String host;
-    private final Set<Integer> reportedUnknownRunModes = ConcurrentHashMap.newKeySet();
+    // "<register>:<code>" of unknown enum codes already logged
+    private final Set<String> reportedUnknownCodes = ConcurrentHashMap.newKeySet();
     private volatile ModbusClient client;
     // the VPP status register is polled only once the firmware is known to have it
     private volatile boolean vppStatusPolled;
@@ -104,6 +105,12 @@ public class SolaxInverterModbusClient {
         }
     }
 
+    private void reportUnknownCode(String register, int code) {
+        if (reportedUnknownCodes.add(register + ":" + code)) {
+            log.warn("Unknown inverter {} {}", register, code);
+        }
+    }
+
     /**
      * Reads 2 registers wide int from the specified and following registers.
      */
@@ -138,12 +145,18 @@ public class SolaxInverterModbusClient {
 
     public synchronized void setBatteryMode(InverterState.BatteryMode value) {
         log.info("setBatteryMode({})", value);
-        client.writeSingleRegisterValue(0x001F, value.ordinal());
+        if (value == InverterState.BatteryMode.Unknown) {
+            throw new IllegalArgumentException("Unknown work mode cannot be written");
+        }
+        client.writeSingleRegisterValue(0x001F, value.getCode());
     }
 
     public synchronized void setManualMode(InverterState.ManualMode value) {
         log.info("setManualMode({})", value);
-        client.writeSingleRegisterValue(0x0020, value.ordinal());
+        if (value == InverterState.ManualMode.Unknown) {
+            throw new IllegalArgumentException("Unknown manual mode cannot be written");
+        }
+        client.writeSingleRegisterValue(0x0020, value.getCode());
     }
 
     /**
@@ -211,8 +224,8 @@ public class SolaxInverterModbusClient {
         public Mode getMode() {
             int code = client.input.getUnsignedInt(0x0009);
             Mode mode = Mode.fromCode(code);
-            if (mode == Mode.Unknown && reportedUnknownRunModes.add(code)) {
-                log.warn("Unknown inverter run mode {}", code);
+            if (mode == Mode.Unknown) {
+                reportUnknownCode("run mode", code);
             }
             return mode;
         }
@@ -224,12 +237,22 @@ public class SolaxInverterModbusClient {
 
         @Override
         public BatteryMode getBatteryMode() {
-            return BatteryMode.values()[client.holding.getUnsignedInt(0x008B)];
+            int code = client.holding.getUnsignedInt(0x008B);
+            BatteryMode mode = BatteryMode.fromCode(code);
+            if (mode == BatteryMode.Unknown) {
+                reportUnknownCode("work mode", code);
+            }
+            return mode;
         }
 
         @Override
         public ManualMode getManualMode() {
-            return ManualMode.values()[client.holding.getUnsignedInt(0x008C)];
+            int code = client.holding.getUnsignedInt(0x008C);
+            ManualMode mode = ManualMode.fromCode(code);
+            if (mode == ManualMode.Unknown) {
+                reportUnknownCode("manual mode", code);
+            }
+            return mode;
         }
 
         @Override

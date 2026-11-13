@@ -57,6 +57,23 @@ Side notes:
   wrote `setInverterOn(true)` every 15 minutes while the inverter was `Idle` (see Ownership below). The
   inverter stayed `Idle` for 7–12 h, so these writes do not wake it.
 
+### Findings of the VPP experiment (006)
+
+Added 2026-11-13. `006-inverter-control-via-vpp.md` moves the temporary battery modes onto the VPP
+interface, and this planner is to be reworked on top of it. Its experiment (night of 2026-11-11, ARM
+1.54 / DSP 1.56, details in `doc/inverter/solax_vpp_protocol.md`, "Verified on the home inverter") found
+two things that this design does not cover yet:
+
+- **`VPPExitIdleEn` is disabled.** Holding 0x00B4 reads 0; it is written at 0x00F4 ★ (stored in EEPROM).
+  Whether a VPP command sent while the inverter is `Idle` wakes it, with the flag enabled or not, is not
+  measured. Until it is, the wake lead above (ManualMode=ForceCharge + SolarChargerUseMode=Manual, or a
+  lowered min SoC) is the only measured way out of `Idle`.
+- **VPP modes 5–7 take three registers,** as in SolaX's tables: mode number at 0xA0, `ExecDuration` at
+  0xA1, `NextMotion` at 0xA2. SolaX's own examples write the duration to 0xA3 and the next motion to 0xA4,
+  which are the mode 4 offsets, and are wrong: mode 7 with 60 s at 0xA1 ended after about 75 s. Mode 7
+  (Self-Consume Charge Only) held the battery at 0 W with the house running from the grid while the
+  inverter stayed awake, which is the behavior `HOLD` needs; it was measured at night only.
+
 ## Design
 
 ### Slot states
@@ -230,6 +247,10 @@ Without the evening discharge it is 5 kWh (~1:02 h of charging); with SoC down t
   protocol V3.33; firmware support unknown. Caution: in the single-register write table 0x007C is
   `PowerFactor_Curve_PfLockInPoint` ★; the Remote Power Control block is a separate write-multiple map.
   Never probe it with `writeSingleRegisterValue`.
+  - 2026-11-13: firmware support is known now. The home inverter (ARM 1.54) accepts the newer VPP block
+    at 0x00A0 (needs ARM ≥ 1.45), and the client writes it (`vppPvBattery`, `vppDisable`), see 006 and
+    the findings above. Mode 9 (PV & battery to a target SoC) is the VPP counterpart of SOCTarget and is
+    not measured.
 
 ## Open points
 

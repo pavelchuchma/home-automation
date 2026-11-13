@@ -175,21 +175,72 @@ public interface InverterState {
         }
     }
 
+    /**
+     * Stored work mode. Codes match the Solax SolarChargerUseMode register (write 0x001F, read 0x008B).
+     */
     enum BatteryMode {
-        SelfUse,
-        FeedInPriority,
-        BackUp,
-        Manual
+        SelfUse(0),
+        FeedInPriority(1),
+        BackUp(2),
+        Manual(3),
+        PeakShaving(4),
+        TOU(5),
+        /**
+         * A work mode code this enum does not know; never written.
+         */
+        Unknown(-1);
+
+        private final int code;
+
+        BatteryMode(int code) {
+            this.code = code;
+        }
+
+        public int getCode() {
+            return code;
+        }
+
+        public static BatteryMode fromCode(int code) {
+            for (BatteryMode mode : values()) {
+                if (mode.code == code) {
+                    return mode;
+                }
+            }
+            return Unknown;
+        }
     }
 
     /**
      * Behavior of the inverter while {@link BatteryMode#Manual} is active.
-     * Ordinals match the Solax ManualMode register (write 0x0020, read 0x008C).
+     * Codes match the Solax ManualMode register (write 0x0020, read 0x008C).
      */
     enum ManualMode {
-        Stop,
-        ForceCharge,
-        ForceDischarge
+        Stop(0),
+        ForceCharge(1),
+        ForceDischarge(2),
+        /**
+         * A manual mode code this enum does not know; never written.
+         */
+        Unknown(-1);
+
+        private final int code;
+
+        ManualMode(int code) {
+            this.code = code;
+        }
+
+        public int getCode() {
+            return code;
+        }
+
+        public static ManualMode fromCode(int code) {
+            for (ManualMode mode : values()) {
+                if (mode.code == code) {
+                    return mode;
+                }
+            }
+            return Unknown;
+        }
     }
 
     enum PgridBias {

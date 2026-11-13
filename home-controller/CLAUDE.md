@@ -37,6 +37,11 @@ Other notable directories:
   (RAM-side control without EEPROM writes): new 0x00A0 and legacy 0x007C
   blocks (FC 0x10 only), modes 0–12, duration / timeout / next-motion rules,
   firmware requirement, and the inconsistencies in SolaX's own document.
+- `doc/inverter.md` — how the controller drives the inverter: stored settings
+  vs. VPP modes, the firmware gate, which feature holds the battery
+  (`VppBatteryControl` owner, refusals, the 180 s duration as failsafe), force
+  discharge and its SoC floor, the 15-minute features, and the inverter log
+  lines. Read it before adding a feature that writes to the inverter.
 - `doc/recuperation/futura_modbus_tcp.md` — Jablotron Futura (recuperation
   unit) Modbus TCP register map: input and holding registers, bit tables, the
   single-socket limit, and which registers `FuturaController` already polls.

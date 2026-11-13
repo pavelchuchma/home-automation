@@ -386,8 +386,12 @@ re-issued within 10 minutes and always ended with mode 0.
 5. Metrics, `InverterHandler` status and `doc/metrics.md`. Done (2026-11-12): `battery_owner` in the
    metrics and Grafana, the owner and the refusal reason in the status and the dialog. Not seen in a
    browser, dashboard not pushed.
-6. Inverter documentation section on VPP ownership (new `doc/inverter.md` or similar), referenced from
+6. ✅ Inverter documentation section on VPP ownership (new `doc/inverter.md` or similar), referenced from
    `CLAUDE.md`.
+   - 2026-11-13: done as `doc/inverter.md`, a general inverter page rather than one section: classes,
+     stored settings vs. VPP, firmware gate, owner and refusals, failsafe, force discharge, the
+     15-minute features, status and metrics, log lines, tests. Referenced from `CLAUDE.md`. The
+     negative price case is described as it is today; the page needs an update with step 4.
 7. Manual verification by the owner on the real inverter.
 
 ## Current state (2026-11-12)
@@ -427,6 +431,9 @@ Next:
   against the inverter. Closes finding 8 of 007.
 - 2026-11-13: the code review (007) is closed: findings 8 and 11 fixed, the other nine decided
   otherwise, see there.
+- 2026-11-13: step 6 done (`doc/inverter.md`); the work and manual mode getters no longer throw on
+  an unknown code; 005 has the two findings of the experiment. Left: the day part of the experiment
+  (step 7 there), then step 4, and step 7 of this plan.
 
 Loose ends:
 
@@ -435,13 +442,19 @@ Loose ends:
 - The UI changes (icon on the inverter item, the "Remote control", "Battery held by" and
   "<feature> cannot run" rows in the dialog, the settings hidden without export) were not seen in a
   browser.
-- `SolaxInverterModbusClient.State.getBatteryMode()` and `getManualMode()` index the enum by the register
+- ✅ `SolaxInverterModbusClient.State.getBatteryMode()` and `getManualMode()` index the enum by the register
   value; a work mode code above 3 (PeakShaving, TOU) would throw. `getMode()` was fixed the same way in
   this work.
+  - 2026-11-13: fixed. Both map the register by code (`BatteryMode.fromCode`, `ManualMode.fromCode`),
+    `BatteryMode` has `PeakShaving` and `TOU` from the spec, and any other code is `Unknown` with one
+    warning in the log. `setBatteryMode` / `setManualMode` write the code, not the ordinal, and refuse
+    `Unknown`. Tested in `InverterStateModeTest`.
 - The firmware gate checks the ARM version only, not the inverter model. The model of the inverter in
   the second deployment is not known.
-- 005 does not have two findings of the experiment yet: `VPPExitIdleEn` is disabled, and VPP modes 5–7
+- ✅ 005 does not have two findings of the experiment yet: `VPPExitIdleEn` is disabled, and VPP modes 5–7
   take the duration at 0x00A1 as in SolaX's tables.
+  - 2026-11-13: added to 005 as "Findings of the VPP experiment (006)", with a status line on the
+    Remote Power Control alternative there.
 - The application log on the Pi from the experiment night (2026-11-11 23:35 to 2026-11-12 00:23) was
   not read. The version running then could not map the run mode 20.
 - In `SolaxVppExperimentTest`, `testStep9ChargeOnlyExampleLayout` was left out on purpose (the table
