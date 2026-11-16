@@ -78,6 +78,12 @@ Other notable directories:
   Aladin) by `downloadForecast.sh`, monthly archiving by `archiveForecast.sh`
   (both in `RaspberryPI/usr/local/bin/homeAutomation/` at the repo root), the
   cron entries, and the file formats.
+- `../tablet/` (repo root, outside this module) — the living-room wall tablet
+  (Galaxy Tab A, non-rooted Android 11) driven from this app through the
+  FreeKiosk REST API: screen on/off by presence and sleep, full-screen web
+  pages (photos, door bell, console), on-wall detection by connected power.
+  Nothing implemented yet; start with `tablet/README.md`, then the test plan in
+  `tablet/doc/integration-design.md`.
 - `out`, `*/out` — compiled outputs; treat as generated. Never edit or place
   source files here.
 

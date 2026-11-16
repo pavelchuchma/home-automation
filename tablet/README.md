@@ -1,0 +1,56 @@
+# Wall tablet
+
+A tablet mounted on the living-room wall serves as the home-automation display.
+When taken off the wall it must stay usable as an ordinary tablet with normal apps.
+The home-controller app on the Pi drives it over the local network.
+
+## Status (2026-11-16)
+
+- ✅ **Decision: FreeKiosk** (free, open source), a kiosk browser controlled over its REST
+  API. Chosen by the owner on 2026-11-16 after the tests below. The alternatives looked at
+  were dropped: Fully Kiosk Browser (paid), WallPanel (no screen off), and Termux with an
+  automation app.
+- ✅ FreeKiosk 2.0.0 installed on the tablet; first impression: usable.
+- ✅ Its REST API answers from the LAN (read-only status calls).
+- ✅ Real screen off and on over the API work once FreeKiosk is a Device Admin.
+- ✅ Loading a page over the API works.
+- ❌ Bringing FreeKiosk back to the foreground from another app: not needed (owner's
+  decision). home-controller leaves the tablet alone while another app is in front; whoever
+  hangs it back on the wall starts FreeKiosk by hand.
+- ✅ Setting the media volume over the API works.
+- ✅ Playing a sound from a URL over the API works.
+- ✅ Text to speech works in Czech; the pronunciation is poor, which is not a blocker.
+- ⬜ No code in home-controller yet.
+
+Next step: the rest of the hands-on test in
+[doc/integration-design.md](doc/integration-design.md#test-plan). Write the integration
+only after that test passes.
+
+## Use case
+
+| Situation | Tablet |
+| --- | --- |
+| Nobody home, or everybody asleep | screen off |
+| Normal operation, somebody nearby (PIR sensors) | screen on, full-screen web app |
+
+The full-screen web content is one of:
+
+- photo slideshow
+- door bell / door intercom (camera view)
+- home-automation console
+
+## Device
+
+- Samsung Galaxy Tab A 10.1 (2019), **SM-T510**
+- Android 11 (One UI 3.1), the last update for this model
+- **Not rooted**
+- No fingerprint reader
+- Samsung "Protect battery" (charge limit 85 %) is **on**
+
+## Documents
+
+- [doc/freekiosk.md](doc/freekiosk.md): FreeKiosk modes and privileges, REST API, test
+  results from the tablet, limitations, and setup on the tablet.
+- [doc/integration-design.md](doc/integration-design.md): how home-controller should
+  drive the tablet (state logic, on-wall detection, door bell override), battery care,
+  risks, open questions and the test plan.
