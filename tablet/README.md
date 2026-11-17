@@ -22,7 +22,8 @@ The home-controller app on the Pi drives it over the local network.
 - ✅ Text to speech works in Czech; the pronunciation is poor, which is not a blocker.
 - ⏳ Waking after hours of screen off (2026-11-17): one run failed after 6 h 24 min (the
   FreeKiosk process was gone), the next one woke after 9 h 45 min, but only after most of
-  a minute of repeated requests. Not reliable yet.
+  a minute of repeated requests. A third run woke after about 11 h within a few seconds.
+  Two out of three; not reliable yet.
 - ⬜ No code in home-controller yet.
 
 Next step: the rest of the hands-on test in
@@ -49,6 +50,18 @@ The full-screen web content is one of:
 - **Not rooted**
 - No fingerprint reader
 - Samsung "Protect battery" (charge limit 85 %) is **on**
+
+## Scripts
+
+`scripts/` holds Python 3 scripts (standard library only) that drive the tablet through
+the FreeKiosk REST API. Copy `scripts/tablet.example.ini` to `scripts/tablet.local.ini`
+(git-ignored) and fill in the tablet address, the API key and the default page.
+
+- `show_page.py [url]`: wakes the screen and loads the page, or reloads it when it is
+  already shown.
+- `screen_off.py`: turns the screen off and checks that it reports off.
+
+Both retry for up to a minute, because a tablet asleep for hours ignores the first requests.
 
 ## Documents
 

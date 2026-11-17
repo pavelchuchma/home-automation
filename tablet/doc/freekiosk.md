@@ -142,6 +142,12 @@ Run over the API with no privilege granted to the app:
   unchanged. The tablet answered only after 35 to 50 s of repeated requests.
   The owner is not aware of any setting changed between the failed and the successful run.
   10:43 CET: third run started, screen turned off over the API.
+  Evening: the owner ended the third run by running `scripts/show_page.py` and
+  `scripts/screen_off.py`, so the screen was off only briefly before the next wake. That
+  first wake, after about 11 h, **worked within a few seconds** (reported by the owner).
+  21:48 CET: woken again after that short screen off, at the first request
+  (`show_page.py` took 0.2 s). FreeKiosk in front, uptime continuous. `POST /api/reload`
+  answered `executed: true`, and `/api/screenshot` returned a 1920 × 1200 PNG of the page.
 - With the screen off, `GET /api/screenshot` returns HTTP 503, the same as with another app
   in front.
 

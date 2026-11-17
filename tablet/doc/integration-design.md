@@ -206,6 +206,11 @@ results are in [freekiosk.md](freekiosk.md).
    2026-11-17 10:43 CET: third run started. Screen turned off over the API (`screen.on`
    `false`), charger connected, FreeKiosk in front, start URL, uptime 61644 s. ⬜ Wake it
    after a few hours and record the result; retry for a minute before giving up.
+   2026-11-17 evening: the owner woke the tablet with `scripts/show_page.py`, ending the
+   third run after about 11 h; FreeKiosk was still running (uptime continuous at 21:48).
+   **The wake worked within a few seconds** (reported by the owner). A later wake at 21:48,
+   after only a short screen off, answered at the first request.
+   So far two successes out of three runs; the first failure is still unexplained.
 4. ❌ Open another app on the tablet, then try to get FreeKiosk back in front:
    `/api/url`, `/api/mode`, `/api/restart-ui`.
    2026-11-16: none of `/api/url`, `/api/mode`, `/api/app/launch`, `/api/restart-ui` and
