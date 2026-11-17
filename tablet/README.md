@@ -20,6 +20,9 @@ The home-controller app on the Pi drives it over the local network.
 - ✅ Setting the media volume over the API works.
 - ✅ Playing a sound from a URL over the API works.
 - ✅ Text to speech works in Czech; the pronunciation is poor, which is not a blocker.
+- ⏳ Waking after hours of screen off (2026-11-17): one run failed after 6 h 24 min (the
+  FreeKiosk process was gone), the next one woke after 9 h 45 min, but only after most of
+  a minute of repeated requests. Not reliable yet.
 - ⬜ No code in home-controller yet.
 
 Next step: the rest of the hands-on test in

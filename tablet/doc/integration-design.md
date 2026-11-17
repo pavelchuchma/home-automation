@@ -22,6 +22,9 @@ requests and the API key in the `X-Api-Key` header.
 
 What the tests showed about the API and the integration has to respect:
 
+- After hours with the screen off the tablet may ignore the first requests for most of a
+  minute. Retry for about a minute, with short timeouts, before giving up.
+
 - A failed command still returns HTTP 200 and `"success": true`. Check `data.executed`.
 - `executed: true` means only that the command was accepted, not that it had an effect.
 - The volume is rounded down to the tablet's steps, and writing a read-back value loses a
@@ -97,13 +100,26 @@ Because the charger stays connected, "plugged in" remains usable as the on-wall 
   after hours of screen off.
 - **Process not running.** With the FreeKiosk process gone, the API is gone too and there
   is no remote way to start the app. It happened once on 2026-11-16 after a permission
-  change. Auto-start on boot and "Never sleeping apps" have to be set.
+  change. "Never sleeping apps" has to be set.
+  After a restart of the tablet FreeKiosk is started by hand from the Home chooser
+  (accepted by the owner), so until then home-controller gets no answer. It has to treat
+  an unreachable tablet as a normal state, not as an error.
 - **Settings PIN.** FreeKiosk once rejected its own settings PIN; the only reset was to
   clear the app's data and set it up again (see
   [freekiosk.md](freekiosk.md#settings-pin-rejected-2026-11-16)).
 - **Video door intercom.** Two-way audio and video in a web page (WebRTC, `getUserMedia`)
   needs a secure context (HTTPS). Over plain `http://` on the LAN it may fail. A one-way
   camera view (MJPEG, snapshots) is not affected.
+- **Unreachable after hours of screen off.** On 2026-11-17 the tablet was gone from the
+  network after 6 h 24 min with the screen off, so it could not be woken (see test plan
+  step 3). Until the cause is found, the design cannot rely on waking the tablet remotely
+  after a night. This is the main open risk.
+  A second run on the same day woke after 9 h 45 min, so the failure is not constant.
+  The FreeKiosk process had ended without a restart of the tablet, so Android or One UI
+  most likely stopped it. First fix to try: "Never sleeping apps" and no battery
+  optimisation for FreeKiosk. Fallback if a real screen off cannot be kept alive: turn off
+  only the backlight (`/api/brightness` 0, or `screen/off` without Device Admin). The tablet
+  then stays awake and reachable, at the cost of a running panel and an active touch layer.
 - **Background killing.** Samsung puts apps to sleep unless they are in "Never sleeping
   apps". If the REST API stops answering after some hours, check this first.
 - **Battery.** It is covered by the 85 % limit; see
@@ -125,13 +141,17 @@ Because the charger stays connected, "plugged in" remains usable as the on-wall 
 
 Sound tests run at **system volume 20 %** (owner's instruction, 2026-11-16).
 
-Status 2026-11-16: steps 2 and 9 are done, step 4 is dropped, steps 1 and 3 are partly
-done. Volume, sound and text to speech were tested outside this list and work; the
+Status 2026-11-17: the several-hour screen-off test gave one failure and one success.
+First run: after 6 h 24 min the FreeKiosk process was gone and the tablet unreachable.
+Second run: after 9 h 45 min the tablet woke, but answered only after 35 to 50 s of
+attempts (step 3). Steps 2, 9 and 10 are done, steps 4
+and 8 are dropped, step 1 is partly done. Volume, sound and text to speech were tested outside this list and work; the
 results are in [freekiosk.md](freekiosk.md).
 
 1. ⏳ Set up the tablet as described in [freekiosk.md](freekiosk.md#setup-on-the-tablet).
    2026-11-16: installed, REST API on, Device Admin granted, Basic mode. Open: API key,
-   auto-start on boot, "Never sleeping apps", screen lock, fixed address.
+   "Never sleeping apps", screen lock, fixed address. Auto-start on boot is not required.
+   2026-11-16, later: the fixed address is done (reservation by MAC address on the router).
 2. ✅ From the Pi, run `curl` against `/api/status` and `/api/battery` and save the JSON.
    Record in [freekiosk.md](freekiosk.md#device-state) which fields give power
    connected, battery level, screen state, foreground app and current URL.
@@ -150,6 +170,42 @@ results are in [freekiosk.md](freekiosk.md).
    2026-11-16 17:49 CET: long test started. Screen turned off over the API (`screen.on`
    `false`), tablet on the charger, FreeKiosk in front, page on the start URL. ⬜ Wake it
    after a few hours and record here whether the API answered and the page came back.
+   2026-11-16 18:00 CET: woken after **11 minutes**, on the owner's request. The API
+   answered at once while the screen was off (0.13 s), `/api/screen/on` gave `screen.on`
+   `true` within 2 s, `/api/screenshot` returned 200 (FreeKiosk in front) and the page was
+   still the start URL. ⬜ A wake after several hours is still untested.
+   2026-11-16 18:06 CET: screen turned off again for the several-hour test (`screen.on`
+   `false`, charger connected, FreeKiosk in front, start URL). ⬜ Wake it and record the
+   result here.
+   2026-11-17 00:30 CET, after 6 h 24 min: **the wake failed, the tablet was not on the
+   network.** It answered neither the API nor ping on its address, and its address did not
+   resolve on the LAN (no ARP reply) for about a minute of retries; the Pi answered ping
+   from the same machine. So `screen/on` could not even be delivered. The cause is not
+   known yet: Wi-Fi dropped while the screen was off, the tablet powered off, or it left
+   the wall. ⬜ Look at the tablet: is it on, is Wi-Fi connected, is FreeKiosk running?
+   2026-11-17 00:35 CET: seen by the owner, **the FreeKiosk app was gone**; started again
+   from Home, it answers. The tablet had not restarted: its uptime continued exactly from
+   the value read at 18:06. So two things happened while the screen was off: the FreeKiosk
+   process ended, and the tablet stopped answering on the network. Which came first is
+   unknown. ⬜ Set "Never sleeping apps" and switch battery optimisation off for FreeKiosk,
+   then repeat the test.
+   2026-11-17 00:52 CET: second several-hour run started. Screen turned off over the API
+   (`screen.on` `false`), charger connected, FreeKiosk in front, start URL, uptime 26173 s.
+   ⬜ Record whether "Never sleeping apps" and the battery setting were changed before this
+   run, then wake the tablet and record the result.
+   2026-11-17 10:37 CET, after 9 h 45 min: **the wake worked.** FreeKiosk was still
+   running (uptime continuous, `screen.on` `false`), `/api/screen/on` gave `screen.on`
+   `true` within 2 s, FreeKiosk was in front and the page was the start URL.
+   But **the tablet did not answer for the first 35 to 50 s**: one request timed out after
+   10 s, ping failed, three more requests failed, then it answered normally. So a sleeping
+   tablet needs repeated attempts for about a minute before it counts as unreachable.
+   ⬜ Not known: whether somebody touched the tablet during those attempts, and which
+   settings differed from the failed run.
+   2026-11-17: the owner is not aware of having changed any setting between the two runs.
+   So the failed run is unexplained, and "Never sleeping apps" is presumably still unset.
+   2026-11-17 10:43 CET: third run started. Screen turned off over the API (`screen.on`
+   `false`), charger connected, FreeKiosk in front, start URL, uptime 61644 s. ⬜ Wake it
+   after a few hours and record the result; retry for a minute before giving up.
 4. ❌ Open another app on the tablet, then try to get FreeKiosk back in front:
    `/api/url`, `/api/mode`, `/api/restart-ui`.
    2026-11-16: none of `/api/url`, `/api/mode`, `/api/app/launch`, `/api/restart-ui` and
@@ -160,7 +216,10 @@ results are in [freekiosk.md](freekiosk.md).
    again.
 6. ⬜ Switch between two views without a reload: a shell page switched with `/api/js`.
 7. ⬜ Leave the tablet for a day and confirm the REST API still answers (background killing).
-8. ⬜ Reboot the tablet and confirm FreeKiosk starts by itself and the API answers.
+8. ❌ Reboot the tablet and confirm FreeKiosk starts by itself and the API answers.
+   2026-11-16: decided otherwise. After a restart, pressing Home on the tablet offers
+   "One UI Home" or FreeKiosk, and FreeKiosk is started from there. The owner accepts
+   that: the tablet stays usable as an ordinary tablet. An automatic start is not required.
 9. ✅ Check that the tablet is still an ordinary tablet: Home leads to the Samsung home
    screen and other apps work.
    2026-11-16: confirmed by the owner in Basic mode. Home leads to the One UI home screen

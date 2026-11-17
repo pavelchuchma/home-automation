@@ -125,7 +125,23 @@ Run over the API with no privilege granted to the app:
 - ⬜ Not tested: a long screen-off period (hours, Doze) followed by `screen/on`.
   2026-11-16 17:49 CET: test started, screen turned off over the API. At that moment the
   device uptime was 787 s, so the tablet had been restarted about 13 minutes earlier and
-  FreeKiosk was running again. ⬜ Ask the owner whether it started by itself after the boot.
+  FreeKiosk was running again. ✅ The owner started it from the Home chooser (see
+  [Setup on the tablet](#setup-on-the-tablet), step 5).
+  18:00 CET: woken after 11 minutes. The API answered while the screen was off,
+  `screen.on` turned `true` within 2 s, FreeKiosk was in front and the page unchanged.
+  ⬜ Several hours of screen off are still untested.
+  18:06 CET: screen turned off again for that test.
+  2026-11-17 00:30 CET: **failed.** After 6 h 24 min the tablet answered neither the API
+  nor ping and did not reply to ARP, so it was off the network and could not be woken.
+  Cause unknown; details in [integration-design.md](integration-design.md#test-plan), step 3.
+  00:35 CET: the owner found the FreeKiosk app gone and started it again. The tablet had
+  not restarted (uptime 25190 s, continuous since 18:06), so the process was stopped while
+  the screen was off.
+  00:52 CET: second several-hour run started, screen turned off over the API.
+  10:37 CET: **woke after 9 h 45 min.** FreeKiosk was still running and in front, the page
+  unchanged. The tablet answered only after 35 to 50 s of repeated requests.
+  The owner is not aware of any setting changed between the failed and the successful run.
+  10:43 CET: third run started, screen turned off over the API.
 - With the screen off, `GET /api/screenshot` returns HTTP 503, the same as with another app
   in front.
 
@@ -378,12 +394,21 @@ What this gives the integration:
 4. ✅ Stay in Basic mode: no Device Owner. Check that the Home button leads to the normal
    Samsung home screen.
    2026-11-16: confirmed by the owner, Home leads to the One UI home screen.
-5. ⬜ Enable auto-start on boot.
+5. ❌ Enable auto-start on boot.
+   2026-11-16: not required. After a restart, pressing Home offers "One UI Home" or
+   FreeKiosk, and the owner starts FreeKiosk from there. Do not pick FreeKiosk with
+   "Always" in that chooser: Home would then always lead to FreeKiosk and the tablet would
+   stop being an ordinary tablet.
 6. ⬜ Samsung: Settings → Battery and device care → Battery → Background usage limits →
    **Never sleeping apps** → add FreeKiosk.
+   2026-11-17: now required, not optional. Without it the app was gone after 6 h of screen
+   off. Also switch battery optimisation off for FreeKiosk (Settings → Apps → FreeKiosk →
+   Battery).
 7. ⬜ Screen lock: **no PIN or pattern**. Otherwise `screen/on` lights up the lock screen
    instead of the web page.
-8. ⬜ Give the tablet a fixed address on the home network (DHCP reservation).
+8. ✅ Give the tablet a fixed address on the home network (DHCP reservation).
+   2026-11-16: done by the owner, a reservation by MAC address on the router. The API
+   answers on the new address.
 9. ⬜ Do not expose the API port to the internet.
 
 ## Sources
