@@ -4,6 +4,11 @@ function getFloorImages() {
     return ['img/1stFloor-ondra.png'];
 }
 
+// wide view: in a window wider than tall, all floors side by side with tools and widgets in columns
+function isWideViewAllowed() {
+    return false;
+}
+
 function getLouversComponents() {
     return [
         new LouversItem('lvKoupelna',70, 260, 0),

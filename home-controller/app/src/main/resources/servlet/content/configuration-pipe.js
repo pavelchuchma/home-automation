@@ -4,6 +4,11 @@ function getFloorImages() {
     return ['img/1stFloor-petr.jpg', 'img/2ndFloor-petr.jpg'];
 }
 
+// wide view: in a window wider than tall, all floors side by side with tools and widgets in columns
+function isWideViewAllowed() {
+    return false;
+}
+
 function getLouversComponents() {
     return [
         new LouversItem('lvLoznice', 38, 106, 0),

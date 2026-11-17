@@ -1,49 +1,62 @@
-let planSvg;
-let planImage;
-let planItems;
-let currentFloor = 0;
+// landscape layout: all floors side by side fitted to the window height, tools and widgets in columns
+let wideView = false;
+// page margins above and below the plan in the wide view
+const PLAN_VERTICAL_MARGIN = 16;
+// shown floors, each {floor, svg, image, items}
+let plans = [];
 let status;
 let toolbar;
 let floorImages = [];
 
 window.onload = function () {
     try {
-        toolbar = new Toolbar('toolsContainer');
+        wideView = isWideViewAllowed() && window.innerWidth > window.innerHeight;
+        document.body.classList.toggle('wide', wideView);
+        toolbar = new Toolbar('toolsContainer', wideView);
         toolbar.createMenuIcon('/nodes');
 
-        let imgIndex = 0;
+        const loaded = [];
         for (const imageSrc of getFloorImages()) {
             const img = new Image();
-            floorImages.push(img);
-            if (imgIndex++ === currentFloor) {
-                img.onload = function () {
-                    this.onLoadContinue();
-                }.bind(this);
-            }
+            loaded.push(new Promise(resolve => img.onload = resolve));
             img.src = imageSrc;
+            floorImages.push(img);
         }
+        // the default view shows one floor and switches it by the stairs
+        const floors = wideView ? [...floorImages.keys()] : [0];
+        Promise.all(floors.map(floor => loaded[floor])).then(() => onLoadContinue(floors));
     } catch (e) {
         printException(e);
     }
 };
 
-function onLoadContinue() {
-    try {
-        const floorImage = floorImages[currentFloor];
-        // fits next to the toolbar in narrow windows, never above the natural image size
-        planSvg = SVG().addTo('#planContainer').viewbox(0, 0, floorImage.naturalWidth, floorImage.naturalHeight)
-            .css('width', `min(${floorImage.naturalWidth}px, calc(100vw - 150px))`);
-        planSvg.attr('id', 'floorPlanSvg');
-        planSvg.on('click', event => onPlanClick(event));
-        planImage = planSvg.image(floorImage.src).size(floorImage.naturalWidth, floorImage.naturalHeight);
-        planItems = planSvg.group();
+function createPlan(floor) {
+    const floorImage = floorImages[floor];
+    const width = floorImage.naturalWidth;
+    const height = floorImage.naturalHeight;
+    // never above the natural image size: fits the window height in the wide view, the width left next to the
+    // toolbar otherwise
+    const fitWidth = wideView
+        ? `calc((100vh - ${PLAN_VERTICAL_MARGIN}px) * ${width / height})`
+        : 'calc(100vw - 150px)';
+    const svg = SVG().addTo('#planContainer').viewbox(0, 0, width, height)
+        .css('width', `min(${width}px, ${fitWidth})`);
+    svg.addClass('floorPlan');
+    const plan = {floor, svg, image: svg.image(floorImage.src).size(width, height), items: svg.group()};
+    svg.on('click', event => onPlanClick(event, plan));
+    return plan;
+}
 
-        const toolbarTable = document.getElementById('toolbarTable');
+function onLoadContinue(floors) {
+    try {
+        plans = floors.map(floor => createPlan(floor));
+
+        const widgetTable = document.getElementById(wideView ? 'widgetTable' : 'toolbarTable');
         const additionalToolbars = getAdditionalToolbars();
         for (const additionalToolbar of additionalToolbars) {
             let tr = document.createElement('tr');
             let td = document.createElement('td');
-            toolbarTable.appendChild(tr).appendChild(td)
+            widgetTable.appendChild(tr).appendChild(td)
             td.id = 'td-' + additionalToolbar.canvasId;
             additionalToolbar.onCanvasCreated();
         }
@@ -57,12 +70,19 @@ function onLoadContinue() {
     }
 }
 
+// with all floors shown there is nothing to switch by the stairs
+function isHidden(item) {
+    return wideView && item instanceof StairsItem;
+}
+
 function drawItems() {
-    planItems.clear();
+    plans.forEach(plan => plan.items.clear());
     for (const item of status.components) {
-        if (item.floor === currentFloor || item.floor < 0) {
+        // items without a floor draw themselves outside the plan, once
+        const plan = (item.floor < 0) ? plans[0] : plans.find(p => p.floor === item.floor);
+        if (plan !== undefined && !isHidden(item)) {
             try {
-                item.draw(planItems);
+                item.draw(plan.items);
             } catch (e) {
                 printException(e);
             }
@@ -70,28 +90,31 @@ function drawItems() {
     }
 }
 
-function onPlanClick(event) {
+function onPlanClick(event, plan) {
     // plan coordinates of the click, independent of which SVG element was hit
-    const point = planSvg.point(event.clientX, event.clientY);
+    const point = plan.svg.point(event.clientX, event.clientY);
 
     let selectedToolbar = toolbar.getCurrent();
-    const item = findNearestItem(point.x, point.y, status.componentMap.values(),
-        item => selectedToolbar.isApplicable(item));
+    const item = findNearestItem(point.x, point.y, plan.floor, status.componentMap.values(),
+        item => selectedToolbar.isApplicable(item) && !isHidden(item));
+    if (item === undefined) {
+        return;
+    }
 
     if (item instanceof StairsItem) {
-        currentFloor = item.targetFloor;
-        planImage.load(floorImages[currentFloor].src);
+        plan.floor = item.targetFloor;
+        plan.image.load(floorImages[plan.floor].src);
         drawItems();
         return;
     }
-    // console.log(`new LouversItem('lv', ${Math.round(point.x)}, ${Math.round(point.y)}, ${currentFloor}),`);
+    // console.log(`new LouversItem('lv', ${Math.round(point.x)}, ${Math.round(point.y)}, ${plan.floor}),`);
     // return;
 
     item.doAction(selectedToolbar.onClickAction);
-    item.afterAction(planItems);
+    item.afterAction(plan.items);
 }
 
-function findNearestItem(x, y, items, filter) {
+function findNearestItem(x, y, floor, items, filter) {
     function computeDistance(x1, y1, x2, y2) {
         return Math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2));
     }
@@ -99,7 +122,7 @@ function findNearestItem(x, y, items, filter) {
     let result;
     let resDist = Number.MAX_SAFE_INTEGER;
     for (const item of items) {
-        if ((item.floor === currentFloor || item.floor < 0) && (filter === undefined || filter(item))) {
+        if ((item.floor === floor || item.floor < 0) && (filter === undefined || filter(item))) {
             const dist = computeDistance(x, y, item.x, item.y);
             if (dist < resDist) {
                 resDist = dist;

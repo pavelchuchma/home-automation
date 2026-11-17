@@ -2,9 +2,49 @@ td {
     vertical-align: top;
 }
 
-#floorPlanSvg {
+.floorPlan {
     display: block; /* remove inline gaps */
     height: auto;
+}
+
+/* wide view: floors, tool columns and widgets side by side with one gap between all of them */
+body.wide {
+    --gap: 8px;
+    margin: var(--gap);
+}
+
+body.wide #error:empty {
+    display: none;
+}
+
+body.wide table {
+    border-spacing: 0;
+}
+
+body.wide td {
+    padding: 0;
+}
+
+body.wide #layout > tbody > tr > td + td {
+    padding-left: var(--gap);
+}
+
+body.wide #planContainer,
+body.wide #toolsContainer {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--gap);
+}
+
+/* double gap on both sides of every floor */
+body.wide #planContainer {
+    gap: calc(2 * var(--gap));
+    margin: 0 var(--gap);
+}
+
+body.wide #widgetTable svg {
+    display: block;
+    margin-bottom: var(--gap);
 }
 
 div.gray {

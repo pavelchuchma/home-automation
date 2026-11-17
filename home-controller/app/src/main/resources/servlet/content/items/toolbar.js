@@ -1,30 +1,41 @@
 'use strict';
 
 class Toolbar {
-    constructor(containerId) {
+    /**
+     * @param useColumns places each item into its wideColumn; all items share one column otherwise
+     */
+    constructor(containerId, useColumns = false) {
         this.items = getToolbarItems();
         this.selectedItem = this.items[0];
 
         const width = 110;
-        const totalHeight = this.items.reduce((sum, item) => sum + item.height, 0);
-        const svg = this.svg = SVG().addTo('#' + containerId).size(width, totalHeight);
-        svg.rect(width, totalHeight).fill('lightgray').stroke({width: 1, color: 'black'});
-
-        let top = 0;
+        const columnHeights = [];
         for (const item of this.items) {
-            this.#createItem(svg, item, top, width);
-            top += item.height;
+            item.column = useColumns ? item.wideColumn : 0;
+            item.top = columnHeights[item.column] ?? 0;
+            columnHeights[item.column] = item.top + item.height;
+        }
+        // one SVG per column, the container sets the gap between them
+        this.columns = columnHeights.map(height => {
+            const svg = SVG().addTo('#' + containerId).size(width, height);
+            svg.rect(width, height).fill('lightgray').stroke({width: 1, color: 'black'});
+            return svg;
+        });
+        for (const item of this.items) {
+            this.#createItem(this.columns[item.column], item, item.top, width);
         }
         this.#setSelected(this.selectedItem, true);
     }
 
     /**
-     * Menu icon in the bottom right corner navigating to the given page. The click does not select the tool below it.
+     * Menu icon in the bottom right corner of the first column navigating to the given page. The click does not
+     * select the tool below it.
      */
     createMenuIcon(url) {
-        const width = this.svg.width();
-        const height = this.svg.height();
-        const menu = this.svg.group().css('cursor', 'pointer');
+        const svg = this.columns[0];
+        const width = svg.width();
+        const height = svg.height();
+        const menu = svg.group().css('cursor', 'pointer');
         menu.rect(20, 20).move(width - 20, height - 20).fill('transparent');
         menu.text('☰').move(width - 15, height - 18).font({fill: 'black', family: 'Arial', size: 14});
         menu.on('click', e => {

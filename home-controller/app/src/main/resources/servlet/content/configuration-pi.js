@@ -4,6 +4,11 @@ function getFloorImages() {
     return ['img/1stFloor.jpg', 'img/2ndFloor.jpg'];
 }
 
+// wide view: in a window wider than tall, all floors side by side with tools and widgets in columns
+function isWideViewAllowed() {
+    return true;
+}
+
 function getLouversComponents() {
     return [
         new LouversItem('lvKoupH', 530, 473, 1),
@@ -187,20 +192,20 @@ function getToolbarItems() {
 
         new ToolBarItem('louversUp', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, .3, 0, 50, 60)
-        }, [LouversItem.name, StairsItem.name], 'up'),
+        }, [LouversItem.name, StairsItem.name], 'up', 1),
 
         new ToolBarItem('louversOutshine', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 0, 50, 60);
-        }, [LouversItem.name, StairsItem.name], 'outshine'),
+        }, [LouversItem.name, StairsItem.name], 'outshine', 1),
 
         new ToolBarItem('louversDown', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 1, 50, 60);
-        }, [LouversItem.name, StairsItem.name], 'blind'),
+        }, [LouversItem.name, StairsItem.name], 'blind', 1),
 
         new ToolBarItem('valveToggle', function (x, y, svg) {
             AirValveItem.drawIcon(svg, x + 10, y - 5, 1, 'red');
             AirValveItem.drawIcon(svg, x - 10, y + 5, 0, 'green');
-        }, [AirValveItem.name, StairsItem.name], 'toggle')
+        }, [AirValveItem.name, StairsItem.name], 'toggle', 1)
     ];
 }
 
