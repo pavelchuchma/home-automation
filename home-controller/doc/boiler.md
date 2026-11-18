@@ -19,7 +19,9 @@ home-controller (Pi)  --Modbus TCP :502-->  ESP32 gateway  --SPI sniff / key emu
   mirrors them in `BoilerController.ModbusRegisters`, `State.MODE` and
   `KeySequence` (ordinal mapped, so the order must match).
 - The gateway registers itself as `boiler.local` via mDNS; the host is
-  configured as `boiler.ip`.
+  configured as `boiler.ip`. `ModbusClient` resolves the name before every
+  connect, so a gateway that is off when the app starts is picked up once it
+  comes up, without a restart.
 
 ### Every write is a key sequence
 

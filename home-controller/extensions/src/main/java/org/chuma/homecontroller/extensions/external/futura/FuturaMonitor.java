@@ -1,7 +1,5 @@
 package org.chuma.homecontroller.extensions.external.futura;
 
-import java.net.UnknownHostException;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,15 +12,7 @@ public class FuturaMonitor extends AbstractStateMonitor<State> {
     public FuturaMonitor(String ipAddress, int refreshIntervalMs, int fastRateDurationMs, int idleRefreshIntervalMs) {
         super("FuturaMonitor", refreshIntervalMs, fastRateDurationMs, idleRefreshIntervalMs);
         log.info("Creating FuturaMonitor for {}", ipAddress);
-
-        FuturaController ctrl;
-        try {
-            ctrl = new FuturaController(ipAddress);
-        } catch (UnknownHostException e) {
-            ctrl = null;
-            log.error("Failed to create FuturaController from '{}'", ipAddress, e);
-        }
-        this.controller = ctrl;
+        this.controller = new FuturaController(ipAddress);
     }
 
     /**

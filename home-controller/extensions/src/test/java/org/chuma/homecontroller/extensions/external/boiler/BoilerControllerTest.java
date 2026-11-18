@@ -1,7 +1,5 @@
 package org.chuma.homecontroller.extensions.external.boiler;
 
-import java.net.UnknownHostException;
-
 import junit.framework.TestCase;
 
 public class BoilerControllerTest extends TestCase {
@@ -26,7 +24,7 @@ public class BoilerControllerTest extends TestCase {
         }
     }
 
-    public void testGetState() throws UnknownHostException {
+    public void testGetState() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
 
         State state;
@@ -46,7 +44,7 @@ public class BoilerControllerTest extends TestCase {
         assertTrue(state2.getStatusAge() < 5);
     }
 
-    public void testSetTargetTemp() throws UnknownHostException {
+    public void testSetTargetTemp() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
         bc.refreshStatus();
         // get current target temp
@@ -68,7 +66,7 @@ public class BoilerControllerTest extends TestCase {
         assertEquals(origTargetTemp, state3.getTargetTemp());
     }
 
-    public void testPowerOn() throws UnknownHostException {
+    public void testPowerOn() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
         bc.refreshStatus();
         // get current target temp
@@ -81,7 +79,7 @@ public class BoilerControllerTest extends TestCase {
         assertTrue(state.isOn());
     }
 
-    public void testFullPowerOn() throws UnknownHostException {
+    public void testFullPowerOn() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
         bc.refreshStatus();
         bc.setPowerOn(false);
@@ -98,7 +96,7 @@ public class BoilerControllerTest extends TestCase {
         assertEquals(60, state.getTargetTemp());
     }
 
-    public void testTurnEHeatOn() throws UnknownHostException {
+    public void testTurnEHeatOn() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
         bc.refreshStatus();
         // get current target temp
@@ -128,7 +126,7 @@ public class BoilerControllerTest extends TestCase {
         assertFalse(state.isEHeat());
     }
 
-    public void testSandbox() throws UnknownHostException {
+    public void testSandbox() {
         BoilerController bc = new BoilerController(BOILER_ADDRESS);
 //        bc.setPowerOn(false);
         bc.refreshStatus();

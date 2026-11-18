@@ -1,6 +1,5 @@
 package org.chuma.homecontroller.extensions.external.boiler;
 
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 
 import com.ghgande.j2mod.modbus.ModbusIOException;
@@ -66,7 +65,7 @@ public class BoilerController {
 
     private final ModbusClient modbusClient;
 
-    BoilerController(String address) throws UnknownHostException {
+    BoilerController(String address) {
         modbusClient = new ModbusClient(address, 502, false, MODBUS_TIMEOUT_MS,
                 new int[][]{{ModbusRegisters.iregDisplayMode, ModbusRegisters.iregLastFailMode}},
                 new int[][]{{ModbusRegisters.hregTempTarget, ModbusRegisters.hregTempTarget}},

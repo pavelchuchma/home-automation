@@ -1,6 +1,5 @@
 package org.chuma.homecontroller.extensions.external.boiler;
 
-import java.net.UnknownHostException;
 import java.util.function.Consumer;
 
 import org.slf4j.Logger;
@@ -18,15 +17,7 @@ public class BoilerMonitor extends AbstractStateMonitor<State> {
         super("BoilerMonitor", refreshIntervalMs, fastRateDurationMs, idleRefreshIntervalMs);
         this.periodicStateListener = periodicStateListener;
         log.info("Creating BoilerMonitor for {}", ipAddress);
-
-        BoilerController ctrl;
-        try {
-            ctrl = new BoilerController(ipAddress);
-        } catch (UnknownHostException e) {
-            ctrl = null;
-            log.error("Failed to create BoilerController from '{}'", ipAddress, e);
-        }
-        this.controller = ctrl;
+        this.controller = new BoilerController(ipAddress);
     }
 
     public BoilerController getController() {

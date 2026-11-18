@@ -1,7 +1,5 @@
 package org.chuma.homecontroller.extensions.external.inverter;
 
-import java.net.UnknownHostException;
-
 import org.junit.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,7 +13,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
     private final Options options = new Options("../cfg/app.properties", "default-app.properties");
     private final ElectricitySpotPriceMonitor priceMonitor = new ElectricitySpotPriceMonitor(976.2, 450.0, 21);
 
-    public void testDoPowerManagement() throws UnknownHostException, InterruptedException {
+    public void testDoPowerManagement() throws InterruptedException {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
         while (priceMonitor.getDayPrices() == null) {
             log.info("Waiting for prices...");
@@ -26,7 +24,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
     }
 
     //https://www.zive.cz/clanky/12-webu-a-sluzeb-pro-meteorologicke-geeky/sc-3-a-169154/default.aspx
-    public void testDate() throws InterruptedException, UnknownHostException {
+    public void testDate() throws InterruptedException {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
 
         String s = "6:55-8:25;17:55-19:05";
@@ -36,7 +34,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
         Thread.sleep(1200000);
     }
 
-    public void testSetSOC() throws UnknownHostException {
+    public void testSetSOC() {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
         int origMinSocValue = client.getState().getSelfUseMinimalSoc();
 

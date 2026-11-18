@@ -1,6 +1,5 @@
 package org.chuma.homecontroller.extensions.external.inverter.impl;
 
-import java.net.UnknownHostException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,12 +35,12 @@ public class SolaxInverterModbusClient {
     private volatile boolean vppStatusPolled;
     private int vppStatusFailures;
 
-    public SolaxInverterModbusClient(String host) throws UnknownHostException {
+    public SolaxInverterModbusClient(String host) {
         this.host = host;
         client = createClient(false);
     }
 
-    private ModbusClient createClient(boolean withVppStatus) throws UnknownHostException {
+    private ModbusClient createClient(boolean withVppStatus) {
         int[][] inputRanges = withVppStatus
                 ? new int[][]{{0x0003, 0x0053}, {0x006A, 0x009B}, {VPP_STATUS_REGISTER, VPP_STATUS_REGISTER}}
                 : new int[][]{{0x0003, 0x0053}, {0x006A, 0x009B}};

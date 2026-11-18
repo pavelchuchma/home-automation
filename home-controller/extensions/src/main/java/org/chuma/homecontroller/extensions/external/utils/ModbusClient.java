@@ -4,6 +4,7 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Arrays;
 
+import com.ghgande.j2mod.modbus.ModbusIOException;
 import com.ghgande.j2mod.modbus.io.ModbusTCPTransaction;
 import com.ghgande.j2mod.modbus.msg.ModbusRequest;
 import com.ghgande.j2mod.modbus.msg.ModbusResponse;
@@ -23,6 +24,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class ModbusClient {
+    @FunctionalInterface
+    interface HostResolver {
+        InetAddress resolve(String host) throws UnknownHostException;
+    }
+
+    private final String host;
+    private final HostResolver hostResolver;
     private final TCPMasterConnection connection;
     private final boolean closeConnection;
     private boolean closeConnectionSuspended = false;
@@ -37,7 +45,7 @@ public class ModbusClient {
     public final Registers holding;
 
     /**
-     * @param ipAddress                   device ip address or host name
+     * @param host                        device ip address or host name, resolved before every connect
      * @param port                        modbus port, usually 502
      * @param closeConnection             close connection after each call (if not closeConnectionSuspended is not set)
      * @param timeoutMs                   tcp timeout
@@ -45,9 +53,17 @@ public class ModbusClient {
      * @param holdingRegisterRanges       array of {start position, length} pairs of Holding registers to be read
      * @param stableHoldingRegisterRanges array of {start position, length} pairs of Holding registers to be read only once (no change is expected)
      */
-    public ModbusClient(String ipAddress, int port, boolean closeConnection, int timeoutMs, int[][] inputRegisterRanges, int[][] holdingRegisterRanges,
-                        int[][] stableHoldingRegisterRanges) throws UnknownHostException {
-        connection = new TCPMasterConnection(InetAddress.getByName(ipAddress));
+    public ModbusClient(String host, int port, boolean closeConnection, int timeoutMs, int[][] inputRegisterRanges, int[][] holdingRegisterRanges,
+                        int[][] stableHoldingRegisterRanges) {
+        this(host, port, closeConnection, timeoutMs, inputRegisterRanges, holdingRegisterRanges, stableHoldingRegisterRanges,
+                InetAddress::getByName);
+    }
+
+    ModbusClient(String host, int port, boolean closeConnection, int timeoutMs, int[][] inputRegisterRanges, int[][] holdingRegisterRanges,
+                 int[][] stableHoldingRegisterRanges, HostResolver hostResolver) {
+        this.host = host;
+        this.hostResolver = hostResolver;
+        connection = new TCPMasterConnection(null);
         connection.setPort(port);
         connection.setTimeout(timeoutMs);
         this.closeConnection = closeConnection;
@@ -124,6 +140,10 @@ public class ModbusClient {
             startTime = System.currentTimeMillis();
         }
         try {
+            if (!connection.isConnected()) {
+                // the device may be offline at startup or get a new address later
+                connection.setAddress(resolveHost());
+            }
             ModbusTCPTransaction trans = new ModbusTCPTransaction(connection);
             req.setUnitID(1);
             trans.setReconnecting(closeConnection && !closeConnectionSuspended);
@@ -135,6 +155,14 @@ public class ModbusClient {
             throw new RuntimeException(e);
         } finally {
             log.trace("call done in {} ms", System.currentTimeMillis() - startTime);
+        }
+    }
+
+    private InetAddress resolveHost() throws ModbusIOException {
+        try {
+            return hostResolver.resolve(host);
+        } catch (UnknownHostException e) {
+            throw new ModbusIOException("Cannot resolve " + host, e);
         }
     }
 

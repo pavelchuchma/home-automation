@@ -1,7 +1,5 @@
 package org.chuma.homecontroller.extensions.external.futura;
 
-import java.net.UnknownHostException;
-
 import org.apache.commons.lang3.Validate;
 
 import org.chuma.homecontroller.extensions.external.utils.ModbusClient;
@@ -16,7 +14,7 @@ public class FuturaController {
 
     private final ModbusClient modbusClient;
 
-    public FuturaController(String ipAddress) throws UnknownHostException {
+    public FuturaController(String ipAddress) {
         modbusClient = new ModbusClient(ipAddress, 502, false, 3000,
                 new int[][]{{0, 21}, {30, 38}, {40, 52}, {60, 75}, {100, 154}, {160, 165}},
                 new int[][]{{0, 17}},

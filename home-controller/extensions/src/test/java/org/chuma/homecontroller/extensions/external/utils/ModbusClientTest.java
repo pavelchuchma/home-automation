@@ -1,7 +1,5 @@
 package org.chuma.homecontroller.extensions.external.utils;
 
-import java.net.UnknownHostException;
-
 import junit.framework.TestCase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,7 +71,7 @@ public class ModbusClientTest extends TestCase {
     private static final Logger log = LoggerFactory.getLogger(ModbusClientTest.class.getName());
 
 
-    public void testConnect() throws UnknownHostException, InterruptedException {
+    public void testConnect() throws InterruptedException {
         ModbusClient modbusClient = createModbusClient();
 
         while (true) {
@@ -107,7 +105,7 @@ public class ModbusClientTest extends TestCase {
         }
     }
 
-    private static ModbusClient createModbusClient() throws UnknownHostException {
+    private static ModbusClient createModbusClient() {
         return new ModbusClient("boiler.local", 502, false, 20000,
                 new int[][]{{ModbusRegisters.iregDisplayMode, ModbusRegisters.iregTempTh}},
                 new int[][]{{ModbusRegisters.hregTempTarget, ModbusRegisters.hregTempTarget}},
@@ -142,7 +140,7 @@ public class ModbusClientTest extends TestCase {
         modbusClient.writeSingleRegisterValue(ModbusRegisters.hregTempTarget, targetTemp + 128);
     }
 
-    public void testCoil() throws UnknownHostException {
+    public void testCoil() {
         ModbusClient modbusClient = createModbusClient();
 
         modbusClient.writeSingleRegisterValue(ModbusRegisters.hregPressKey, (Key.keyCancel << 8) + 30);
