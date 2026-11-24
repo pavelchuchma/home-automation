@@ -32,6 +32,10 @@ Pi are done, GeoNames included (see "Checks before coding"). The two owner
 questions are answered: a `photoFrame.dir` override for the Mac, duplicates stay. Details and
 deviations under "Script `photoFrame.py`" and "Implementation steps".
 
+2026-11-24 (late): ✅ steps 2 and 3 done. Step 3 committed (`51c34ea`) and deployed; the
+first set of 360 photos was made on the Pi by home-controller in 157 s (step 3 under
+"Implementation steps"). Next: step 4, the REST handler.
+
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
 of the real script from the installed distribution on the Mac worked. Open: deploy, the folder
@@ -657,20 +661,34 @@ They decide between branches of the plan, and each takes minutes:
    does it (see "Script `photoFrame.py`"). The manual `cities500.zip` in
    `/mnt/flash/photo-frame/geonames/` was left there on purpose: the first nightly run
    replaces it.
-2. ⏳ `photoFrame.py prepare-day-set`: folder config, walk, name parsing, draw, resize,
+2. ✅ `photoFrame.py prepare-day-set`: folder config, walk, name parsing, draw, resize,
    location, manifest, switch. Unit tests for the folder rules, the name formats, the 04:00
    day boundary and the draw.
    2026-11-24: script and tests done (see "Script `photoFrame.py`"), tests pass on the Pi, a
    run by hand on 20 real photos worked (numbers under "Checks before coding"). Open: a full
    run of 360 with GeoNames and the real folder config. The cache eviction of step 6 came
    with it.
-3. ⏳ home-controller: the photo frame component created in `PiConfigurator`, which starts
+   2026-11-24, 23:46: the full run of 360 with GeoNames and the real folder config is done,
+   started by home-controller (numbers under step 3).
+3. ✅ home-controller: the photo frame component created in `PiConfigurator`, which starts
    the script at the configured time.
    2026-11-24: coded and tested (see "home-controller"); a run of the real script through
    `PhotoFrameManager` from the installed distribution on the Mac made a set of 3 photos and
    logged the script output. Open: deploy to the Pi, create
    `cfg/photo-frame-folders.txt` there, and look at the first run (it doubles as the open full
    run of step 2).
+   2026-11-24, late: `cfg/photo-frame-folders.txt` created on the Pi with `Akce` and `Rodinka`
+   under `/mnt/External4T/backup/Photos` (owner's choice for now). Deploy and first run still
+   open.
+   2026-11-24, 23:44: deployed by the owner; home-controller found no set and started the run
+   at once. Index 29 487 photos in 1 127 days and undated folders (4 s), GeoNames deleted (the
+   manual zip) and downloaded again (7 s), 360 photos in 157 s, 0 unreadable, cache 88 MB in
+   316 day folders (about 245 KB per photo), GeoNames 40 MB. 26 of 360 photos got a location
+   (mostly 2000 to 2012 photos from cameras without GPS); 4 have no time; 12 from undated
+   folders. One photo logged Pillow's `UserWarning: Truncated File Read` (a damaged EXIF) and
+   was resized anyway. Observed: about 34 s between the last resized photo (23:46:04) and the
+   end of the run (23:46:38), spent in the manifest, touch and eviction part; not explained
+   yet, harmless at 04:00.
 4. ⬜ home-controller: a REST handler that serves the manifest and the photos from the flash
    drive; `getPhotoFrameConfig()` in `configuration-pi.js`.
 5. ⬜ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
