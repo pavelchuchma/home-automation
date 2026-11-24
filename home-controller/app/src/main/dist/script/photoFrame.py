@@ -3,8 +3,9 @@
 
 Commands:
 
-  prepare-day-set  walks the photo folders, writes the index, draws the daily set,
-                   resizes its photos into the cache and switches to the new set
+  prepare-day-set  walks the photo folders, writes the index, refreshes the GeoNames data,
+                   draws the daily set, resizes its photos into the cache and switches to
+                   the new set
 
 The script is the only writer under the photo-frame directory; home-controller only reads
 there. Layout of that directory:
@@ -14,7 +15,8 @@ there. Layout of that directory:
   sets/<date>.json         manifest of a daily set
   cache/<dayKey>/<id>.jpg  resized photos
   cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF date, location)
-  geonames/                cities500.txt (or .zip) and countryInfo.txt from download.geonames.org
+  geonames/                cities500.txt and countryInfo.txt, downloaded by prepare-day-set
+                           from download.geonames.org when missing or older than 60 days
   lock                     held by a running command
 
 Needs Python 3.9 and Pillow (apt install python3-pil). See doc/photo-frame.md.
@@ -34,12 +36,19 @@ import resource
 import shutil
 import sys
 import time
+import urllib.request
 import zipfile
 from typing import Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple
 
 PHOTO_EXTENSIONS = ('.jpg', '.jpeg')
 JPEG_QUALITY = 85
 MAX_LOCATION_DISTANCE_KM = 100.0
+GEONAMES_URL = 'https://download.geonames.org/export/dump/'
+GEONAMES_CITIES = 'cities500.txt'
+GEONAMES_COUNTRIES = 'countryInfo.txt'
+GEONAMES_ZIP = 'cities500.zip'
+GEONAMES_MAX_AGE_DAYS = 60
+DOWNLOAD_TIMEOUT_SECONDS = 300
 EXIT_FAILED = 1
 EXIT_LOCK_BUSY = 3
 
@@ -331,31 +340,21 @@ class GeoNames:
         self.grid: Optional[Dict[Tuple[int, int], List[Tuple[float, float, str, str]]]] = None
         self.countries: Dict[str, str] = {}
 
-    def _open_cities(self):
-        txt = os.path.join(self.directory, 'cities500.txt')
-        if os.path.exists(txt):
-            return open(txt, encoding='utf-8')
-        archive = os.path.join(self.directory, 'cities500.zip')
-        if os.path.exists(archive):
-            import io
-            return io.TextIOWrapper(zipfile.ZipFile(archive).open('cities500.txt'), encoding='utf-8')
-        return None
-
     def _load(self) -> None:
         self.grid = {}
-        cities = self._open_cities()
-        if cities is None:
+        cities = os.path.join(self.directory, GEONAMES_CITIES)
+        if not os.path.exists(cities):
             self.log(f'no GeoNames data in {self.directory}, photos get no location')
             return
-        with cities:
-            for line in cities:
+        with open(cities, encoding='utf-8') as f:
+            for line in f:
                 fields = line.split('\t')
                 if len(fields) < 9:
                     continue
                 lat, lon = float(fields[4]), float(fields[5])
                 self.grid.setdefault((math.floor(lat), math.floor(lon)), []).append(
                     (lat, lon, fields[1], fields[8]))
-        countries = os.path.join(self.directory, 'countryInfo.txt')
+        countries = os.path.join(self.directory, GEONAMES_COUNTRIES)
         if os.path.exists(countries):
             with open(countries, encoding='utf-8') as f:
                 for line in f:
@@ -393,6 +392,67 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     a = (math.sin((p2 - p1) / 2) ** 2
          + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
     return 2 * 6371.0 * math.asin(math.sqrt(min(1.0, a)))
+
+
+def geonames_valid(directory: str, max_age_days: float, now: float) -> bool:
+    cities = os.path.join(directory, GEONAMES_CITIES)
+    return (os.path.exists(cities) and os.path.exists(os.path.join(directory, GEONAMES_COUNTRIES))
+            and now - os.path.getmtime(cities) < max_age_days * 86400)
+
+
+def clear_geonames(directory: str) -> None:
+    """Deletes the GeoNames files written by this script, leaves anything else in the folder."""
+    if not os.path.isdir(directory):
+        return
+    for name in os.listdir(directory):
+        if name in (GEONAMES_CITIES, GEONAMES_COUNTRIES, GEONAMES_ZIP) or name.endswith('.tmp'):
+            os.remove(os.path.join(directory, name))
+
+
+def download(url: str, path: str, deadline: float) -> None:
+    with urllib.request.urlopen(url, timeout=60) as response, open(path, 'wb') as f:
+        while True:
+            if time.monotonic() > deadline:
+                raise PhotoFrameError(f'download of {url} took longer than {DOWNLOAD_TIMEOUT_SECONDS} s')
+            chunk = response.read(1 << 16)
+            if not chunk:
+                return
+            f.write(chunk)
+
+
+def refresh_geonames(directory: str, base_url: str, max_age_days: float, log: Log = log_stdout,
+                     now: Optional[float] = None) -> None:
+    """Keeps the GeoNames files no older than max_age_days.
+
+    Missing, incomplete or old data is deleted first and then downloaded again, so the run
+    never goes on silently with old data. A failed download leaves no data: the photos get
+    no location and the next run tries again.
+    """
+    if geonames_valid(directory, max_age_days, time.time() if now is None else now):
+        return
+    if os.path.isdir(directory) and os.listdir(directory):
+        log(f'GeoNames data missing, incomplete or older than {max_age_days:g} days, deleted')
+    clear_geonames(directory)
+    os.makedirs(directory, exist_ok=True)
+    archive = os.path.join(directory, GEONAMES_ZIP + '.tmp')
+    cities = os.path.join(directory, GEONAMES_CITIES)
+    countries = os.path.join(directory, GEONAMES_COUNTRIES)
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT_SECONDS
+    try:
+        download(base_url + GEONAMES_ZIP, archive, deadline)
+        with zipfile.ZipFile(archive) as z, z.open(GEONAMES_CITIES) as src, open(cities + '.tmp', 'wb') as dst:
+            shutil.copyfileobj(src, dst)
+        download(base_url + GEONAMES_COUNTRIES, countries + '.tmp', deadline)
+        os.replace(countries + '.tmp', countries)
+        # Written last: its presence and time mark complete data.
+        os.replace(cities + '.tmp', cities)
+        log(f'GeoNames data downloaded from {base_url}')
+    except Exception as e:
+        log(f'GeoNames download failed, photos get no location: {type(e).__name__}: {e}')
+        clear_geonames(directory)
+    finally:
+        if os.path.exists(archive):
+            os.remove(archive)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -544,6 +604,7 @@ def write_text(path: str, text: str) -> None:
 def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int,
                     day_end: datetime.time, max_size: Tuple[int, int], cache_limit_bytes: int,
                     seed: Optional[int] = None, now: Optional[datetime.datetime] = None,
+                    geonames_url: str = GEONAMES_URL, geonames_max_age_days: float = GEONAMES_MAX_AGE_DAYS,
                     log: Log = log_stdout) -> str:
     """Prepares the daily set and switches to it; returns the manifest path.
 
@@ -551,6 +612,7 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
     """
     started = time.monotonic()
     now = now or datetime.datetime.now()
+    os.makedirs(frame_dir, exist_ok=True)
     rules = FolderRules.read(folder_config, log)
     photos = scan_photos(rules, day_end, log)
     if not photos:
@@ -560,7 +622,9 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
         f'{time.monotonic() - started:.0f} s')
     write_index(os.path.join(frame_dir, 'index'), photos)
 
-    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, GeoNames(os.path.join(frame_dir, 'geonames'), log), log)
+    geonames_dir = os.path.join(frame_dir, 'geonames')
+    refresh_geonames(geonames_dir, geonames_url, geonames_max_age_days, log)
+    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, GeoNames(geonames_dir, log), log)
     entries = []
     failed = 0
     for photo in draw(groups, per_day, random.Random(seed)):
@@ -650,6 +714,9 @@ def build_parser() -> argparse.ArgumentParser:
     day_set.add_argument('--count', type=int, default=360, help='photos in the set')
     day_set.add_argument('--per-day', type=int, default=3, help='most photos of one day in the set')
     day_set.add_argument('--seed', type=int, help='random seed, for tests')
+    day_set.add_argument('--geonames-url', default=GEONAMES_URL, help='where the GeoNames files are downloaded from')
+    day_set.add_argument('--geonames-max-age-days', type=float, default=GEONAMES_MAX_AGE_DAYS,
+                         help='older GeoNames data is deleted and downloaded again')
     return parser
 
 
@@ -661,7 +728,9 @@ def main(argv: Optional[List[str]] = None, log: Log = log_stdout) -> int:
         with Lock(os.path.join(args.dir, 'lock'), args.lock_wait):
             if args.command == 'prepare-day-set':
                 prepare_day_set(args.folders, args.dir, args.count, args.per_day, args.day_end, args.size,
-                                args.cache_limit_mb * 1024 * 1024, args.seed, log=log)
+                                args.cache_limit_mb * 1024 * 1024, args.seed,
+                                geonames_url=args.geonames_url, geonames_max_age_days=args.geonames_max_age_days,
+                                log=log)
     except LockBusy as e:
         log(f'another photoFrame.py command holds {e}')
         return EXIT_LOCK_BUSY

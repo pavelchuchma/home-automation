@@ -231,6 +231,10 @@ set.
 - The GeoNames file of places above 500 inhabitants (`cities500`, about 10 MB) is downloaded
   once. The script finds the nearest place. No network access, no extra library, no photo
   position leaves the house.
+  2026-11-24 (owner): decided otherwise, the nightly run downloads the files itself when
+  they are missing or older than 60 days, and deletes old data before the download (see
+  "Script `photoFrame.py`"). Still no photo position leaves the house: it only downloads a
+  public file.
 - Result: place and country, e.g. "Hallstatt, Austria". Names are used as GeoNames has
   them, without translation (owner, 2026-11-22). The country name comes from the GeoNames
   country table.
@@ -448,6 +452,19 @@ the plan did not fix, or where it differs:
 - GeoNames: `geonames/cities500.txt` or the downloaded `cities500.zip` as it is, plus
   `countryInfo.txt`. A place farther than 100 km gives no location (photos at sea or from a
   plane).
+  2026-11-24, decided otherwise (owner): no zip reading, the flash drive has room for the
+  unpacked file. `prepare-day-set` keeps the data itself before the resize: valid means both
+  `cities500.txt` and `countryInfo.txt` exist and `cities500.txt` is younger than 60 days
+  (`--geonames-max-age-days`). Otherwise it deletes its GeoNames files (also a leftover
+  `cities500.zip` and `.tmp` files, nothing else) and downloads `cities500.zip` and
+  `countryInfo.txt` from `--geonames-url` (default `https://download.geonames.org/export/dump/`),
+  unpacks the zip and deletes it; `cities500.txt` is written last, so a half-done download
+  never looks valid. 300 s limit for the downloads. A failure is logged, the run goes on
+  without locations, and the next night tries again. Old data is never used silently. The
+  day batches (`prepare-day`, later) do not download. Tests download through `file://`
+  URLs; 32 tests now.
+  On the Pi (from the manual zip, so deleted first): download and unpacking added about
+  9 s, the 20-photo run took 18.5 s with 130 MB peak RSS.
 - On the Mac a 20-megapixel JPEG takes 0.18 s and about 4 MB above the baseline; the Pi
   numbers are under "Checks before coding".
 - The tests write EXIF sub-IFDs as dicts: Pillow 9.4 on the Pi does not save what `get_ifd()`
@@ -598,6 +615,10 @@ They decide between branches of the plan, and each takes minutes:
    `RaspberryPI/Install.md`, see step 8.
    2026-11-24, later: written, `RaspberryPI/Install.md` §5 (the `/mnt/flash` line of
    `fstab`) and §16 (Pillow, GeoNames).
+   2026-11-24, later: the GeoNames download is no longer an installation step, the script
+   does it (see "Script `photoFrame.py`"). The manual `cities500.zip` in
+   `/mnt/flash/photo-frame/geonames/` was left there on purpose: the first nightly run
+   replaces it.
 2. ⏳ `photoFrame.py prepare-day-set`: folder config, walk, name parsing, draw, resize,
    location, manifest, switch. Unit tests for the folder rules, the name formats, the 04:00
    day boundary and the draw.
@@ -623,8 +644,9 @@ They decide between branches of the plan, and each takes minutes:
    - `sudo apt install python3-pil` (Pillow 9.4.0 on Debian 12);
    - `/mnt/flash`: the USB flash drive, vfat mounted with `uid=1000,gid=1000` (user `pi`)
      and `x-systemd.automount`; the `fstab` line is to be copied from the Pi;
-   - `mkdir -p /mnt/flash/photo-frame/geonames`, then in it
+   - ❌ `mkdir -p /mnt/flash/photo-frame/geonames`, then in it
      `wget https://download.geonames.org/export/dump/cities500.zip https://download.geonames.org/export/dump/countryInfo.txt`;
+     2026-11-24: dropped, the script downloads GeoNames itself.
    - the folder config file (its path is set in `PiConfigurator`);
    - later steps add their own (e.g. the FreeKiosk address and key in `cfg/app.properties`).
 
@@ -632,6 +654,8 @@ They decide between branches of the plan, and each takes minutes:
    same change.
    2026-11-24: ✅ the first three items are in `Install.md` §5 and §16; ⬜ the folder config
    file and the tablet settings come with steps 3 and 7.
+   2026-11-24, later: §16 now says GeoNames needs internet access at 04:00 instead of a
+   manual download.
 
 Steps 1 to 6 can be tried in a desktop browser without the tablet, by opening the address
 of the shell page.

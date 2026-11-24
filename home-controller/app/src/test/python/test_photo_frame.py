@@ -5,11 +5,13 @@ Run from the home-controller directory: python3 -m unittest discover -s app/src/
 import datetime
 import json
 import os
+import pathlib
 import random
 import sys
 import tempfile
 import time
 import unittest
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'main', 'dist', 'script'))
 import photoFrame as pf  # noqa: E402
@@ -178,6 +180,82 @@ def write_geonames(directory):
         f.write('AT\tAUT\t040\tAU\tAustria\n')
 
 
+def make_geonames_source(directory):
+    """The download folder of GeoNames as a file:// URL: cities500.zip and countryInfo.txt."""
+    os.makedirs(directory, exist_ok=True)
+    write_geonames(directory)
+    cities = os.path.join(directory, 'cities500.txt')
+    with zipfile.ZipFile(os.path.join(directory, 'cities500.zip'), 'w') as z:
+        z.write(cities, 'cities500.txt')
+    os.remove(cities)
+    return pathlib.Path(directory).as_uri() + '/'
+
+
+class GeoNamesRefreshTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.url = make_geonames_source(os.path.join(self.tmp.name, 'source'))
+        self.no_source = pathlib.Path(self.tmp.name, 'offline').as_uri() + '/'
+        self.dir = os.path.join(self.tmp.name, 'geonames')
+        self.messages = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refresh(self, url):
+        pf.refresh_geonames(self.dir, url, 60, self.messages.append)
+
+    def age(self, days):
+        stamp = time.time() - days * 86400
+        for name in os.listdir(self.dir):
+            os.utime(os.path.join(self.dir, name), (stamp, stamp))
+
+    def test_missing_data_is_downloaded_and_unpacked(self):
+        self.refresh(self.url)
+        self.assertEqual(['cities500.txt', 'countryInfo.txt'], sorted(os.listdir(self.dir)))
+        self.assertEqual('Prague, Czechia', pf.GeoNames(self.dir, silent).lookup(50.08, 14.43))
+
+    def test_fresh_data_is_kept(self):
+        self.refresh(self.url)
+        self.age(59)
+        self.refresh(self.no_source)
+        self.assertEqual(['cities500.txt', 'countryInfo.txt'], sorted(os.listdir(self.dir)))
+        self.assertEqual(1, len(self.messages), self.messages)
+
+    def test_old_data_is_deleted_before_the_download(self):
+        self.refresh(self.url)
+        self.age(61)
+        self.refresh(self.no_source)
+        self.assertEqual([], os.listdir(self.dir))
+        self.assertIn('older than 60 days', self.messages[1])
+        self.assertIn('download failed', self.messages[2])
+        self.assertIsNone(pf.GeoNames(self.dir, silent).lookup(50.08, 14.43))
+
+    def test_old_data_is_replaced(self):
+        self.refresh(self.url)
+        self.age(61)
+        self.refresh(self.url)
+        self.assertLess(time.time() - os.path.getmtime(os.path.join(self.dir, 'cities500.txt')), 60)
+
+    def test_incomplete_data_and_manual_zip_are_replaced(self):
+        os.makedirs(self.dir)
+        touch(os.path.join(self.dir, 'cities500.zip'), b'old manual download')
+        touch(os.path.join(self.dir, 'countryInfo.txt'))
+        touch(os.path.join(self.dir, 'cities500.txt.tmp'))
+        touch(os.path.join(self.dir, 'README'))
+        self.refresh(self.url)
+        self.assertEqual(['README', 'cities500.txt', 'countryInfo.txt'], sorted(os.listdir(self.dir)))
+
+    def test_broken_archive_leaves_no_data(self):
+        broken = os.path.join(self.tmp.name, 'broken')
+        os.makedirs(broken)
+        touch(os.path.join(broken, 'cities500.zip'), b'not a zip')
+        touch(os.path.join(broken, 'countryInfo.txt'))
+        self.refresh(pathlib.Path(broken).as_uri() + '/')
+        self.assertEqual([], os.listdir(self.dir))
+        self.assertIn('BadZipFile', self.messages[-1])
+
+
 class EvictTest(unittest.TestCase):
     def test_oldest_days_go_first_and_set_days_stay(self):
         with tempfile.TemporaryDirectory() as root:
@@ -253,8 +331,7 @@ class PrepareDaySetTest(unittest.TestCase):
         self.root = self.tmp.name
         self.photos = os.path.join(self.root, 'photos')
         self.frame = os.path.join(self.root, 'frame')
-        os.makedirs(os.path.join(self.frame, 'geonames'))
-        write_geonames(os.path.join(self.frame, 'geonames'))
+        self.geonames_url = make_geonames_source(os.path.join(self.root, 'geonames-source'))
         for day in range(1, 6):
             for hour in (10, 11, 12, 13):
                 save_photo(os.path.join(self.photos, 'trip', f'2026-03-0{day} {hour}.00.00.jpg'), (64, 48))
@@ -271,7 +348,7 @@ class PrepareDaySetTest(unittest.TestCase):
 
     def run_set(self, count, now, seed=1):
         return pf.prepare_day_set(self.config, self.frame, count, 3, DAY_END, (32, 32), 10 ** 9,
-                                  seed=seed, now=now, log=silent)
+                                  seed=seed, now=now, geonames_url=self.geonames_url, log=silent)
 
     def test_set_index_and_pointer(self):
         manifest_path = self.run_set(12, datetime.datetime(2026, 11, 25, 4, 0, 5))
@@ -330,12 +407,15 @@ class PrepareDaySetTest(unittest.TestCase):
     def test_command_line(self):
         messages = []
         code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0',
-                        'prepare-day-set', '--folders', self.config, '--count', '5', '--seed', '3'], messages.append)
+                        'prepare-day-set', '--folders', self.config, '--count', '5', '--seed', '3',
+                        '--geonames-url', self.geonames_url], messages.append)
         self.assertEqual(0, code, messages)
         self.assertTrue(messages[-1].startswith('set '), messages)
+        self.assertTrue(any(m.startswith('GeoNames data downloaded') for m in messages), messages)
         with pf.Lock(os.path.join(self.frame, 'lock'), 0):
             code = pf.main(['--dir', self.frame, '--lock-wait', '0', '--memory-limit-mb', '0',
-                            'prepare-day-set', '--folders', self.config], messages.append)
+                            'prepare-day-set', '--folders', self.config,
+                            '--geonames-url', self.geonames_url], messages.append)
         self.assertEqual(pf.EXIT_LOCK_BUSY, code)
 
 
