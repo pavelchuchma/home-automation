@@ -1,0 +1,343 @@
+"""Tests of app/src/main/dist/script/photoFrame.py.
+
+Run from the home-controller directory: python3 -m unittest discover -s app/src/test/python
+"""
+import datetime
+import json
+import os
+import random
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'main', 'dist', 'script'))
+import photoFrame as pf  # noqa: E402
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+DAY_END = datetime.time(4, 0)
+
+
+def touch(path, content=b''):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as f:
+        f.write(content)
+
+
+def silent(_message):
+    pass
+
+
+class FolderRulesTest(unittest.TestCase):
+    rules = pf.FolderRules.parse([
+        '# shown',
+        '/photos/Akce',
+        '/photos/Rodinka/',
+        '',
+        '!/photos/Rodinka/private',
+        '/photos/Rodinka/private/ok',
+        '/photos/Akce/2020',
+        'relative/path',
+    ], silent)
+
+    def test_longest_match_wins(self):
+        self.assertTrue(self.rules.is_included('/photos/Akce'))
+        self.assertTrue(self.rules.is_included('/photos/Akce/2019/trip'))
+        self.assertTrue(self.rules.is_included('/photos/Rodinka/a'))
+        self.assertFalse(self.rules.is_included('/photos/Rodinka/private'))
+        self.assertFalse(self.rules.is_included('/photos/Rodinka/private/x'))
+        self.assertTrue(self.rules.is_included('/photos/Rodinka/private/ok/y'))
+
+    def test_unmatched_folder_is_not_shown(self):
+        self.assertFalse(self.rules.is_included('/photos'))
+        self.assertFalse(self.rules.is_included('/photos/Other'))
+        self.assertFalse(self.rules.is_included('/photos/AkceX'))
+        self.assertFalse(self.rules.is_included('/relative/path'))
+
+    def test_roots_skip_folders_below_an_included_one(self):
+        self.assertEqual(['/photos/Akce', '/photos/Rodinka'], self.rules.roots())
+
+    def test_folder_named_with_exclamation_mark(self):
+        rules = pf.FolderRules.parse(['/photos/!incoming', '!/photos/!incoming/old'], silent)
+        self.assertTrue(rules.is_included('/photos/!incoming/a'))
+        self.assertFalse(rules.is_included('/photos/!incoming/old'))
+
+
+class WalkTest(unittest.TestCase):
+    def test_walk(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ['a/1.jpg', 'a/2.JPEG', 'a/3.png', 'a/.4.jpg', 'a/.hidden/5.jpg',
+                         'a/private/6.jpg', 'a/private/ok/7.jpg', 'b/8.jpg']:
+                touch(os.path.join(root, name))
+            rules = pf.FolderRules.parse([
+                f'{root}/a', f'!{root}/a/private', f'{root}/a/private/ok', f'{root}/missing'], silent)
+            messages = []
+            found = sorted(os.path.relpath(p, root) for p in pf.walk_photos(rules, messages.append))
+            self.assertEqual(['a/1.jpg', 'a/2.JPEG', 'a/private/ok/7.jpg'], found)
+            self.assertEqual([f'folder not found: {root}/missing'], messages)
+
+
+class NameTest(unittest.TestCase):
+    def test_formats(self):
+        expected = datetime.datetime(2004, 6, 11, 20, 57, 46)
+        self.assertEqual(expected, pf.parse_name_time('2004_06_11-20_57_46.jpg'))
+        self.assertEqual(expected, pf.parse_name_time('2004-06-11 20.57.46.jpg'))
+        self.assertEqual(expected, pf.parse_name_time('20040611_205746.jpg'))
+        self.assertEqual(expected, pf.parse_name_time('20040611_205746_HDR.jpg'))
+
+    def test_no_date(self):
+        self.assertIsNone(pf.parse_name_time('DSC08571.JPG'))
+        self.assertIsNone(pf.parse_name_time('strom 143.JPG'))
+        self.assertIsNone(pf.parse_name_time('IMG_20040611_205746.jpg'))
+        self.assertIsNone(pf.parse_name_time('2004_13_11-20_57_46.jpg'))
+
+    def test_day_ends_at_four(self):
+        self.assertEqual('2026-03-23', pf.day_key_of(datetime.datetime(2026, 3, 24, 3, 59, 59), DAY_END))
+        self.assertEqual('2026-03-24', pf.day_key_of(datetime.datetime(2026, 3, 24, 4, 0, 0), DAY_END))
+        self.assertEqual('2026-02-28', pf.day_key_of(datetime.datetime(2026, 3, 1, 1, 0), DAY_END))
+
+    def test_photo_keys(self):
+        dated = pf.make_photo('/p/trip/2026-03-24 02.00.00.jpg', DAY_END)
+        self.assertEqual(pf.Photo('2026-03-23', '2026-03-24T02:00:00', '/p/trip/2026-03-24 02.00.00.jpg'), dated)
+        undated = pf.make_photo('/p/trip/DSC1.JPG', DAY_END)
+        self.assertRegex(undated.day_key, r'^f-[0-9a-f]{12}$')
+        self.assertEqual(undated.day_key, pf.make_photo('/p/trip/DSC2.JPG', DAY_END).day_key)
+        self.assertNotEqual(undated.day_key, pf.make_photo('/p/other/DSC1.JPG', DAY_END).day_key)
+        self.assertEqual('', undated.time)
+        self.assertRegex(pf.photo_id('/p/trip/DSC1.JPG'), r'^[0-9a-f]{12}$')
+        self.assertEqual(pf.photo_id('/p/trip/DSC1.JPG'), pf.photo_id('/p/trip/DSC1.JPG'))
+
+
+class DrawTest(unittest.TestCase):
+    def test_at_most_per_day_photos_of_one_day(self):
+        groups = {'big': [pf.Photo('big', '', f'/big/{i}') for i in range(100)]}
+        for day in range(10):
+            groups[f'd{day}'] = [pf.Photo(f'd{day}', '', f'/d{day}')]
+        drawn = list(pf.draw(groups, 3, random.Random(1)))
+        self.assertEqual(13, len(drawn))
+        self.assertEqual(3, sum(1 for p in drawn if p.day_key == 'big'))
+        self.assertEqual(len(drawn), len(set(drawn)))
+
+    def test_same_seed_same_draw(self):
+        groups = {f'd{d}': [pf.Photo(f'd{d}', '', f'/d{d}/{i}') for i in range(5)] for d in range(20)}
+        self.assertEqual(list(pf.draw(groups, 3, random.Random(7))), list(pf.draw(groups, 3, random.Random(7))))
+
+    def test_days_are_drawn_evenly(self):
+        groups = {'big': [pf.Photo('big', '', f'/big/{i}') for i in range(1000)],
+                  'small': [pf.Photo('small', '', f'/small/{i}') for i in range(1000)]}
+        first = [next(pf.draw(groups, 1, random.Random(seed))).day_key for seed in range(200)]
+        self.assertGreater(first.count('small'), 60)
+        self.assertGreater(first.count('big'), 60)
+
+
+class ExifTest(unittest.TestCase):
+    def test_gps(self):
+        gps = {1: 'N', 2: (50.0, 5.0, 0.0), 3: b'W', 4: ((14, 1), (30, 1), (0, 1))}
+        lat, lon = pf.parse_gps(gps)
+        self.assertAlmostEqual(50.0833, lat, places=3)
+        self.assertAlmostEqual(-14.5, lon, places=3)
+        self.assertIsNone(pf.parse_gps({1: 'N', 2: (0, 0, 0), 3: 'E', 4: (0, 0, 0)}))
+        self.assertIsNone(pf.parse_gps({1: 'N', 2: ((1, 0), (0, 1), (0, 1)), 3: 'E', 4: (1, 0, 0)}))
+        self.assertIsNone(pf.parse_gps({1: 'N'}))
+
+    def test_time(self):
+        self.assertEqual('2020-01-02T03:04:05', pf.parse_exif_time('2020:01:02 03:04:05\x00'))
+        self.assertIsNone(pf.parse_exif_time('0000:00:00 00:00:00'))
+        self.assertIsNone(pf.parse_exif_time(None))
+
+
+class GeoNamesTest(unittest.TestCase):
+    def test_nearest_place(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_geonames(root)
+            geo = pf.GeoNames(root, silent)
+            self.assertEqual('Prague, Czechia', geo.lookup(50.08, 14.43))
+            self.assertEqual('Hallstatt, Austria', geo.lookup(47.55, 13.62))
+            self.assertEqual('Brno, Czechia', geo.lookup(48.95, 16.6))  # nearest is in another cell
+            self.assertIsNone(geo.lookup(0.0, -30.0))  # too far from any place
+
+    def test_no_data(self):
+        with tempfile.TemporaryDirectory() as root:
+            messages = []
+            self.assertIsNone(pf.GeoNames(root, messages.append).lookup(50, 14))
+            self.assertEqual(1, len(messages))
+
+
+def write_geonames(directory):
+    places = [('Prague', 50.088, 14.421, 'CZ'), ('Hallstatt', 47.562, 13.649, 'AT'), ('Brno', 49.195, 16.608, 'CZ')]
+    with open(os.path.join(directory, 'cities500.txt'), 'w', encoding='utf-8') as f:
+        for i, (name, lat, lon, country) in enumerate(places):
+            f.write('\t'.join([str(i), name, name, '', str(lat), str(lon), 'P', 'PPL', country] + [''] * 10) + '\n')
+    with open(os.path.join(directory, 'countryInfo.txt'), 'w', encoding='utf-8') as f:
+        f.write('#ISO\tISO3\tISO-Numeric\tfips\tCountry\n')
+        f.write('CZ\tCZE\t203\tEZ\tCzechia\n')
+        f.write('AT\tAUT\t040\tAU\tAustria\n')
+
+
+class EvictTest(unittest.TestCase):
+    def test_oldest_days_go_first_and_set_days_stay(self):
+        with tempfile.TemporaryDirectory() as root:
+            now = time.time()
+            for age, day in enumerate(['new', 'mid', 'old', 'oldest-protected']):
+                touch(os.path.join(root, day, 'a.jpg'), b'x' * 1000)
+                touch(os.path.join(root, day, 'ready.jsonl'))
+                os.utime(os.path.join(root, day, 'ready.jsonl'), (now - age * 100, now - age * 100))
+            cache = pf.Cache(root, (10, 10), pf.GeoNames(root, silent), silent)
+            cache.evict(3000, {'oldest-protected'})
+            self.assertEqual(['mid', 'new', 'oldest-protected'], sorted(os.listdir(root)))
+            cache.evict(5000, set())
+            self.assertEqual(['mid', 'new', 'oldest-protected'], sorted(os.listdir(root)))
+
+
+class LockTest(unittest.TestCase):
+    def test_second_command_waits_then_gives_up(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = os.path.join(root, 'lock')
+            with pf.Lock(path, 0):
+                with self.assertRaises(pf.LockBusy):
+                    with pf.Lock(path, 0):
+                        pass
+            with pf.Lock(path, 0):
+                pass
+
+
+def save_photo(path, size, orientation=1, gps=None, taken=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    # IFDs set as dicts; Pillow 9.4 (Debian 12) does not save what get_ifd() returns for a new Exif.
+    if gps:
+        exif[0x8825] = {1: 'N', 2: (gps[0], 0.0, 0.0), 3: 'E', 4: (gps[1], 0.0, 0.0)}
+    if taken:
+        exif[0x8769] = {0x9003: taken}
+    Image.new('RGB', size, (120, 60, 30)).save(path, exif=exif)
+
+
+@unittest.skipIf(Image is None, 'Pillow is not installed')
+class ResizeTest(unittest.TestCase):
+    def test_rotated_photo_fits_the_screen(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, target = os.path.join(root, 'in.jpg'), os.path.join(root, 'out.jpg')
+            save_photo(source, (4000, 3000), orientation=6, gps=(50.0, 14.0), taken='2020:01:02 03:04:05')
+            size, exif = pf.resize_photo(source, target, (1920, 1200))
+            self.assertEqual((900, 1200), size)
+            self.assertEqual('2020-01-02T03:04:05', exif.taken)
+            self.assertEqual((50.0, 14.0), exif.gps)
+            with Image.open(target) as out:
+                self.assertEqual((900, 1200), out.size)
+            self.assertEqual(['in.jpg', 'out.jpg'], sorted(os.listdir(root)))
+
+    def test_small_photo_is_not_enlarged(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, target = os.path.join(root, 'in.jpg'), os.path.join(root, 'out.jpg')
+            save_photo(source, (800, 600))
+            self.assertEqual((800, 600), pf.resize_photo(source, target, (1920, 1200))[0])
+
+    def test_broken_file_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            source, target = os.path.join(root, 'in.jpg'), os.path.join(root, 'out.jpg')
+            touch(source, b'not a jpeg')
+            with self.assertRaises(Exception):
+                pf.resize_photo(source, target, (1920, 1200))
+            self.assertEqual(['in.jpg'], os.listdir(root))
+
+
+@unittest.skipIf(Image is None, 'Pillow is not installed')
+class PrepareDaySetTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.photos = os.path.join(self.root, 'photos')
+        self.frame = os.path.join(self.root, 'frame')
+        os.makedirs(os.path.join(self.frame, 'geonames'))
+        write_geonames(os.path.join(self.frame, 'geonames'))
+        for day in range(1, 6):
+            for hour in (10, 11, 12, 13):
+                save_photo(os.path.join(self.photos, 'trip', f'2026-03-0{day} {hour}.00.00.jpg'), (64, 48))
+        save_photo(os.path.join(self.photos, 'trip', '2026_03_01-12_30_00.jpg'), (64, 48), gps=(50.088, 14.421))
+        save_photo(os.path.join(self.photos, 'old', 'DSC1.JPG'), (48, 64), taken='2001:05:06 07:08:09')
+        touch(os.path.join(self.photos, 'old', 'DSC2.JPG'), b'broken')
+        touch(os.path.join(self.photos, 'private', '2026-03-01 10.00.00.jpg'), b'never read')
+        self.config = os.path.join(self.root, 'folders')
+        with open(self.config, 'w') as f:
+            f.write(f'{self.photos}\n!{self.photos}/private\n')
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_set(self, count, now, seed=1):
+        return pf.prepare_day_set(self.config, self.frame, count, 3, DAY_END, (32, 32), 10 ** 9,
+                                  seed=seed, now=now, log=silent)
+
+    def test_set_index_and_pointer(self):
+        manifest_path = self.run_set(12, datetime.datetime(2026, 11, 25, 4, 0, 5))
+        with open(manifest_path) as f:
+            manifest = json.load(f)
+        self.assertEqual('2026-11-25T04:00:05', manifest['id'])
+        photos = manifest['photos']
+        self.assertEqual(12, len(photos))
+        for day in {p['day'] for p in photos}:
+            self.assertLessEqual(sum(1 for p in photos if p['day'] == day), 3)
+        for p in photos:
+            self.assertTrue(os.path.exists(os.path.join(self.frame, 'cache', p['day'], p['id'] + '.jpg')))
+            self.assertLessEqual(max(p['w'], p['h']), 32)
+            self.assertNotIn(self.photos, json.dumps(p))
+        with open(os.path.join(self.frame, 'current')) as f:
+            self.assertEqual('sets/2026-11-25.json\n', f.read())
+
+        with open(os.path.join(self.frame, 'index')) as f:
+            lines = [line.rstrip('\n').split('\t') for line in f]
+        self.assertEqual(23, len(lines))
+        self.assertEqual(sorted(lines), lines)
+        self.assertNotIn('private', ''.join(line[2] for line in lines))
+        self.assertIn(['2026-03-01', '2026-03-01T12:30:00', f'{self.photos}/trip/2026_03_01-12_30_00.jpg'], lines)
+
+    def test_all_photos_with_broken_one_skipped(self):
+        manifest_path = self.run_set(100, datetime.datetime(2026, 11, 25, 4, 0))
+        with open(manifest_path) as f:
+            photos = json.load(f)['photos']
+        # 5 days of 5 and 4 photos at most 3 each, plus the readable undated photo.
+        self.assertEqual(16, len(photos))
+        undated = [p for p in photos if p['day'].startswith('f-')]
+        self.assertEqual([('2001-05-06T07:08:09', 'old')], [(p['time'], p['folder']) for p in undated])
+        located = [p for p in photos if p['location']]
+        for p in located:
+            self.assertEqual(('2026-03-01T12:30:00', 'Prague, Czechia'), (p['time'], p['location']))
+
+    def test_new_set_replaces_the_old_one_and_reuses_the_cache(self):
+        self.run_set(12, datetime.datetime(2026, 11, 25, 4, 0))
+        before = {os.path.join(d, f): os.stat(os.path.join(d, f)).st_mtime_ns
+                  for d, _, files in os.walk(os.path.join(self.frame, 'cache')) for f in files if f.endswith('.jpg')}
+        self.run_set(12, datetime.datetime(2026, 11, 26, 4, 0))
+        self.assertEqual(['2026-11-26.json'], os.listdir(os.path.join(self.frame, 'sets')))
+        for path, mtime in before.items():
+            self.assertEqual(mtime, os.stat(path).st_mtime_ns, path)
+
+    def test_failure_keeps_the_previous_set(self):
+        self.run_set(12, datetime.datetime(2026, 11, 25, 4, 0))
+        with open(self.config, 'w') as f:
+            f.write(f'{self.root}/unmounted\n')
+        with self.assertRaises(pf.PhotoFrameError):
+            self.run_set(12, datetime.datetime(2026, 11, 26, 4, 0))
+        with open(os.path.join(self.frame, 'current')) as f:
+            self.assertEqual('sets/2026-11-25.json\n', f.read())
+        self.assertEqual(['2026-11-25.json'], os.listdir(os.path.join(self.frame, 'sets')))
+
+    def test_command_line(self):
+        messages = []
+        code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0',
+                        'prepare-day-set', '--folders', self.config, '--count', '5', '--seed', '3'], messages.append)
+        self.assertEqual(0, code, messages)
+        self.assertTrue(messages[-1].startswith('set '), messages)
+        with pf.Lock(os.path.join(self.frame, 'lock'), 0):
+            code = pf.main(['--dir', self.frame, '--lock-wait', '0', '--memory-limit-mb', '0',
+                            'prepare-day-set', '--folders', self.config], messages.append)
+        self.assertEqual(pf.EXIT_LOCK_BUSY, code)
+
+
+if __name__ == '__main__':
+    unittest.main()

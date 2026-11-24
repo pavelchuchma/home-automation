@@ -25,6 +25,13 @@ the same day. Also decided: the day of a photo is browsed by hand and returns to
 slideshow by itself (sections "Decisions" and "Slideshow of the day"), and it is resized in
 batches, one conversion at a time (change E). Still nothing implemented.
 
+2026-11-24 (later): implementation started. ✅ `photoFrame.py prepare-day-set` with unit tests
+(step 2 of "Implementation steps"), committed the same day. It passes on the Mac under Python 3.13
+and 3.9 and on the Pi (Python 3.11.2, Pillow 9.4.0 installed the same day). The checks on the
+Pi are done, GeoNames included (see "Checks before coding"). The two owner
+questions are answered: a `photoFrame.dir` override for the Mac, duplicates stay. Details and
+deviations under "Script `photoFrame.py`" and "Implementation steps".
+
 ## Summary
 
 The wall tablet (see `../../../tablet/README.md`) shows the home-controller web UI. When
@@ -413,6 +420,39 @@ the open point "who reads the folder config" is answered, only the script.
   name formats, the 04:00 boundary, the draw, the keys and the eviction order. The resize
   test is skipped where Pillow is missing.
 
+2026-11-24, ✅ `prepare-day-set` implemented in `app/src/main/dist/script/photoFrame.py`, 26
+tests in `app/src/test/python/test_photo_frame.py` (run from `home-controller`:
+`python3 -m unittest discover -s app/src/test/python`; not part of the Gradle build). The
+script lands in the distribution tar as `home-controller-0.1.0/script/photoFrame.py`. Details
+the plan did not fix, or where it differs:
+
+- Command line: global `--dir`, `--size 1920x1200`, `--day-end 04:00`, `--cache-limit-mb`,
+  `--memory-limit-mb` (default 600, 0 = none), `--lock-wait` (default 600 s); then
+  `prepare-day-set --folders F --count 360 --per-day 3 [--seed N]`. Exit codes: 0 done,
+  1 failed (the previous set stays), 3 lock still busy after `--lock-wait`.
+- The lock waits instead of failing at once, so a nightly run started while a leftover batch
+  ends still runs.
+- `nice` and `ionice` are not applied by the script; home-controller puts them in front of
+  the command.
+- Hidden files and folders (leading `.`, e.g. macOS `._x.jpg`) are skipped. A missing
+  included folder (disk not mounted) is logged; no photo at all fails the run.
+- `current` holds the relative name of the manifest, e.g. `sets/2026-11-25.json`. Every other
+  manifest in `sets/` is deleted after the switch.
+- Manifest: `id` (time of the run, the page reloads when it changes), `size`, and per photo
+  `id`, `day`, `time` (from the name, else the EXIF date, else null), `folder` (last folder
+  name), `location`, `w`, `h`. No source path.
+- `ready.jsonl` line: `id`, `w`, `h`, `taken` (EXIF), `location`. A photo already in the cache
+  is not resized again, so a day that comes back in a later set costs nothing.
+- Eviction measures each day by the mtime of its `ready.jsonl`; the run touches the days of
+  the new set.
+- GeoNames: `geonames/cities500.txt` or the downloaded `cities500.zip` as it is, plus
+  `countryInfo.txt`. A place farther than 100 km gives no location (photos at sea or from a
+  plane).
+- On the Mac a 20-megapixel JPEG takes 0.18 s and about 4 MB above the baseline; the Pi
+  numbers are under "Checks before coding".
+- The tests write EXIF sub-IFDs as dicts: Pillow 9.4 on the Pi does not save what `get_ifd()`
+  returns for a new `Exif`. Reading real photos works the same in 9.4 and 11.
+
 ### home-controller
 
 `extensions/external/photoframe/`:
@@ -520,6 +560,20 @@ They decide between branches of the plan, and each takes minutes:
   listeners in the document of a same-origin iframe.
 - Pi: Python and Pillow version after `apt install python3-pil`; time and memory for 20
   photos; the user that runs home-controller can write `/mnt/flash` and read the photo tree.
+  2026-11-24, ✅ done: Debian 12 with Python 3.11.2; `python3-pil` installed, Pillow 9.4.0.
+  `/mnt/flash` is vfat mounted with `uid=1000,gid=1000` (user `pi`, who runs home-controller)
+  and `x-systemd.automount`; write, rename over a file, `flock` and `utime` work there. All 26
+  tests pass on the Pi with their temporary files on the flash drive. A run of
+  `prepare-day-set --count 20` on `Akce/260300 Vietnam trip` (942 photos, disk already
+  spinning, under `nice` / `ionice`, without GeoNames): 6.7 s in all, about 0.3 s per photo,
+  peak RSS 59 MB, about 440 KB per resized photo. So a set of 360 takes about 2 minutes and
+  160 MB. Memory with GeoNames loaded is not measured yet.
+  2026-11-24, later: the same run with GeoNames (`cities500.zip`, 14 MB, 42 MB unpacked,
+  read from the zip): 9.3 s, peak RSS 127 MB, so the place table costs about 3 s and 70 MB
+  once per run. 19 of 20 photos got a location. The 600 MB address-space limit leaves room.
+  Some names are parts of a town rather than the town ("Vinhomes Royal City", a district of
+  Hanoi; "Huyện Bảo Lâm", a district), because `cities500` also holds sections of populated
+  places (feature code `PPLX`). Leaving them out is possible, not decided.
 - ❌ Pi: the largest day and the largest undated folder, from one listing. It tells whether
   change E is enough or the day view needs paging.
   2026-11-24: dropped, the batches of change E are the paging.
@@ -528,18 +582,29 @@ They decide between branches of the plan, and each takes minutes:
 
 - ✅ Changes A to F: agreed?
   2026-11-24: all agreed by the owner; E in the form of batches described above.
-- Development on the Mac has no `/mnt/flash`. Proposal: an optional `photoFrame.dir` in the
+- ✅ Development on the Mac has no `/mnt/flash`. Proposal: an optional `photoFrame.dir` in the
   git-ignored `cfg/app.properties` that replaces the `PiConfigurator` value. Or develop only
   against the Pi.
-- The same photo in two folders (phone import and a sorted album) shows twice in a day
+  2026-11-24: the owner chose the `photoFrame.dir` override.
+- ✅ The same photo in two folders (phone import and a sorted album) shows twice in a day
   slideshow. Leave it, or drop one by day, time and file size?
+  2026-11-24: the owner chose to leave it, duplicates show twice.
 
 ## Implementation steps
 
-1. ⬜ Install Pillow on the Pi; download the GeoNames file.
-2. ⬜ `photoFrame.py prepare-day-set`: folder config, walk, name parsing, draw, resize,
+1. ✅ Install Pillow on the Pi; download the GeoNames file.
+   2026-11-24: Pillow 9.4.0 installed (`apt install python3-pil`). `cities500.zip` and
+   `countryInfo.txt` downloaded to `/mnt/flash/photo-frame/geonames/`. Not yet written to
+   `RaspberryPI/Install.md`, see step 8.
+   2026-11-24, later: written, `RaspberryPI/Install.md` §5 (the `/mnt/flash` line of
+   `fstab`) and §16 (Pillow, GeoNames).
+2. ⏳ `photoFrame.py prepare-day-set`: folder config, walk, name parsing, draw, resize,
    location, manifest, switch. Unit tests for the folder rules, the name formats, the 04:00
    day boundary and the draw.
+   2026-11-24: script and tests done (see "Script `photoFrame.py`"), tests pass on the Pi, a
+   run by hand on 20 real photos worked (numbers under "Checks before coding"). Open: a full
+   run of 360 with GeoNames and the real folder config. The cache eviction of step 6 came
+   with it.
 3. ⬜ home-controller: the photo frame component created in `PiConfigurator`, which starts
    the script at the configured time.
 4. ⬜ home-controller: a REST handler that serves the manifest and the photos from the flash
@@ -552,6 +617,21 @@ They decide between branches of the plan, and each takes minutes:
    integration, `integration-design.md` test plan step 11).
 8. ⬜ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
    `tablet/README.md`.
+   2026-11-24 (owner): every installation step on the Pi goes to
+   `../../../RaspberryPI/Install.md` (repo root), so the Pi can be rebuilt from it; the rule
+   is also in `CLAUDE.md` ("Installation steps on the Pi"). Known so far:
+   - `sudo apt install python3-pil` (Pillow 9.4.0 on Debian 12);
+   - `/mnt/flash`: the USB flash drive, vfat mounted with `uid=1000,gid=1000` (user `pi`)
+     and `x-systemd.automount`; the `fstab` line is to be copied from the Pi;
+   - `mkdir -p /mnt/flash/photo-frame/geonames`, then in it
+     `wget https://download.geonames.org/export/dump/cities500.zip https://download.geonames.org/export/dump/countryInfo.txt`;
+   - the folder config file (its path is set in `PiConfigurator`);
+   - later steps add their own (e.g. the FreeKiosk address and key in `cfg/app.properties`).
+
+   Each later step that installs or configures something on the Pi adds it there in the
+   same change.
+   2026-11-24: ✅ the first three items are in `Install.md` §5 and §16; ⬜ the folder config
+   file and the tablet settings come with steps 3 and 7.
 
 Steps 1 to 6 can be tried in a desktop browser without the tablet, by opening the address
 of the shell page.
@@ -567,3 +647,21 @@ of the shell page.
 - To verify on the tablet: after `/api/screen/off` the page gets `visibilitychange` with
   `hidden`, and with `visible` after `/api/screen/on`. Not measured yet. If the event does
   not come, the slideshow needs another stop signal.
+
+## Ideas (not part of this issue)
+
+- Names of peaks, castles and other places in the caption (owner, 2026-11-24). GeoNames has
+  them beside the towns: class `T` (`MT` mountain, `PK` peak, `HLL` hill, `PASS`), `H`
+  (`LK` lake, `WTRF` waterfall), `S` (`CSTL` castle, `CH` church, `HUT` hut), `L` (`PRK`
+  park, `RESV` reserve). They come in `allCountries.zip` (roughly 400 MB packed, over 1 GB
+  and 10 million rows unpacked; sizes from memory, not checked) or per country (`CZ.zip`,
+  `AT.zip`, ...), from the same place as `cities500`. OpenStreetMap extracts (Geofabrik) are
+  more detailed but harder to process.
+  - Memory: the full file does not fit the 2 GB Pi. It would be filtered once into a small
+    file (e.g. only peaks and castles of chosen countries), not every night.
+  - The nearest peak is not where the photo was taken: a photo from a valley 3 km below
+    Sněžka must not say "Sněžka". A peak is used only within a few hundred metres (300 to
+    500 m), or when `GPSAltitude` from the EXIF matches the elevation of the peak; otherwise
+    the town stays. Caption e.g. `Sněžka · Pec pod Sněžkou, Czechia`.
+  - To be done after the first working frame. It only changes the function that turns a
+    position into a text (`GeoNames.lookup` in `photoFrame.py`); nothing else depends on it.

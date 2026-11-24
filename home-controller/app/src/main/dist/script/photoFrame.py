@@ -1,0 +1,675 @@
+#!/usr/bin/env python3
+"""Prepares the photos of the photo frame on the wall tablet.
+
+Commands:
+
+  prepare-day-set  walks the photo folders, writes the index, draws the daily set,
+                   resizes its photos into the cache and switches to the new set
+
+The script is the only writer under the photo-frame directory; home-controller only reads
+there. Layout of that directory:
+
+  index                    every photo of the included folders: dayKey <tab> time <tab> path
+  current                  name of the manifest of the active daily set, e.g. sets/2026-11-25.json
+  sets/<date>.json         manifest of a daily set
+  cache/<dayKey>/<id>.jpg  resized photos
+  cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF date, location)
+  geonames/                cities500.txt (or .zip) and countryInfo.txt from download.geonames.org
+  lock                     held by a running command
+
+Needs Python 3.9 and Pillow (apt install python3-pil). See doc/photo-frame.md.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import fcntl
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import resource
+import shutil
+import sys
+import time
+import zipfile
+from typing import Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple
+
+PHOTO_EXTENSIONS = ('.jpg', '.jpeg')
+JPEG_QUALITY = 85
+MAX_LOCATION_DISTANCE_KM = 100.0
+EXIT_FAILED = 1
+EXIT_LOCK_BUSY = 3
+
+# The three date formats of the file names: 2004_06_11-20_57_46, 2014-05-22 23.39.56, 20200908_083910.
+NAME_PATTERNS = (
+    re.compile(r'(\d{4})_(\d{2})_(\d{2})-(\d{2})_(\d{2})_(\d{2})'),
+    re.compile(r'(\d{4})-(\d{2})-(\d{2}) (\d{2})\.(\d{2})\.(\d{2})'),
+    re.compile(r'(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})'),
+)
+
+Log = Callable[[str], None]
+
+
+def log_stdout(message: str) -> None:
+    print(message, flush=True)
+
+
+class PhotoFrameError(Exception):
+    pass
+
+
+class LockBusy(Exception):
+    pass
+
+
+# ---------------------------------------------------------------------------------------------
+# Folder config
+
+
+class FolderRules:
+    """Absolute folder paths, a leading '!' excludes; the longest matching path wins."""
+
+    def __init__(self, rules: Dict[str, bool]):
+        self.rules = rules
+
+    @staticmethod
+    def parse(lines: Iterable[str], log: Log = log_stdout) -> FolderRules:
+        rules: Dict[str, bool] = {}
+        for number, raw in enumerate(lines, 1):
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            included = not line.startswith('!')
+            path = line if included else line[1:]
+            if not path.startswith('/'):
+                log(f'folder config line {number} ignored, not an absolute path: {line}')
+                continue
+            rules[os.path.normpath(path)] = included
+        return FolderRules(rules)
+
+    @staticmethod
+    def read(path: str, log: Log = log_stdout) -> FolderRules:
+        with open(path, encoding='utf-8') as f:
+            return FolderRules.parse(f, log)
+
+    @staticmethod
+    def _is_under(path: str, folder: str) -> bool:
+        return path == folder or path.startswith(folder.rstrip('/') + '/')
+
+    def is_included(self, path: str) -> bool:
+        best = None
+        for folder in self.rules:
+            if self._is_under(path, folder) and (best is None or len(folder) > len(best)):
+                best = folder
+        return best is not None and self.rules[best]
+
+    def has_included_below(self, path: str) -> bool:
+        return any(included and folder != path and self._is_under(folder, path)
+                   for folder, included in self.rules.items())
+
+    def roots(self) -> List[str]:
+        """Included folders that are not below another included folder."""
+        included = [folder for folder, inc in self.rules.items() if inc]
+        return sorted(folder for folder in included
+                      if not any(other != folder and self._is_under(folder, other) for other in included))
+
+
+def walk_photos(rules: FolderRules, log: Log = log_stdout) -> Iterator[str]:
+    """Paths of the JPEG files in the included folders. Hidden files and folders are skipped."""
+    for root in rules.roots():
+        if not os.path.isdir(root):
+            log(f'folder not found: {root}')
+            continue
+        for dir_path, dir_names, file_names in os.walk(root, onerror=lambda e: log(f'cannot list: {e}')):
+            dir_names[:] = sorted(
+                name for name in dir_names
+                if not name.startswith('.')
+                and (rules.is_included(os.path.join(dir_path, name))
+                     or rules.has_included_below(os.path.join(dir_path, name))))
+            if not rules.is_included(dir_path):
+                continue
+            for name in sorted(file_names):
+                if not name.startswith('.') and name.lower().endswith(PHOTO_EXTENSIONS):
+                    yield os.path.join(dir_path, name)
+
+
+# ---------------------------------------------------------------------------------------------
+# Index
+
+
+class Photo(NamedTuple):
+    day_key: str
+    time: str  # ISO date and time from the file name, '' when the name has none
+    path: str
+
+
+def parse_name_time(name: str) -> Optional[datetime.datetime]:
+    for pattern in NAME_PATTERNS:
+        match = pattern.match(name)
+        if match:
+            try:
+                return datetime.datetime(*(int(group) for group in match.groups()))
+            except ValueError:
+                return None
+    return None
+
+
+def short_hash(text: str) -> str:
+    return hashlib.sha1(text.encode('utf-8', 'surrogateescape')).hexdigest()[:12]
+
+
+def photo_id(path: str) -> str:
+    return short_hash(path)
+
+
+def folder_day_key(folder: str) -> str:
+    return 'f-' + short_hash(folder)
+
+
+def day_key_of(taken: datetime.datetime, day_end: datetime.time) -> str:
+    """A photo taken before the end of the day belongs to the previous day."""
+    shift = datetime.timedelta(hours=day_end.hour, minutes=day_end.minute)
+    return (taken - shift).date().isoformat()
+
+
+def make_photo(path: str, day_end: datetime.time) -> Photo:
+    taken = parse_name_time(os.path.basename(path))
+    if taken is None:
+        return Photo(folder_day_key(os.path.dirname(path)), '', path)
+    return Photo(day_key_of(taken, day_end), taken.isoformat(), path)
+
+
+def scan_photos(rules: FolderRules, day_end: datetime.time, log: Log = log_stdout) -> List[Photo]:
+    photos = []
+    for path in walk_photos(rules, log):
+        if '\t' in path or '\n' in path:
+            log(f'skipped, tab or newline in the path: {path!r}')
+            continue
+        photos.append(make_photo(path, day_end))
+    photos.sort()
+    return photos
+
+
+def write_index(path: str, photos: List[Photo]) -> None:
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', errors='surrogateescape') as f:
+        for photo in photos:
+            f.write(f'{photo.day_key}\t{photo.time}\t{photo.path}\n')
+    os.replace(tmp, path)
+
+
+def group_by_day(photos: Iterable[Photo]) -> Dict[str, List[Photo]]:
+    groups: Dict[str, List[Photo]] = {}
+    for photo in photos:
+        groups.setdefault(photo.day_key, []).append(photo)
+    return groups
+
+
+def draw(groups: Dict[str, List[Photo]], per_day: int, rng: random.Random) -> Iterator[Photo]:
+    """Random day first, then a random photo of it, at most per_day photos of one day.
+
+    Yields until every day is used up, so the caller takes spare candidates for photos that
+    cannot be read.
+    """
+    remaining: Dict[str, List[Photo]] = {}
+    taken: Dict[str, int] = {}
+    keys = sorted(groups)
+    while keys:
+        i = rng.randrange(len(keys))
+        key = keys[i]
+        if key not in remaining:
+            remaining[key] = list(groups[key])
+            taken[key] = 0
+        photos = remaining[key]
+        photo = photos.pop(rng.randrange(len(photos)))
+        taken[key] += 1
+        if taken[key] >= per_day or not photos:
+            keys[i] = keys[-1]
+            keys.pop()
+        yield photo
+
+
+# ---------------------------------------------------------------------------------------------
+# EXIF and resize
+
+
+class ExifInfo(NamedTuple):
+    orientation: int
+    taken: Optional[str]  # ISO date and time
+    gps: Optional[Tuple[float, float]]
+
+
+def _rational(value) -> float:
+    if isinstance(value, tuple) and len(value) == 2:  # (numerator, denominator) of old Pillow
+        return value[0] / value[1]
+    return float(value)
+
+
+def _degrees(value) -> float:
+    d, m, s = (_rational(part) for part in value)
+    return d + m / 60.0 + s / 3600.0
+
+
+def _text(value) -> str:
+    if isinstance(value, bytes):
+        value = value.decode('ascii', 'replace')
+    return str(value).strip('\x00 ').upper()
+
+
+def parse_gps(gps) -> Optional[Tuple[float, float]]:
+    if not isinstance(gps, dict) or not all(tag in gps for tag in (1, 2, 3, 4)):
+        return None
+    try:
+        lat = _degrees(gps[2]) * (-1 if _text(gps[1]) == 'S' else 1)
+        lon = _degrees(gps[4]) * (-1 if _text(gps[3]) == 'W' else 1)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
+        return None
+    return lat, lon
+
+
+def parse_exif_time(value) -> Optional[str]:
+    if value is None:
+        return None
+    try:
+        return datetime.datetime.strptime(_text(value), '%Y:%m:%d %H:%M:%S').isoformat()
+    except ValueError:
+        return None
+
+
+def read_exif(image) -> ExifInfo:
+    try:
+        exif = image._getexif() or {}
+    except Exception:
+        exif = {}
+    orientation = exif.get(0x0112)
+    return ExifInfo(
+        orientation if isinstance(orientation, int) else 1,
+        parse_exif_time(exif.get(0x9003) or exif.get(0x0132)),  # DateTimeOriginal, DateTime
+        parse_gps(exif.get(0x8825)),
+    )
+
+
+def resize_photo(source: str, target: str, max_size: Tuple[int, int]) -> Tuple[Tuple[int, int], ExifInfo]:
+    """Writes the photo turned upright and fitted into max_size as JPEG; returns its size and EXIF."""
+    from PIL import Image, ImageOps
+
+    tmp = target + '.tmp'
+    try:
+        with Image.open(source) as image:
+            exif = read_exif(image)
+            stored_w, stored_h = image.size
+            shown_w, shown_h = (stored_h, stored_w) if exif.orientation in (5, 6, 7, 8) else (stored_w, stored_h)
+            scale = min(max_size[0] / shown_w, max_size[1] / shown_h, 1.0)
+            # Decodes the JPEG at a reduced scale, still at least the target size.
+            image.draft('RGB', (max(1, round(stored_w * scale)), max(1, round(stored_h * scale))))
+            upright = ImageOps.exif_transpose(image)
+            upright.thumbnail(max_size, Image.LANCZOS)
+            upright.convert('RGB').save(tmp, 'JPEG', quality=JPEG_QUALITY)
+            size = upright.size
+        os.replace(tmp, target)
+        return size, exif
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+# ---------------------------------------------------------------------------------------------
+# Location
+
+
+class GeoNames:
+    """Nearest place of the GeoNames cities500 table, loaded on the first lookup."""
+
+    def __init__(self, directory: str, log: Log = log_stdout):
+        self.directory = directory
+        self.log = log
+        self.grid: Optional[Dict[Tuple[int, int], List[Tuple[float, float, str, str]]]] = None
+        self.countries: Dict[str, str] = {}
+
+    def _open_cities(self):
+        txt = os.path.join(self.directory, 'cities500.txt')
+        if os.path.exists(txt):
+            return open(txt, encoding='utf-8')
+        archive = os.path.join(self.directory, 'cities500.zip')
+        if os.path.exists(archive):
+            import io
+            return io.TextIOWrapper(zipfile.ZipFile(archive).open('cities500.txt'), encoding='utf-8')
+        return None
+
+    def _load(self) -> None:
+        self.grid = {}
+        cities = self._open_cities()
+        if cities is None:
+            self.log(f'no GeoNames data in {self.directory}, photos get no location')
+            return
+        with cities:
+            for line in cities:
+                fields = line.split('\t')
+                if len(fields) < 9:
+                    continue
+                lat, lon = float(fields[4]), float(fields[5])
+                self.grid.setdefault((math.floor(lat), math.floor(lon)), []).append(
+                    (lat, lon, fields[1], fields[8]))
+        countries = os.path.join(self.directory, 'countryInfo.txt')
+        if os.path.exists(countries):
+            with open(countries, encoding='utf-8') as f:
+                for line in f:
+                    fields = line.rstrip('\n').split('\t')
+                    if not line.startswith('#') and len(fields) > 4:
+                        self.countries[fields[0]] = fields[4]
+
+    def lookup(self, lat: float, lon: float) -> Optional[str]:
+        if self.grid is None:
+            self._load()
+        if not self.grid:
+            return None
+        cell_lat, cell_lon = math.floor(lat), math.floor(lon)
+        # A ring of cells is at least this far from the photo.
+        cell_km = 111.0 * max(math.cos(math.radians(min(abs(lat) + 1, 89))), 0.1)
+        best: Optional[Tuple[float, str, str]] = None
+        for ring in range(0, 4):
+            for d_lat in range(-ring, ring + 1):
+                for d_lon in range(-ring, ring + 1):
+                    if max(abs(d_lat), abs(d_lon)) != ring:
+                        continue
+                    for p_lat, p_lon, name, country in self.grid.get((cell_lat + d_lat, cell_lon + d_lon), ()):
+                        distance = haversine_km(lat, lon, p_lat, p_lon)
+                        if best is None or distance < best[0]:
+                            best = (distance, name, country)
+            if best is not None and best[0] <= ring * cell_km:
+                break
+        if best is None or best[0] > MAX_LOCATION_DISTANCE_KM:
+            return None
+        return f'{best[1]}, {self.countries.get(best[2], best[2])}'
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = (math.sin((p2 - p1) / 2) ** 2
+         + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
+    return 2 * 6371.0 * math.asin(math.sqrt(min(1.0, a)))
+
+
+# ---------------------------------------------------------------------------------------------
+# Cache of resized photos
+
+
+class Cache:
+    """cache/<dayKey>/<id>.jpg plus ready.jsonl; a photo is ready when both its file and line exist."""
+
+    def __init__(self, root: str, max_size: Tuple[int, int], geo: GeoNames, log: Log = log_stdout):
+        self.root = root
+        self.max_size = max_size
+        self.geo = geo
+        self.log = log
+        self._ready: Dict[str, Dict[str, dict]] = {}
+
+    def day_dir(self, day_key: str) -> str:
+        return os.path.join(self.root, day_key)
+
+    def ready(self, day_key: str) -> Dict[str, dict]:
+        if day_key not in self._ready:
+            records: Dict[str, dict] = {}
+            day_dir = self.day_dir(day_key)
+            try:
+                with open(os.path.join(day_dir, 'ready.jsonl'), encoding='utf-8') as f:
+                    for line in f:
+                        try:
+                            record = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(record, dict) and os.path.exists(os.path.join(day_dir, f'{record.get("id")}.jpg')):
+                            records[record['id']] = record
+            except FileNotFoundError:
+                pass
+            self._ready[day_key] = records
+        return self._ready[day_key]
+
+    def ensure(self, photo: Photo) -> Optional[dict]:
+        """The ready record of the photo; resizes it when missing. None when it cannot be read."""
+        pid = photo_id(photo.path)
+        records = self.ready(photo.day_key)
+        if pid in records:
+            return records[pid]
+        day_dir = self.day_dir(photo.day_key)
+        os.makedirs(day_dir, exist_ok=True)
+        try:
+            (width, height), exif = resize_photo(photo.path, os.path.join(day_dir, pid + '.jpg'), self.max_size)
+        except Exception as e:  # a broken or huge file, MemoryError under the address-space limit
+            self.log(f'cannot resize {photo.path}: {type(e).__name__}: {e}')
+            return None
+        record = {
+            'id': pid,
+            'w': width,
+            'h': height,
+            'taken': exif.taken,
+            'location': self.geo.lookup(*exif.gps) if exif.gps else None,
+        }
+        with open(os.path.join(day_dir, 'ready.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(record, ensure_ascii=False) + '\n')
+        records[pid] = record
+        return record
+
+    def touch(self, day_key: str) -> None:
+        """Marks the day as used now, which keeps it from the eviction."""
+        try:
+            os.utime(os.path.join(self.day_dir(day_key), 'ready.jsonl'))
+        except FileNotFoundError:
+            pass
+
+    def evict(self, limit_bytes: int, protected: Set[str]) -> None:
+        """Deletes the days used longest ago until the cache fits the limit."""
+        if not os.path.isdir(self.root):
+            return
+        days = []
+        total = 0
+        for entry in os.scandir(self.root):
+            if not entry.is_dir():
+                continue
+            size = sum(f.stat().st_size for f in os.scandir(entry.path) if f.is_file())
+            ready = os.path.join(entry.path, 'ready.jsonl')
+            used = os.stat(ready).st_mtime if os.path.exists(ready) else entry.stat().st_mtime
+            days.append((used, entry.name, size))
+            total += size
+        evicted = 0
+        for used, name, size in sorted(days):
+            if total <= limit_bytes:
+                break
+            if name in protected:
+                continue
+            shutil.rmtree(os.path.join(self.root, name))
+            self._ready.pop(name, None)
+            total -= size
+            evicted += 1
+        if evicted:
+            self.log(f'cache: {evicted} days deleted, {total / 1e9:.1f} GB left')
+
+
+# ---------------------------------------------------------------------------------------------
+# Lock
+
+
+class Lock:
+    """One lock file for every command, so two runs never resize at the same time."""
+
+    def __init__(self, path: str, wait_seconds: float):
+        self.path = path
+        self.wait_seconds = wait_seconds
+        self.fd: Optional[int] = None
+
+    def __enter__(self) -> Lock:
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+        deadline = time.monotonic() + self.wait_seconds
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(self.fd)
+                    self.fd = None
+                    raise LockBusy(self.path)
+                time.sleep(1)
+
+    def __exit__(self, *exc) -> None:
+        if self.fd is not None:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+
+
+# ---------------------------------------------------------------------------------------------
+# prepare-day-set
+
+
+def write_json(path: str, data) -> None:
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def write_text(path: str, text: str) -> None:
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int,
+                    day_end: datetime.time, max_size: Tuple[int, int], cache_limit_bytes: int,
+                    seed: Optional[int] = None, now: Optional[datetime.datetime] = None,
+                    log: Log = log_stdout) -> str:
+    """Prepares the daily set and switches to it; returns the manifest path.
+
+    On any failure the previous set stays active.
+    """
+    started = time.monotonic()
+    now = now or datetime.datetime.now()
+    rules = FolderRules.read(folder_config, log)
+    photos = scan_photos(rules, day_end, log)
+    if not photos:
+        raise PhotoFrameError(f'no photos found in the folders of {folder_config}')
+    groups = group_by_day(photos)
+    log(f'index: {len(photos)} photos, {len(groups)} days and undated folders, '
+        f'{time.monotonic() - started:.0f} s')
+    write_index(os.path.join(frame_dir, 'index'), photos)
+
+    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, GeoNames(os.path.join(frame_dir, 'geonames'), log), log)
+    entries = []
+    failed = 0
+    for photo in draw(groups, per_day, random.Random(seed)):
+        if len(entries) >= count:
+            break
+        record = cache.ensure(photo)
+        if record is None:
+            failed += 1
+            continue
+        entries.append({
+            'id': record['id'],
+            'day': photo.day_key,
+            'time': photo.time or record.get('taken'),
+            'folder': os.path.basename(os.path.dirname(photo.path)),
+            'location': record.get('location'),
+            'w': record['w'],
+            'h': record['h'],
+        })
+        if len(entries) % 50 == 0:
+            log(f'set: {len(entries)} of {count} photos ready')
+    if not entries:
+        raise PhotoFrameError('no photo of the set could be resized')
+
+    sets_dir = os.path.join(frame_dir, 'sets')
+    os.makedirs(sets_dir, exist_ok=True)
+    name = now.date().isoformat() + '.json'
+    write_json(os.path.join(sets_dir, name), {
+        'id': now.isoformat(timespec='seconds'),
+        'size': list(max_size),
+        'photos': entries,
+    })
+    write_text(os.path.join(frame_dir, 'current'), f'sets/{name}\n')
+    for other in os.listdir(sets_dir):
+        if other != name:
+            os.remove(os.path.join(sets_dir, other))
+
+    set_days = {entry['day'] for entry in entries}
+    for day_key in set_days:
+        cache.touch(day_key)
+    cache.evict(cache_limit_bytes, set_days)
+    log(f'set {name}: {len(entries)} photos, {failed} unreadable, {time.monotonic() - started:.0f} s')
+    return os.path.join(sets_dir, name)
+
+
+# ---------------------------------------------------------------------------------------------
+# Command line
+
+
+def parse_size(text: str) -> Tuple[int, int]:
+    match = re.fullmatch(r'(\d+)x(\d+)', text)
+    if not match:
+        raise argparse.ArgumentTypeError(f'expected WIDTHxHEIGHT, got {text}')
+    return int(match.group(1)), int(match.group(2))
+
+
+def parse_time(text: str) -> datetime.time:
+    try:
+        return datetime.datetime.strptime(text, '%H:%M').time()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f'expected HH:MM, got {text}')
+
+
+def limit_memory(megabytes: int, log: Log) -> None:
+    """Caps the address space, so a broken or huge image fails here instead of starving the Pi."""
+    if megabytes <= 0:
+        return
+    limit = megabytes * 1024 * 1024
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    except (ValueError, OSError) as e:
+        log(f'memory limit not set: {e}')
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description='Prepares the photos of the photo frame.')
+    parser.add_argument('--dir', required=True, help='photo-frame directory on the flash drive')
+    parser.add_argument('--size', type=parse_size, default=(1920, 1200), help='photo size, WIDTHxHEIGHT')
+    parser.add_argument('--day-end', type=parse_time, default=datetime.time(4, 0),
+                        help='photos taken before this time belong to the previous day, HH:MM')
+    parser.add_argument('--cache-limit-mb', type=int, default=20480, help='size limit of the cache')
+    parser.add_argument('--memory-limit-mb', type=int, default=600, help='address-space limit, 0 = none')
+    parser.add_argument('--lock-wait', type=float, default=600, help='seconds to wait for a running command')
+    commands = parser.add_subparsers(dest='command', required=True)
+
+    day_set = commands.add_parser('prepare-day-set', help='draw, resize and switch to a new daily set')
+    day_set.add_argument('--folders', required=True, help='folder config file')
+    day_set.add_argument('--count', type=int, default=360, help='photos in the set')
+    day_set.add_argument('--per-day', type=int, default=3, help='most photos of one day in the set')
+    day_set.add_argument('--seed', type=int, help='random seed, for tests')
+    return parser
+
+
+def main(argv: Optional[List[str]] = None, log: Log = log_stdout) -> int:
+    args = build_parser().parse_args(argv)
+    limit_memory(args.memory_limit_mb, log)
+    os.makedirs(args.dir, exist_ok=True)
+    try:
+        with Lock(os.path.join(args.dir, 'lock'), args.lock_wait):
+            if args.command == 'prepare-day-set':
+                prepare_day_set(args.folders, args.dir, args.count, args.per_day, args.day_end, args.size,
+                                args.cache_limit_mb * 1024 * 1024, args.seed, log=log)
+    except LockBusy as e:
+        log(f'another photoFrame.py command holds {e}')
+        return EXIT_LOCK_BUSY
+    except (PhotoFrameError, OSError) as e:
+        log(f'failed: {e}')
+        return EXIT_FAILED
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

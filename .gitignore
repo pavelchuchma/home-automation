@@ -3,6 +3,7 @@ workspace.xml
 pic/node/nbproject/private
 build
 dist
+!/home-controller/app/src/main/dist/
 controller/out
 **/related_files/backup
 **/related_files/Component
