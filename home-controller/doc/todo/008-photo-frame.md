@@ -19,6 +19,12 @@ and web resources, so class names below are proposals.
 loads the previous and the next photo in advance (section "Page"). Decided that the photo
 frame is only on a separate address for the tablet (sections "Decisions" and "Page").
 
+2026-11-24: the implementation was thought through against the code, see "Implementation
+plan". It changes the design below in six points, A to F; the owner agreed to all of them
+the same day. Also decided: the day of a photo is browsed by hand and returns to the random
+slideshow by itself (sections "Decisions" and "Slideshow of the day"), and it is resized in
+batches, one conversion at a time (change E). Still nothing implemented.
+
 ## Summary
 
 The wall tablet (see `../../../tablet/README.md`) shows the home-controller web UI. When
@@ -83,6 +89,7 @@ for the frame.
 | Day cache limit | 20 GB; the flash drive is nearly dedicated to the frame |
 | Unsorted `!incoming` folder | no special handling, the config file decides |
 | Day of a photo | from the file name; the day ends at 04:00 |
+| Browsing a day | by hand only, no timer; after 1 minute without a touch the page returns to the random slideshow (owner, 2026-11-24) |
 | Location name | offline, from GeoNames, names not translated |
 | Files on the flash drive | everything under `/mnt/flash/photo-frame/`, the day cache in `/mnt/flash/photo-frame/cache` |
 | Caption | hidden; shown by a tap |
@@ -100,6 +107,9 @@ a reduced size, which keeps one photo within tens of MB and about a second.
 The script lives next to the other Pi scripts in
 `RaspberryPI/usr/local/bin/homeAutomation/` at the repo root. Proposed name:
 `photoFrame.py`, with two commands, `prepare-day-set` and `prepare-day`.
+
+2026-11-24: decided otherwise, the script is part of the distribution, in
+`app/src/main/dist/script/` (change A in "Implementation plan").
 
 ### Configuration
 
@@ -175,6 +185,9 @@ folders on several disks can be listed.
 
 Only `cache` was named by the owner; the rest is a proposal.
 
+2026-11-24: decided otherwise for the sets. All resized photos are in `cache/<dayKey>/`,
+and a daily set is only the manifest `sets/<date>.json` (change C).
+
 ### Nightly preparation (04:00, started by home-controller)
 
 1. Walk the included folders and collect the paths of all `.jpg` / `.jpeg` files. No
@@ -198,6 +211,10 @@ Only `cache` was named by the owner; the rest is a proposal.
    small pointer file (or a rename) written last. If any step fails, yesterday's set stays.
 
 Size: about 150 MB per set and several minutes of work.
+
+2026-11-24: with change C the photos of step 5 go to `cache/<dayKey>/`, and step 8 deletes
+no photos. Old photos leave through the cache limit, which skips the days of the current
+set.
 
 ### Location name (GeoNames, offline)
 
@@ -225,6 +242,16 @@ Size: about 150 MB per set and several minutes of work.
 - The page shows photos as they appear. The first one takes 5 to 15 s because the disk
   spins up, so the page needs a loading state. After that the script makes one to two
   photos per second.
+  2026-11-24: with change C the photo the viewer came from is already resized, so the day
+  view opens at once; the 5 to 15 s and the loading state apply to its neighbours.
+- 2026-11-24: decided otherwise in two points above. Only the script reads the index;
+  home-controller passes it the day key and the photo id (change B). The script does not
+  resize the whole day but batches of 10 photos around the viewer (change E).
+- The day is browsed by hand: swipes and the buttons, no photo timer (owner, 2026-11-24).
+  After 1 minute without a touch the page returns to the random slideshow, which continues
+  from its stored position. A page that becomes hidden (screen off) returns too. Reasons:
+  an automatic slideshow of a day left alone would resize the whole day and keep the disk
+  awake for hours, and the screen stays on while the PIR sensors see anybody in the room.
 - The cache in `/mnt/flash/photo-frame/cache` has a size limit of 20 GB; the days used
   longest ago are deleted first.
 - Originals are never sent to the tablet: 5 to 10 MB each over Wi-Fi into a WebView with
@@ -234,6 +261,8 @@ Size: about 150 MB per set and several minutes of work.
 
 The photo frame is one view of the shell page planned in
 `../../../tablet/doc/integration-design.md` (section "Pages").
+2026-11-24: the shell page holds the console in an iframe and the frame as a layer above
+it (change D).
 
 - The shell page has its own address, and only the tablet opens it (owner, 2026-11-23).
   The photo frame and its idle timer exist only there. The console page that phones and
@@ -272,6 +301,8 @@ Gestures:
 ### Screen control
 
 - A PIR event of the configured sensors or a touch on the tablet counts as presence.
+  2026-11-24: the page reports the touch to home-controller, at most once in 30 s
+  (change F).
 - 10 minutes after the last one home-controller turns the screen off over the FreeKiosk REST
   API; the next event turns it on.
 - Between 01:00 and 06:00 the screen is not woken.
@@ -295,6 +326,213 @@ Not built now. What this issue has to respect:
 - The camera needs a channel from the server to the page. `websocket.js` exists in the web
   resources; whether it fits is to be checked then. The photo frame does not need it.
 - The quiet hours will need an exception for the door bell.
+
+## Implementation plan (2026-11-24)
+
+Written after reading `PiConfigurator`, `AbstractConfigurator`, `Servlet`, the REST
+handlers, `floorPlan.html` / `floorPlan.js` / `status.js`, the deploy scripts and the tablet
+documents. The changes A to F are agreed by the owner (2026-11-24); the class names and the
+rest of this section are still proposals.
+
+### What the code gives
+
+- Java 21. `java.net.http.HttpClient` is already used (`InfluxHttpSender`), Gson is a
+  dependency of `extensions`. Nothing starts an external process yet.
+- A daily time is scheduled with `Scheduler.getInstance().scheduleTask(LocalTime, Runnable)`
+  (cron4j wrapper in `extensions.external.inverter`), as `IntervalScheduler` does.
+- `Servlet` picks a `Handler` by path prefix and otherwise serves a static resource.
+  `AbstractRestHandler` is built for items listed in `/rest/all/status`; the photo frame is
+  not one, so its handler implements `Handler` directly.
+- The console is `floorPlan.html` at `/`. It keeps global state, starts in `window.onload`
+  and polls `/rest/all/status` every 750 ms. The other pages (`/nodes`, lights, options) are
+  separate documents reached by links.
+- `setupPir(pin, id, name, activate, deactivate)` takes the actions. `pirJid` and `pirObyv`
+  pass `null`, `pirSch` drives the staircase light. `PirStatus` keeps `active` and
+  `lastActivate`.
+- Local secrets go to the git-ignored `cfg/app.properties` (defaults in
+  `default-app.properties`); state that survives a restart goes to `StateMap`.
+- `deploy-pi.sh` copies only the distribution tar, unpacked into
+  `/usr/local/bin/homeAutomation/home-controller-0.1.0/`; the working directory of the app
+  is `/usr/local/bin/homeAutomation`. Files under `RaspberryPI/` are copied by hand.
+
+### Changes to the design (agreed 2026-11-24)
+
+| # | Design above | Proposal | Reason |
+| --- | --- | --- | --- |
+| A | script in `RaspberryPI/usr/local/bin/homeAutomation/` | script in `app/src/main/dist/script/photoFrame.py`, so it is part of the distribution tar | home-controller passes it arguments; a script copied by hand can differ from the deployed jar |
+| B | home-controller finds the photos of a day in the index | only the script reads the index and the folder config | 63 000 paths would hold about 10 MB of the 128 MB heap for good; Java passes a day key and a photo id |
+| C | `sets/<date>/` with its own resized photos, `cache/<day>/` for the day slideshow | one store `cache/<dayKey>/<id>.jpg`; a daily set is only a manifest `sets/<date>.json` that points into it | one resize path, one photo address, "this day" already has its first photo, no broken photo while the set is switched |
+| D | console and frame as views of one page | the shell page holds the console in an `<iframe src="/">` and the frame as a layer above it | the console is not touched, and the idle timer survives a click to `/nodes` or the options page |
+| E | `prepare-day` resizes the whole day | it resizes the 10 photos before and the 10 after the photo the viewer came from (that one is already resized, see C); 10 more only when the viewer gets within 5 of an end; one conversion at a time (owner, 2026-11-24) | a day has 10 to 500 photos; resizing all of them for one click makes no sense |
+| F | a touch counts as presence | the page reports touches to home-controller, at most once in 30 s | home-controller has no other way to see a touch |
+
+Consequence of C: the cache eviction skips the days of the current set. Consequence of B:
+the open point "who reads the folder config" is answered, only the script.
+
+### Script `photoFrame.py`
+
+- Python 3.9 compatible, Pillow only. The only writer on the flash drive; home-controller
+  only reads there.
+- `prepare-day-set`: folder config, walk, index, draw, resize, manifest, pointer, eviction.
+  Arguments: folder config, flash directory, photos in the set, most photos of one day, end
+  of the day, photo size, cache limit, optional seed for tests.
+- `prepare-day --day-key K --from ID --before N --after M`: writes `cache/<K>/day.json`
+  (the photos of the day in order, from the index, no disk access) when it is missing, then
+  resizes the `N` photos before `ID` and the `M` photos after it, the nearest first,
+  skipping what exists, and ends. With everything in place it ends at once.
+- Batches of the day slideshow (owner, 2026-11-24):
+  - entering a day: the 10 photos before and the 10 after the photo the viewer came from,
+    so a swipe works in both directions. That photo itself is already resized: it comes
+    from the daily set, which shares the store with the day slideshow (change C). The day
+    view therefore opens at once, without waiting for the disk; only its neighbours wait;
+  - when the viewer gets within 5 photos of either end of the ready range, the page asks
+    for the next 10 photos beyond that end;
+  - the day is browsed by hand only, so a batch is always the answer to a move of the
+    viewer; nothing is resized while nobody touches the tablet.
+- Only one conversion runs at a time (owner, 2026-11-24), because of the CPU and the
+  memory of the Pi. Two guards: home-controller starts one script process at a time (see
+  `PhotoFrameManager`), and the script itself takes one lock file for both commands, so a
+  run started by hand or left over from a restart of home-controller cannot run next to
+  another one either.
+- Index: text file, one line per photo `dayKey <tab> time <tab> path`, sorted. Written to a
+  temporary name and renamed.
+- Day key: `2026-03-24` for a dated name, `f-<12 hex of the folder path hash>` for a photo
+  without a date. Photo id: 12 hex of the hash of the source path. Both are safe as vfat
+  names and as arguments, and no source path reaches the page.
+- One function resizes a photo for both commands: `draft()` to decode at a reduced size,
+  EXIF rotation, fit into 1920 × 1200, write to `<id>.jpg.tmp`, rename, then append one JSON
+  line (id, size, EXIF date, location) to `cache/<dayKey>/ready.jsonl`. A photo counts as
+  ready when the file and its line both exist; a broken line is skipped.
+- The draw takes spare candidates, so an unreadable photo is replaced, not missing.
+- GeoNames is loaded on the first photo with a GPS position, not at start, so a day
+  slideshow does not wait for it before its first photo.
+- Guards: the lock file above; `resource.setrlimit` on the
+  address space so a broken or huge image cannot take the Pi's memory (see the 2026-08-03
+  incident in `RaspberryPI/Install.md`); started with `nice` and `ionice`.
+- Tests: `unittest` (standard library) in `app/src/test/python/`, for the folder rules, the
+  name formats, the 04:00 boundary, the draw, the keys and the eviction order. The resize
+  test is skipped where Pillow is missing.
+
+### home-controller
+
+`extensions/external/photoframe/`:
+
+- `PhotoFrameConfig`: record with the values of the "Configuration" table.
+- `PhotoFrameManager`: schedules the nightly run; starts it right after start-up only when
+  there is no set at all (first install), never to catch up a missed night, which would
+  wake the disks during the day. Runs every script process, the nightly one and the
+  batches, through one slot, so two never run side by side:
+  - a batch request that comes while a batch runs is kept as the one waiting request (a
+    newer one replaces it) and starts when the running batch has ended;
+  - a waiting request for another day stops the running batch, waits for the process to
+    end, and only then starts (at most one photo of work is lost);
+  - a batch asked for during the nightly run waits until that run ends; the nightly run is
+    never stopped.
+
+  No watchdog is needed, a batch ends by itself. The batch size (10) is a
+  `PhotoFrameConfig` value. The script output goes to the application log line by line.
+- The process start is behind a small interface, so the tests use a fake.
+
+`extensions/external/tablet/`:
+
+- `FreeKioskClient`: `status()`, `screenOn()`, `screenOff()`, `isInFront()` over
+  `HttpClient`, short timeouts, checks `data.executed`. Address and key from
+  `tablet.api.url` / `tablet.api.key` in `cfg/app.properties`; empty means no screen
+  control.
+- `TabletScreenController`: presence events in, screen commands out, on its own thread.
+
+`app/servlet/rest/PhotoFrameHandler` (implements `Handler`, not in `/rest/all/status`):
+
+| Request | Answer |
+| --- | --- |
+| `GET /rest/photoframe/set` | the manifest of the current set, the file sent as it is |
+| `GET /rest/photoframe/photo/<dayKey>/<id>.jpg` | the photo, cacheable for good (the id never changes its content) |
+| `POST /rest/photoframe/day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | asks for one batch: `both` around the photo on entering a day, otherwise beyond the given end of the ready range |
+| `GET /rest/photoframe/day?key=<dayKey>` | `day.json`, the ready lines and `running`; reads files only, starts nothing |
+| `POST /rest/photoframe/touch` | presence for the screen control |
+
+`dayKey` and `id` are checked against a fixed pattern before they are used in a path or as
+a process argument. JSON written by the script is passed through, not parsed.
+
+`PiConfigurator`: creates the config, the manager and the handler, registers
+`new StaticPage("/tablet", "/tablet.html", null)`, and passes the presence action to
+`pirJid`, `pirObyv` and `pirSch` (for `pirSch` next to its light actions, through the
+`Action[]` variant of `setupPir`).
+
+### Page
+
+- `tablet.html` (address `/tablet`), `tablet.js` (view manager with "interrupt and
+  restore", idle timer), `photoFrame.js`, `photoFrame.css`; `getPhotoFrameConfig()` in
+  `configuration-pi.js`.
+- The idle timer listens to touches in the shell and, same origin, in the document of the
+  iframe; the listeners are attached again on every `load` of the iframe.
+- While the frame covers the console the shell sets `hidden` on the iframe, and
+  `Status._refreshImpl` skips a refresh when `document.hidden` or
+  `window.frameElement?.hidden`. This is the only change to the shared page code; without it
+  the console keeps polling every 750 ms behind the photos.
+- Three image elements (previous, current, next), `object-fit: contain` on black.
+- When the manifest has a new set id the page reloads itself once. That resets the
+  position and also keeps a WebView that runs for weeks fresh.
+- Day view: asks for a batch as described under the script, and polls
+  `/rest/photoframe/day` once a second only while a batch runs or waits. No photo timer;
+  the view returns to the random slideshow after a time without a touch or when the page
+  becomes hidden. The refill threshold (5) and the return time (60 s, its own value, not
+  the idle time of the web UI) are values of `getPhotoFrameConfig()`.
+
+### Screen control
+
+- Presence = an edge (activate or deactivate) of a configured PIR, a PIR still active, or a
+  reported touch. A PIR that stays active during continuous movement gives no new edge, so
+  the timeout also looks at `active`.
+- Off: 10 minutes without presence, only when `screen.on`, FreeKiosk in front
+  (`/api/screenshot` 200) and `battery.plugged`. The controller then stores "turned off by
+  me" in `StateMap`, so a restart of home-controller does not leave the screen dark.
+- On: a presence event outside the quiet hours while "turned off by me" is set; retried
+  for a minute, one attempt at a time, later events during the retry are dropped. After the
+  wake it checks that FreeKiosk is in front and reloads the page only when the address
+  differs.
+- An unreachable tablet is logged once per change of state, at INFO.
+- Tests with a fake client and a `Clock`: delay, quiet hours, retry, not in front, not
+  plugged. No test talks to the real tablet.
+
+### Order of work
+
+Each step ends with something to look at. The numbers in brackets are the steps below.
+
+1. Checks, before any code (next section).
+2. Script `prepare-day-set` with tests, run by hand on the Pi; look at the photos and the
+   manifest (1, 2).
+3. Handler `set` and `photo`, the frame view alone in a desktop browser (4, part of 5).
+4. `PhotoFrameManager` with the nightly run (3).
+5. `prepare-day`, handler `day`, the day view (6).
+6. Shell page with the iframe, idle timer and gestures, on the tablet (rest of 5).
+7. Screen control (7).
+8. Documentation (8).
+
+### Checks before coding
+
+They decide between branches of the plan, and each takes minutes:
+
+- Tablet: does the page get `visibilitychange` on `/api/screen/off` and `on`, and do its
+  timers still run while the screen is off? A test page that reports both to a server log.
+  If not, the page reads the screen state from home-controller with its set poll.
+- Tablet: swipes inside the FreeKiosk WebView (pull-to-refresh, overscroll), and touch
+  listeners in the document of a same-origin iframe.
+- Pi: Python and Pillow version after `apt install python3-pil`; time and memory for 20
+  photos; the user that runs home-controller can write `/mnt/flash` and read the photo tree.
+- ❌ Pi: the largest day and the largest undated folder, from one listing. It tells whether
+  change E is enough or the day view needs paging.
+  2026-11-24: dropped, the batches of change E are the paging.
+
+### Questions for the owner
+
+- ✅ Changes A to F: agreed?
+  2026-11-24: all agreed by the owner; E in the form of batches described above.
+- Development on the Mac has no `/mnt/flash`. Proposal: an optional `photoFrame.dir` in the
+  git-ignored `cfg/app.properties` that replaces the `PiConfigurator` value. Or develop only
+  against the Pi.
+- The same photo in two folders (phone import and a sorted album) shows twice in a day
+  slideshow. Leave it, or drop one by day, time and file size?
 
 ## Implementation steps
 
@@ -325,6 +563,7 @@ of the shell page.
   list of PIR sensors may change with it.
 - Who reads the folder config, only the script or home-controller too: decide during the
   implementation, as needed.
+  2026-11-24: decided, only the script (change B in "Implementation plan").
 - To verify on the tablet: after `/api/screen/off` the page gets `visibilitychange` with
   `hidden`, and with `visible` after `/api/screen/on`. Not measured yet. If the event does
   not come, the slideshow needs another stop signal.
