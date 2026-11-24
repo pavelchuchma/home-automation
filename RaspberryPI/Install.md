@@ -541,9 +541,33 @@ from download.geonames.org into `/mnt/flash/photo-frame/geonames/` when they are
 missing or older than 60 days. It needs internet access at 04:00; without it
 the photos get no location and the next night tries again.
 
-Still to be added with the next implementation steps: the folder config file
-(its path is set in `PiConfigurator`) and the tablet address and key in
-`cfg/app.properties`.
+home-controller starts the script every night at 04:00, and right after its
+own start only when there is no daily set yet. The script runs as user `pi`
+and must read the photo folders.
+
+The folder config file says which photo folders are shown:
+`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt` (the path is set
+in `PiConfigurator`, `cfg/` is in the backup of section 15). One absolute
+path per line; `!` in front excludes a
+folder; the longest matching path wins; `#` starts a comment:
+
+```bash
+cat > /usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt <<'EOF'
+# shown
+/mnt/External4T/backup/Photos/Akce
+/mnt/External4T/backup/Photos/Rodinka
+# not shown
+!/mnt/External4T/backup/Photos/Rodinka/private
+EOF
+```
+
+Without the file the nightly run fails with an error in the application log
+and the previous set stays. To make the first set without waiting for 04:00,
+delete `/mnt/flash/photo-frame/current` (if there is one) and restart
+home-controller.
+
+Still to be added with the next implementation steps: the tablet address and
+key in `cfg/app.properties`.
 
 ## Change log
 
@@ -552,6 +576,7 @@ Still to be added with the next implementation steps: the folder config file
 | 2026-08-04 | Applied and verified all of §8–§11 (then numbered §1–§4): zram swap, dirty page limits, earlyoom, memory cgroup controller (rebooted; containers force-recreated, limits now enforced at 400m/250m) | Post-mortem of the 2026-08-03 memory livelock |
 | 2026-08-16 | §12 `change notify = no` in smb.conf + smbd restart; §13 Grafana `mem_limit` 250m → 400m and container force-recreated | `smbd-notifyd` held 813 MB RSS + 410 MB swap (1.28 GB peak) with no clients connected, filling zram to 100%; Grafana thrashed inside its 250m cgroup at ~40 MB/s off the SD card. Available RAM 218 MB → 1051 MB, load 6.8 → 0.8, iowait 55–78% → 0–2% |
 | 2026-11-24 | Merged the base installation from `home-controller/doc/rpi-installation.md` as §1–§7 (Java 21 and `fstab` updated to the state of the Pi); the existing §1–§8 renumbered to §8–§15; §16 photo frame: `apt install python3-pil`; GeoNames is downloaded by the script itself | One installation guide for the Pi; photo frame (todo 008) |
+| 2026-11-24 | §16: the folder config file `cfg/photo-frame-folders.txt`; home-controller starts the script at 04:00 | Photo frame (todo 008), step 3 |
 
 ## Open hardware issue
 

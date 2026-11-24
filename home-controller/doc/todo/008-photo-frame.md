@@ -32,6 +32,11 @@ Pi are done, GeoNames included (see "Checks before coding"). The two owner
 questions are answered: a `photoFrame.dir` override for the Mac, duplicates stay. Details and
 deviations under "Script `photoFrame.py`" and "Implementation steps".
 
+2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
+starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
+of the real script from the installed distribution on the Mac worked. Open: deploy, the folder
+config file on the Pi and the first real run. Deviations under "home-controller".
+
 ## Summary
 
 The wall tablet (see `../../../tablet/README.md`) shows the home-controller web UI. When
@@ -490,6 +495,39 @@ the plan did not fix, or where it differs:
   `PhotoFrameConfig` value. The script output goes to the application log line by line.
 - The process start is behind a small interface, so the tests use a fake.
 
+2026-11-24, ⏳ the nightly part done (step 3): `PhotoFrameConfig` and `PhotoFrameManager` in
+`extensions/.../external/photoframe/`, `PhotoFrameManagerTest` (7 tests, fake process, no
+hardware). Details and deviations:
+
+- `PhotoFrameConfig` has only what the nightly run needs: script, folder config, directory,
+  run time, set size, most per day, day end, width, height, cache limit. The batch size, the
+  sensors and the screen values come with steps 6 and 7.
+- Command: `nice -n 10 ionice -c3 python3 <script> --dir … --size 1920x1200 --day-end 04:00
+  --cache-limit-mb 20480 prepare-day-set --folders … --count 360 --per-day 3`. `ionice` only
+  on Linux (the Mac has none). `PYTHONIOENCODING=utf-8`, stderr merged into stdout; every
+  line goes to the application log as `photoFrame.py: <line>`, then one line with the exit
+  code and the duration (exit code 3, lock busy, is a warning; others an error).
+- The script is found from the location of the jar: `<app home>/lib/` → `<app home>/script/
+  photoFrame.py`. From the IDE (classes in a directory) it is searched upwards for
+  `app/src/main/dist/script/photoFrame.py`. A missing script is logged and only fails the run,
+  never the start-up.
+- The slot is one running process for now: a request while one runs is dropped with a
+  warning. The waiting batch request and its rules come with step 6 (the only caller now is
+  the nightly run).
+- The start-up check (`current` missing) runs in its own thread, because the access to
+  `/mnt/flash` can wait for the automount.
+- `photoFrame.dir` in `default-app.properties`, empty = `/mnt/flash/photo-frame`. On the Mac
+  without it the start-up run fails at once (no `/mnt/flash`), with an error in the log only.
+- Folder config: `cfg/photo-frame-folders.txt` relative to the working directory, turned into
+  an absolute path in `PiConfigurator` (`/usr/local/bin/homeAutomation/cfg/` on the Pi, which
+  is git-ignored and in the nightly backup). On the Mac it is the git-ignored `cfg/` of the
+  checkout. Written to `RaspberryPI/Install.md` §16.
+  2026-11-24, decided otherwise (owner): an absolute path in `PiConfigurator`,
+  `/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt`, so the place does not depend on
+  the working directory. For the Mac an optional `photoFrame.folders` in `cfg/app.properties`
+  replaces it, like `photoFrame.dir` (defaults in `default-app.properties`, empty = the
+  configurator's path).
+
 `extensions/external/tablet/`:
 
 - `FreeKioskClient`: `status()`, `screenOn()`, `screenOff()`, `isInFront()` over
@@ -626,8 +664,13 @@ They decide between branches of the plan, and each takes minutes:
    run by hand on 20 real photos worked (numbers under "Checks before coding"). Open: a full
    run of 360 with GeoNames and the real folder config. The cache eviction of step 6 came
    with it.
-3. ⬜ home-controller: the photo frame component created in `PiConfigurator`, which starts
+3. ⏳ home-controller: the photo frame component created in `PiConfigurator`, which starts
    the script at the configured time.
+   2026-11-24: coded and tested (see "home-controller"); a run of the real script through
+   `PhotoFrameManager` from the installed distribution on the Mac made a set of 3 photos and
+   logged the script output. Open: deploy to the Pi, create
+   `cfg/photo-frame-folders.txt` there, and look at the first run (it doubles as the open full
+   run of step 2).
 4. ⬜ home-controller: a REST handler that serves the manifest and the photos from the flash
    drive; `getPhotoFrameConfig()` in `configuration-pi.js`.
 5. ⬜ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
@@ -656,6 +699,8 @@ They decide between branches of the plan, and each takes minutes:
    file and the tablet settings come with steps 3 and 7.
    2026-11-24, later: §16 now says GeoNames needs internet access at 04:00 instead of a
    manual download.
+   2026-11-24, evening: ✅ the folder config file `cfg/photo-frame-folders.txt` is in §16, with
+   how to make the first set without waiting for 04:00. ⬜ the tablet settings (step 7).
 
 Steps 1 to 6 can be tried in a desktop browser without the tablet, by opening the address
 of the shell page.

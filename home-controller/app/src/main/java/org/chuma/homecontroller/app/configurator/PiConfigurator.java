@@ -1,7 +1,9 @@
 package org.chuma.homecontroller.app.configurator;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Clock;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -94,6 +96,8 @@ import org.chuma.homecontroller.extensions.external.inverter.ElectricitySpotPric
 import org.chuma.homecontroller.extensions.external.inverter.InverterManager;
 import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterModbusClient;
 import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterMonitor;
+import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameConfig;
+import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameManager;
 import org.chuma.homecontroller.extensions.external.robonect.RobonectMonitor;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectClient;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectEndpoint;
@@ -825,6 +829,9 @@ public class PiConfigurator extends AbstractConfigurator {
         }, stateMap, Clock.systemDefaultZone());
         floorHeaterManager.start();
 
+        PhotoFrameManager photoFrameManager = new PhotoFrameManager(createPhotoFrameConfig());
+        photoFrameManager.start();
+
         // Tank sensor reads distance from the top: full = 45 cm, empty = 45+170 cm. Readings are
         // pushed by the water-level-meter ESP every 5 minutes (see WaterTankHandler); the last
         // good one stays valid for 15 minutes, i.e. three missed pushes.
@@ -921,6 +928,21 @@ public class PiConfigurator extends AbstractConfigurator {
             log.error("Failed to init inverter client", e);
             return null;
         }
+    }
+
+    private static PhotoFrameConfig createPhotoFrameConfig() {
+        String folders = OptionsSingleton.get("photoFrame.folders");
+        String dir = OptionsSingleton.get("photoFrame.dir");
+        return new PhotoFrameConfig(
+                PhotoFrameManager.locateScript(),
+                Path.of((folders != null) ? folders : "/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt"),
+                Path.of((dir != null) ? dir : "/mnt/flash/photo-frame"),
+                LocalTime.of(4, 0),
+                360,
+                3,
+                LocalTime.of(4, 0),
+                1920, 1200,
+                20 * 1024);
     }
 
     private Room addFloorHeater(String id, String room, OutputNodePin output, int powerW) {
