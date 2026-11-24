@@ -219,6 +219,14 @@ VPP mode:
   `192.168.x.x`/`<local-ip>`). Real host IPs and secrets belong in local,
   git-ignored config — never in git history.
 
+## Installation steps on the Pi
+
+Every installation or configuration step done on the Raspberry Pi (`apt install`, mounts,
+cron entries, downloaded data files, system settings, local config files) is written to
+`../RaspberryPI/Install.md` (repo root), so the Pi can be rebuilt from that file. Write it
+in the same change as the code that needs it; a step done by hand on the Pi and recorded
+nowhere else does not count as done.
+
 ## When unsure
 
 - If the task is ambiguous, ask the user to clarify (which module, expected

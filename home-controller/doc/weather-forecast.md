@@ -35,7 +35,7 @@ scripts do not copy them. Installation steps: `RaspberryPI/Install.md`.
 
 `backupHomeAutomation.sh` (cron 23:30) copies the whole `/usr/local/bin/homeAutomation`
 including `out/weather/` and `out/weather-archive/` to the external disk every night; see
-`RaspberryPI/Install.md` §8.
+`RaspberryPI/Install.md` §15.
 
 ## Data notes
 

@@ -2,7 +2,7 @@
 
 MPD streams internet radio to the kitchen speakers on the Raspberry Pi
 (`pi.local`). Initial installation is covered in
-[rpi-installation.md](rpi-installation.md#mpd); this document describes the
+[RaspberryPI/Install.md](../../RaspberryPI/Install.md#7-mpd); this document describes the
 current runtime setup and how to troubleshoot it.
 
 ## Hardware

@@ -1,8 +1,8 @@
 # Raspberry Pi Installation & Configuration Guide
 
 Manual configuration steps applied on top of a stock Raspberry Pi OS image
-(target: Pi 4 Model B, 2 GB RAM, Bookworm) so the machine can be rebuilt from
-scratch.
+(target: Pi 4 Model B, 2 GB RAM, Raspberry Pi OS Lite 64-bit, Debian 12
+Bookworm) so the machine can be rebuilt from scratch.
 
 Only steps that must be done **by hand on the Pi** belong here. Anything
 deployed from a repo (home-controller distribution and its JVM options, the
@@ -10,9 +10,215 @@ Grafana/InfluxDB compose stack and its container limits) is configuration-as-cod
 in git and is installed by the respective `deploy*.sh` scripts — do not
 duplicate it in this document, and do not edit those copies on the Pi.
 
-> Scope note: this guide currently covers only the memory-management hardening
-> added after the August 2026 incident. It will be extended into a complete
-> installation guide (base image, OS setup, Samba, MPD, Docker, cron jobs, ...).
+Every new installation or configuration step on the Pi is added here in the same
+change as the code that needs it (rule in `home-controller/CLAUDE.md`).
+
+Sections 1–7 are the base installation (merged on 2026-11-24 from
+`home-controller/doc/rpi-installation.md`, first written in January 2024),
+sections 8–13 the memory hardening after the August 2026 incident, sections
+14–16 the cron jobs and the photo frame. A second Pi with Debian 13 is described
+in `home-controller/doc/rpi-oa-installation.md`.
+
+## 1. Base system
+
+```bash
+sudo apt update
+sudo apt upgrade
+sudo apt install python3-pip authbind samba samba-common-bin mpd
+```
+
+The January 2024 guide also installed `openjdk-17-jre`; it is still installed
+but no longer used.
+
+### Java 21
+
+home-controller needs Java 21, which Debian 12 does not package. The Pi runs
+Eclipse Temurin 21.0.8+9 (aarch64 JDK tarball from adoptium.net) unpacked in
+`/opt/java/jdk-21.0.8+9` and registered as the `java` alternative in manual
+mode. The original commands were not recorded; these reproduce the state found
+on the Pi on 2026-11-24:
+
+```bash
+sudo mkdir -p /opt/java
+sudo tar -xzf OpenJDK21U-jdk_aarch64_linux_hotspot_21.0.8_9.tar.gz -C /opt/java
+sudo update-alternatives --install /usr/bin/java java /opt/java/jdk-21.0.8+9/bin/java 2100
+sudo update-alternatives --set java /opt/java/jdk-21.0.8+9/bin/java
+java -version   # openjdk version "21.0.8" ... Temurin
+```
+
+## 2. Allow port 80 for user pi
+
+[source](http://www.2ality.com/2010/07/running-tomcat-on-port-80-in-user.html)
+Set up `authbind` and allow access to port `80` to user `pi`:
+
+```bash
+sudo touch /etc/authbind/byport/80
+sudo chmod 500 /etc/authbind/byport/80
+sudo chown pi /etc/authbind/byport/80
+```
+
+## 3. Fixed USB serial port names
+
+[source](https://www.freva.com/assign-fixed-usb-port-names-to-your-raspberry-pi/)
+The default mapping of USB devices to `/dev/ttyUSB*` is random and may change
+after boot. Expected devices:
+
+- `ttyUSB_CH340` - USB/serial for the PIC bridge
+- `ttyUSB_FT232R` - RS485 for the HVAC control (set in the options)
+
+List USB devices to find attributes usable for the binding:
+
+```bash
+dmesg | grep ttyUSB
+ls -l /dev/ttyUSB*
+```
+
+List the properties of the selected port:
+
+```bash
+udevadm info --name=/dev/ttyUSB0 --attribute-walk
+```
+
+Create `/etc/udev/rules.d/10-usb-serial.rules` with rules like these:
+
+```
+SUBSYSTEM=="tty", ATTRS{idProduct}=="7523", ATTRS{idVendor}=="1a86", SYMLINK+="ttyUSB_CH340"
+SUBSYSTEM=="tty", ATTRS{idProduct}=="6001", ATTRS{idVendor}=="0403", SYMLINK+="ttyUSB_FT232R"
+```
+
+Apply and verify the mapping:
+
+```bash
+sudo udevadm trigger
+ls -l /dev/ttyUSB*
+```
+
+## 4. Home automation service
+
+The service script is `etc/init.d/homeAutomation` in this directory.
+
+```bash
+sudo mkdir /usr/local/bin/homeAutomation/
+sudo chmod 2777 /usr/local/bin/homeAutomation/
+```
+
+Copy `etc/init.d/homeAutomation` from this directory to `/etc/init.d/homeAutomation`
+on the Pi, then register and start the service:
+
+```bash
+sudo chmod 755 /etc/init.d/homeAutomation
+sudo chown root:root /etc/init.d/homeAutomation
+sudo update-rc.d homeAutomation defaults
+sudo systemctl restart homeAutomation.service
+```
+
+The application itself is installed by `home-controller/script/deploy-pi.sh`.
+It runs as user `pi`.
+
+## 5. USB disks
+
+[source](https://raspberrytips.com/mount-usb-drive-raspberry-pi/)
+List the attached drives:
+
+```bash
+sudo ls -l /dev/disk/by-uuid/
+```
+
+Create the mount points (`/mnt/External1T`, `/mnt/External4T`,
+`/mnt/External4T-2`, `/mnt/flash`) and add the drives to `/etc/fstab`. State
+on 2026-11-24:
+
+```
+UUID=81f0103c-84c3-4970-b3ec-8f213d1fb4cf  /mnt/External1T  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
+UUID=bf188997-0e5a-4d85-bb79-019b218d894e  /mnt/External4T  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
+UUID=a50117c3-6361-4f01-90a6-2752a0d350e2  /mnt/External4T-2  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
+UUID=7A9E-10EF  /mnt/flash  vfat  defaults,noatime,nofail,uid=1000,gid=1000,umask=0022,x-systemd.automount,x-systemd.device-timeout=20s  0  0
+```
+
+- The UUIDs belong to the current drives; take the new ones from
+  `/dev/disk/by-uuid/` after replacing a drive.
+- `x-systemd.automount` mounts a drive on the first access; `nofail` and the
+  device timeout keep a missing drive from blocking the boot.
+- `/mnt/flash` is the 30 GB USB flash drive of the photo frame (section 16).
+  vfat has no owners, so `uid=1000,gid=1000` (user `pi`) makes it writable for
+  home-controller.
+
+Apply:
+
+```bash
+sudo systemctl daemon-reload
+sudo mount -a
+```
+
+## 6. Samba server
+
+[source](https://pimylifeup.com/raspberry-pi-samba/)
+Set the Samba password of user `pi`:
+
+```bash
+sudo smbpasswd -a pi
+```
+
+Add the shares to `/etc/samba/smb.conf`:
+
+```
+[External1T]
+path = /mnt/External1T
+writeable=Yes
+create mask=0777
+directory mask=0777
+public=no
+
+[External4T]
+path = /mnt/External4T
+writeable=Yes
+create mask=0777
+directory mask=0777
+public=no
+```
+
+Also set `change notify = no` in `[global]`, see section 12.
+
+## 7. MPD
+
+Runtime setup and troubleshooting: `home-controller/doc/mpd.md`.
+
+Enable the mpd service:
+
+```bash
+sudo systemctl enable --now mpd
+```
+
+Copy your playlist to `/var/lib/mpd/playlists/` and update its permissions:
+
+```bash
+cp /tmp/cro1-128.mp3.m3u /var/lib/mpd/playlists/
+sudo chmod 666 /var/lib/mpd/playlists/cro1-128.mp3.m3u
+```
+
+In `/etc/mpd.conf` enable logging, add the `audio_output` of the external sound
+card and bind the server to all network interfaces:
+
+```
+audio_output {
+        type            "alsa"
+        name            "Kuchyn"
+        device          "front:CARD=carino,DEV=0"        # optional
+        format          "44100:16:2"    # optional
+        mixer_device    "default"       # optional
+        mixer_control   "PCM"           # optional
+        mixer_index     "0"             # optional
+}
+
+#replace existing value
+bind_to_address         "any"
+```
+
+Restart mpd:
+
+```bash
+sudo systemctl restart mpd.service
+```
 
 ## Background — why the memory tuning exists
 
@@ -29,7 +235,7 @@ eating RAM (dirty limits), add a guard that kills a hog before the system
 freezes (earlyoom), and make container memory limits actually enforceable
 (memory cgroup).
 
-## 1. zram swap
+## 8. zram swap
 
 zram creates a compressed block device in RAM used as swap. Swapped-out pages
 are compressed (~3:1 for typical data) instead of written to the SD card:
@@ -64,9 +270,9 @@ zramctl           # shows algorithm, compressed vs. uncompressed size
 
 Note: zram is not extra RAM — the compressed pool itself consumes memory, and
 incompressible pages compress ~1:1. It widens the safety margin; it does not
-remove the need for the OOM guard in section 3.
+remove the need for the OOM guard in section 10.
 
-## 2. Dirty page cache limits
+## 9. Dirty page cache limits
 
 By default Linux allows dirty (written but not yet flushed) file data to grow
 to 20% of RAM (~270 MB on this Pi) before throttling writers. A bulk write
@@ -101,7 +307,7 @@ Trade-off: sequential bulk writes are throttled earlier, so a huge transfer
 takes somewhat longer end-to-end. Interactive responsiveness of the rest of
 the system is preserved, which is the priority on this machine.
 
-## 3. earlyoom — userspace OOM guard
+## 10. earlyoom — userspace OOM guard
 
 When memory pressure builds up gradually, the kernel OOM killer may never
 fire: the system livelocks (reclaiming executable pages over and over) while
@@ -142,7 +348,7 @@ journalctl -u earlyoom --no-pager | grep -iE "Preferring|avoid killing"
 #   Will avoid killing process names that match regex '(^|/)(home-...)$'
 ```
 
-## 4. Memory cgroup controller
+## 11. Memory cgroup controller
 
 Raspberry Pi OS ships with the **memory cgroup controller disabled** to save a
 little RAM. Without it, container memory limits are silently ignored — a
@@ -191,7 +397,7 @@ docker stats --no-stream    # LIMIT column shows the configured caps
 Cost: memory accounting adds roughly 1% RAM overhead — negligible compared to
 having an unbounded database container.
 
-## 5. Samba change notification
+## 12. Samba change notification
 
 `smbd` spawns a helper process, `smbd-notifyd`, which keeps the entire
 change-notify database **in memory** (no tdb on disk) — one record per watched
@@ -252,7 +458,7 @@ Not yet verified: that notifyd stays small **during** a large transfer. The
 mechanism says it should, since there is nothing left to register, but this
 needs confirming after the next bulk copy or nightly backup.
 
-## 6. Grafana container memory limit
+## 13. Grafana container memory limit
 
 The 250m cap originally given to Grafana in `grafana/docker-compose.yml` was
 too tight for Grafana 13, which runs unified storage, a bleve search index and
@@ -285,7 +491,7 @@ Raised to 400m (`mem_limit` in the compose file, which is configuration-as-code
 — edit it in git and redeploy, not on the Pi). Grafana then settles at ~270 MB
 of 400 MB, `memory.events max` stays at 0 and major faults drop to 0.
 
-## 7. Weather forecast cron jobs
+## 14. Weather forecast cron jobs
 
 Copy `usr/local/bin/homeAutomation/downloadForecast.sh` and `archiveForecast.sh`
 from this directory to the same path on the Pi (no deploy script copies them),
@@ -298,7 +504,7 @@ make them executable and add to the crontab of user `pi`:
 
 What they do and the data format: `home-controller/doc/weather-forecast.md`.
 
-## 8. Home automation backup
+## 15. Home automation backup
 
 `usr/local/bin/homeAutomation/backupHomeAutomation.sh` copies `/usr/local/bin/homeAutomation`
 (`cfg/`, logs, `out/weather/`, `out/weather-archive/`) to `/mnt/External4T/backup/pi/homeAutomation/`
@@ -313,15 +519,40 @@ crontab of user `pi`:
 30 23 * * * /usr/local/bin/homeAutomation/backupHomeAutomation.sh >> /home/pi/backupHomeAutomation.log 2>&1
 ```
 
-The external disks must be in `/etc/fstab` with `x-systemd.automount`, see
-`home-controller/doc/rpi-oa-installation.md` (External USB disks).
+The external disks must be in `/etc/fstab` with `x-systemd.automount`, see section 5.
+
+## 16. Photo frame
+
+The photo frame of the wall tablet resizes photos with the Python script
+`photoFrame.py` that comes with the home-controller distribution. Plan and
+details: `home-controller/doc/todo/008-photo-frame.md`.
+
+Pillow for the script (Pillow 9.4.0 on Debian 12):
+
+```bash
+sudo apt install python3-pil
+```
+
+The flash drive `/mnt/flash` must be mounted as in section 5. GeoNames place
+names for the photo captions (downloaded once, read from the zip as it is):
+
+```bash
+mkdir -p /mnt/flash/photo-frame/geonames
+cd /mnt/flash/photo-frame/geonames
+wget https://download.geonames.org/export/dump/cities500.zip https://download.geonames.org/export/dump/countryInfo.txt
+```
+
+Still to be added with the next implementation steps: the folder config file
+(its path is set in `PiConfigurator`) and the tablet address and key in
+`cfg/app.properties`.
 
 ## Change log
 
 | Date | Change | Reason |
 |------|--------|--------|
-| 2026-08-04 | Applied and verified all of §1–§4: zram swap, dirty page limits, earlyoom, memory cgroup controller (rebooted; containers force-recreated, limits now enforced at 400m/250m) | Post-mortem of the 2026-08-03 memory livelock |
-| 2026-08-16 | §5 `change notify = no` in smb.conf + smbd restart; §6 Grafana `mem_limit` 250m → 400m and container force-recreated | `smbd-notifyd` held 813 MB RSS + 410 MB swap (1.28 GB peak) with no clients connected, filling zram to 100%; Grafana thrashed inside its 250m cgroup at ~40 MB/s off the SD card. Available RAM 218 MB → 1051 MB, load 6.8 → 0.8, iowait 55–78% → 0–2% |
+| 2026-08-04 | Applied and verified all of §8–§11 (then numbered §1–§4): zram swap, dirty page limits, earlyoom, memory cgroup controller (rebooted; containers force-recreated, limits now enforced at 400m/250m) | Post-mortem of the 2026-08-03 memory livelock |
+| 2026-08-16 | §12 `change notify = no` in smb.conf + smbd restart; §13 Grafana `mem_limit` 250m → 400m and container force-recreated | `smbd-notifyd` held 813 MB RSS + 410 MB swap (1.28 GB peak) with no clients connected, filling zram to 100%; Grafana thrashed inside its 250m cgroup at ~40 MB/s off the SD card. Available RAM 218 MB → 1051 MB, load 6.8 → 0.8, iowait 55–78% → 0–2% |
+| 2026-11-24 | Merged the base installation from `home-controller/doc/rpi-installation.md` as §1–§7 (Java 21 and `fstab` updated to the state of the Pi); the existing §1–§8 renumbered to §8–§15; §16 photo frame: `apt install python3-pil`, GeoNames downloaded | One installation guide for the Pi; photo frame (todo 008) |
 
 ## Open hardware issue
 

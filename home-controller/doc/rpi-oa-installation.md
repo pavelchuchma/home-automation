@@ -7,7 +7,7 @@ Debian version: 13 (trixie), kernel 6.18
 * OpenJDK 21
 * September 2026
 
-Differences from [rpi-installation.md](rpi-installation.md):
+Differences from [RaspberryPI/Install.md](../../RaspberryPI/Install.md):
 * Java 21 comes straight from the Debian repository (`openjdk-21-jre-headless`)
 * the application runs as a native systemd service that starts `runJar-debug.sh`, the `/etc/init.d` script is kept
   only so `finish-deploy.sh` can restart it
@@ -73,8 +73,8 @@ sudo apt full-upgrade
 sudo apt install openjdk-21-jre-headless wireguard-tools authbind
 ```
 Allow port 80 to user `pi` by `authbind` as described in
-[rpi-installation.md](rpi-installation.md#allow-run-on-port-80).
-Add `mpd`, `samba` etc. only if the Pi runs them, see [rpi-installation.md](rpi-installation.md).
+[RaspberryPI/Install.md](../../RaspberryPI/Install.md#2-allow-port-80-for-user-pi).
+Add `mpd`, `samba` etc. only if the Pi runs them, see [RaspberryPI/Install.md](../../RaspberryPI/Install.md).
 
 ## Restore configuration
 Upload and extract the backup into a temporary folder. Do not extract it over `/`, config files like
@@ -109,7 +109,7 @@ ssh-keygen -R <rpi>
 and verify the fingerprint on the next login matches the old one.
 
 ### Fixed USB port names
-Restore `10-usb-serial.rules` (see [rpi-installation.md](rpi-installation.md#assign-fixed-usb-port-names)
+Restore `10-usb-serial.rules` (see [RaspberryPI/Install.md](../../RaspberryPI/Install.md#3-fixed-usb-serial-port-names)
 for how to create it from scratch):
 ```
 cp /tmp/restore/etc/udev/rules.d/10-usb-serial.rules /etc/udev/rules.d/
