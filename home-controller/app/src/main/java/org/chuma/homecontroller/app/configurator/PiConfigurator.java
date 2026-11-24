@@ -38,6 +38,7 @@ import org.chuma.homecontroller.app.servlet.rest.LouversHandler;
 import org.chuma.homecontroller.app.servlet.rest.NodeHandler;
 import org.chuma.homecontroller.app.servlet.rest.OnOffHandler;
 import org.chuma.homecontroller.app.servlet.rest.OptionsHandler;
+import org.chuma.homecontroller.app.servlet.rest.PhotoFrameHandler;
 import org.chuma.homecontroller.app.servlet.rest.PirHandler;
 import org.chuma.homecontroller.app.servlet.rest.PwmLightsHandler;
 import org.chuma.homecontroller.app.servlet.rest.RobonectHandler;
@@ -829,7 +830,8 @@ public class PiConfigurator extends AbstractConfigurator {
         }, stateMap, Clock.systemDefaultZone());
         floorHeaterManager.start();
 
-        PhotoFrameManager photoFrameManager = new PhotoFrameManager(createPhotoFrameConfig());
+        PhotoFrameConfig photoFrameConfig = createPhotoFrameConfig();
+        PhotoFrameManager photoFrameManager = new PhotoFrameManager(photoFrameConfig);
         photoFrameManager.start();
 
         // Tank sensor reads distance from the top: full = 45 cm, empty = 45+170 cm. Readings are
@@ -912,6 +914,7 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new NodeHandler(nodeInfoRegistry));
         handlers.add(new ServletActionHandler(servletActions));
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
+        handlers.add(new PhotoFrameHandler(photoFrameConfig.dir()));
         handlers.addAll(deviceRestHandlers);
         handlers.add(new AllStatusHandler(deviceRestHandlers));
         servlet = new Servlet(handlers, floorsPage.getPath(), wsHandlers);

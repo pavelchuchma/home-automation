@@ -209,6 +209,17 @@ function getToolbarItems() {
     ];
 }
 
+// photo frame of the wall tablet (page /tablet), times in seconds
+function getPhotoFrameConfig() {
+    return {
+        idleSeconds: 60,        // without a touch before the web UI turns into the photo frame
+        photoSeconds: 30,       // time per photo
+        controlsSeconds: 5,     // how long the caption and the buttons stay after a tap
+        dayRefillDistance: 5,   // day view: next batch when this close to an end of the ready photos
+        dayReturnSeconds: 60,   // day view: back to the random slideshow without a touch
+    };
+}
+
 function getAdditionalToolbars() {
     return [
         new HvacItem(),

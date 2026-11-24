@@ -35,6 +35,9 @@ deviations under "Script `photoFrame.py`" and "Implementation steps".
 2026-11-24 (late): ✅ steps 2 and 3 done. Step 3 committed (`51c34ea`) and deployed; the
 first set of 360 photos was made on the Pi by home-controller in 157 s (step 3 under
 "Implementation steps"). Next: step 4, the REST handler.
+2026-11-24 (night): ✅ step 4 done, not committed and not deployed: `PhotoFrameHandler` serves
+`/rest/photoframe/set` and `/rest/photoframe/photo/<dayKey>/<id>.jpg`; `getPhotoFrameConfig()`
+in `configuration-pi.js`. Next: step 5, the page.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -553,6 +556,24 @@ hardware). Details and deviations:
 `dayKey` and `id` are checked against a fixed pattern before they are used in a path or as
 a process argument. JSON written by the script is passed through, not parsed.
 
+2026-11-24, ✅ `set` and `photo` done (step 4), `PhotoFrameHandlerTest` (8 tests). Details:
+
+- The handler gets only the photo-frame directory; the manager comes with the `day` requests
+  of step 6.
+- `set`: reads `current`, accepts only `sets/YYYY-MM-DD.json`, sends that file with
+  `Cache-Control: no-cache`. 404 while there is no set, or when the manifest was deleted
+  between reading `current` and opening the file.
+- `photo`: `dayKey` is `YYYY-MM-DD` or `f-` + 12 hex, `id` 12 lower-case hex; `Cache-Control:
+  public, max-age=31536000, immutable`; 404 when the photo is not in the cache.
+- Other paths 404, other methods than GET 405.
+- Checked through Jetty with a copy of the first set from the Pi: manifest 62 KB, photo
+  `image/jpeg` with the headers above; a `..%2F` path never reaches the handler (Jetty
+  normalises it outside `/rest/photoframe`).
+
+`getPhotoFrameConfig()` in `configuration-pi.js`: `idleSeconds` 60, `photoSeconds` 30,
+`controlsSeconds` 5, `dayRefillDistance` 5, `dayReturnSeconds` 60. The other deployments do not
+define it, they have no tablet page.
+
 `PiConfigurator`: creates the config, the manager and the handler, registers
 `new StaticPage("/tablet", "/tablet.html", null)`, and passes the presence action to
 `pirJid`, `pirObyv` and `pirSch` (for `pirSch` next to its light actions, through the
@@ -689,8 +710,9 @@ They decide between branches of the plan, and each takes minutes:
    was resized anyway. Observed: about 34 s between the last resized photo (23:46:04) and the
    end of the run (23:46:38), spent in the manifest, touch and eviction part; not explained
    yet, harmless at 04:00.
-4. ⬜ home-controller: a REST handler that serves the manifest and the photos from the flash
+4. ✅ home-controller: a REST handler that serves the manifest and the photos from the flash
    drive; `getPhotoFrameConfig()` in `configuration-pi.js`.
+   2026-11-24: done, see the status line under "home-controller". Not deployed yet.
 5. ⬜ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
    previous and next photo loaded in advance, stop while the page is hidden.
 6. ⬜ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
