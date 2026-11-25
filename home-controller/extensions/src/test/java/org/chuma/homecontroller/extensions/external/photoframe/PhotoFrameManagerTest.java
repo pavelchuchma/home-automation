@@ -9,9 +9,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.stream.Stream;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -79,8 +81,11 @@ public class PhotoFrameManagerTest {
     @After
     public void tearDown() throws IOException {
         processes.forEach(FakeProcess::destroy);
-        Files.deleteIfExists(dir.resolve(PhotoFrameManager.CURRENT_SET_FILE));
-        Files.deleteIfExists(dir);
+        try (Stream<Path> files = Files.walk(dir)) {
+            for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(file);
+            }
+        }
     }
 
     private PhotoFrameManager manager(boolean linux) {
@@ -170,5 +175,26 @@ public class PhotoFrameManagerTest {
         Path script = PhotoFrameManager.locateScript();
         Assert.assertTrue(script.toString(), Files.isRegularFile(script));
         Assert.assertTrue(script.toString(), script.endsWith(Path.of(PhotoFrameManager.DEV_SCRIPT_DIR, PhotoFrameManager.SCRIPT_NAME)));
+    }
+
+    private static Path touch(Path file) throws IOException {
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, "");
+    }
+
+    @Test
+    public void scriptOfTheDistribution() throws IOException {
+        Path home = dir.resolve("home-controller-0.1.0");
+        Path jar = touch(home.resolve("lib/extensions-0.1.0.jar"));
+        Path script = touch(home.resolve("script/photoFrame.py"));
+        Assert.assertEquals(script, PhotoFrameManager.locateScript(jar));
+    }
+
+    @Test
+    public void scriptNextToABuildJarIsSearchedInTheSourceTree() throws IOException {
+        // the IDE runs the app with extensions/build/libs/extensions-0.1.0.jar
+        Path jar = touch(dir.resolve("extensions/build/libs/extensions-0.1.0.jar"));
+        Path script = touch(dir.resolve("app/src/main/dist/script/photoFrame.py"));
+        Assert.assertEquals(script, PhotoFrameManager.locateScript(jar));
     }
 }

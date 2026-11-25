@@ -161,7 +161,7 @@ public class PhotoFrameManager {
 
     /**
      * Finds photoFrame.py: {@code <app home>/script/} in the distribution (this class is in {@code <app home>/lib/}),
-     * otherwise the source tree around the compiled classes, for a run from the IDE. Never fails the start-up:
+     * otherwise the source tree around the compiled classes or the jar, for a run from the IDE. Never fails the start-up:
      * a script that is not there makes only the runs fail.
      */
     public static Path locateScript() {
@@ -172,8 +172,19 @@ public class PhotoFrameManager {
             log.error("Photo frame: cannot find the location of the application classes", e);
             return Path.of(DEV_SCRIPT_DIR, SCRIPT_NAME).toAbsolutePath();
         }
+        return locateScript(code);
+    }
+
+    /**
+     * @param code the jar or the classes directory of this class
+     */
+    static Path locateScript(Path code) {
         if (Files.isRegularFile(code)) {
-            return code.getParent().resolveSibling("script").resolve(SCRIPT_NAME);
+            Path script = code.getParent().resolveSibling("script").resolve(SCRIPT_NAME);
+            // a jar of the build directory (run from the IDE) has no script next to it
+            if (Files.isRegularFile(script)) {
+                return script;
+            }
         }
         for (Path dir = code; dir != null; dir = dir.getParent()) {
             Path script = dir.resolve(DEV_SCRIPT_DIR).resolve(SCRIPT_NAME);

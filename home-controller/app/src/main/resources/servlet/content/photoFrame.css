@@ -1,0 +1,105 @@
+/* tablet shell: the console fills the screen, the photo frame covers it */
+html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    /* no pull-to-refresh or overscroll glow in the WebView */
+    overscroll-behavior: none;
+    background: #000;
+}
+
+#console {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #fff;
+}
+
+#console[hidden],
+#photoFrame[hidden],
+#photoFrame .message[hidden] {
+    display: none;
+}
+
+#photoFrame {
+    position: fixed;
+    inset: 0;
+    background: #000;
+    /* the page handles every gesture itself */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: Arial, sans-serif;
+    color: #fff;
+}
+
+#photoFrame img.photo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 0.8s;
+    pointer-events: none;
+}
+
+#photoFrame img.photo.current {
+    opacity: 1;
+}
+
+#photoFrame .message {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    margin: 0;
+    text-align: center;
+    font-size: 28px;
+    color: #888;
+}
+
+#photoFrame .caption,
+#photoFrame .buttons {
+    position: absolute;
+    left: 0;
+    right: 0;
+    opacity: 0;
+    transition: opacity 0.4s;
+    pointer-events: none;
+}
+
+#photoFrame .caption.visible,
+#photoFrame .buttons.visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+#photoFrame .caption {
+    top: 0;
+    padding: 16px 24px 32px;
+    font-size: 26px;
+    text-shadow: 0 1px 3px #000;
+    background: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0));
+}
+
+#photoFrame .buttons {
+    bottom: 0;
+    display: flex;
+    justify-content: center;
+    gap: 48px;
+    padding: 32px 24px 24px;
+    background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6));
+}
+
+#photoFrame .buttons button {
+    width: 96px;
+    height: 96px;
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.4);
+    color: #fff;
+    font-size: 48px;
+    line-height: 1;
+}

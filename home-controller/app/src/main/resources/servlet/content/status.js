@@ -26,9 +26,19 @@ class Status {
         setInterval((function () {
             this._refreshImpl();
         }).bind(this), this.refreshIntervalMs);
+        // a slow refresh (minutes) would otherwise show stale values for a while after the page is shown again
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                this._refreshImpl();
+            }
+        });
     }
 
     _refreshImpl() {
+        // nothing to show: a hidden page, or the console hidden behind the photo frame of the tablet shell
+        if (document.hidden || window.frameElement?.hidden) {
+            return;
+        }
         if (this.refreshInProgress) {
             console.error('Refresh inProgress, skipping the refresh...');
             return;

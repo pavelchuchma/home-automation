@@ -38,6 +38,9 @@ first set of 360 photos was made on the Pi by home-controller in 157 s (step 3 u
 2026-11-24 (night): ✅ step 4 done, not committed and not deployed: `PhotoFrameHandler` serves
 `/rest/photoframe/set` and `/rest/photoframe/photo/<dayKey>/<id>.jpg`; `getPhotoFrameConfig()`
 in `configuration-pi.js`. Next: step 5, the page.
+2026-11-25: step 4 committed (`9b18428`). ⏳ step 5, the page `/tablet` with the random
+slideshow, done and tested in headless Chrome on the Mac; not committed, not deployed, not
+tried on the tablet.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -518,6 +521,11 @@ hardware). Details and deviations:
   photoFrame.py`. From the IDE (classes in a directory) it is searched upwards for
   `app/src/main/dist/script/photoFrame.py`. A missing script is logged and only fails the run,
   never the start-up.
+  2026-11-25, fixed: IntelliJ runs the app with `extensions/build/libs/extensions-0.1.0.jar`,
+  a jar without `script/` next to it, so the script was looked for in
+  `extensions/build/script/` and the start-up run failed (exit code 2). Now the distribution
+  path is used only when the script is there; otherwise the source tree is searched upwards
+  from the jar as well. Two more tests (9 in `PhotoFrameManagerTest`).
 - The slot is one running process for now: a request while one runs is dropped with a
   warning. The waiting batch request and its rules come with step 6 (the only caller now is
   the nightly run).
@@ -598,6 +606,46 @@ define it, they have no tablet page.
   the view returns to the random slideshow after a time without a touch or when the page
   becomes hidden. The refill threshold (5) and the return time (60 s, its own value, not
   the idle time of the web UI) are values of `getPhotoFrameConfig()`.
+
+2026-11-25, ✅ the random slideshow done (step 5), not committed, not deployed, not tried on
+the tablet. Files: `tablet.html` (address `/tablet`, a `StaticPage` in `PiConfigurator`, not
+linked from the other pages), `tablet.js` (shell, idle timer), `photoFrame.js`,
+`photoFrame.css`; one change in `status.js`. Details and deviations:
+
+- Three `<img>` elements; the element of a photo is its step modulo 3, where the step is the
+  position without the wrap-around of the set, so the previous, current and next photo always
+  have different elements. Cross-fade 0.8 s.
+- Position in `localStorage` (`photoFrame.position`: set id and step); another set id starts
+  at the first photo.
+- The manifest is read when the frame shows, when the page becomes visible, and every 10
+  minutes while the frame runs. A new set id reloads the page once; a `sessionStorage` flag
+  makes the reloaded page start in the frame instead of the console. Without a set the frame
+  shows "Zatím žádné fotky" and asks again every minute; an unreachable server keeps the
+  loaded set.
+- Gestures as planned, from pointer events: a swipe needs 50 px, a tap moves less than 10 px,
+  a gesture that starts in the top 30 px is ignored (Android status bar). Tap: caption and
+  buttons; swipe up: buttons only; both hide after `controlsSeconds`. `touch-action: none` on
+  the frame and `overscroll-behavior: none` on the page against pull-to-refresh.
+- Buttons now: previous, home, next. "This day" and "back to the random slideshow" come with
+  the day view (step 6).
+- For a desktop browser: arrow keys, Esc (console), space (caption); `/tablet#frame` starts
+  in the frame at once.
+- The idle timer watches `pointerdown`, `keydown`, `wheel` and `touchstart` in the shell and
+  in the console document; the first console document is already loaded when the shell's
+  `window.onload` runs, so it is watched there and every later one on the iframe `load`.
+- `status.js`: `_refreshImpl` skips while `document.hidden` or `window.frameElement?.hidden`,
+  and refreshes at once on `visibilitychange` to visible. This holds for every page with a
+  `Status`, not only the tablet: a hidden browser tab no longer polls.
+- The touch report to home-controller (change F) is not there yet; it comes with the screen
+  control (step 7).
+- Tested in headless Chrome (1920 × 1200, driven over the DevTools protocol) with a copy of
+  the first set from the Pi and a small Jetty with the real handlers: start in the frame, all
+  three photos loaded, no console request while the frame covers it, swipes left and right,
+  tap and the 5 s hide, swipe up, the next button, a swipe from the top edge ignored, the
+  position after a reload, arrow keys, swipe down to the console and its polling again, a
+  touch in the console postpones the frame, the frame after 60 s, a new set id (reload into
+  the frame at the first photo), and the message without a set. Not tested: the page being
+  hidden (no way to make it hidden in headless Chrome) and anything on the tablet.
 
 ### Screen control
 
@@ -713,8 +761,12 @@ They decide between branches of the plan, and each takes minutes:
 4. ✅ home-controller: a REST handler that serves the manifest and the photos from the flash
    drive; `getPhotoFrameConfig()` in `configuration-pi.js`.
    2026-11-24: done, see the status line under "home-controller". Not deployed yet.
-5. ⬜ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
+5. ⏳ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
    previous and next photo loaded in advance, stop while the page is hidden.
+   2026-11-25: done and tested in headless Chrome on the Mac (see the status line under
+   "Page" in "Implementation plan"). Open: deploy, and on the tablet the checks of "Checks
+   before coding" (gestures and pull-to-refresh in the FreeKiosk WebView, touches in the
+   iframe, `visibilitychange` on screen off and on).
 6. ⬜ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
    cache limit.
 7. ⬜ Screen control from PIR sensors with the quiet hours (depends on the tablet

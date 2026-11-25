@@ -915,6 +915,8 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new ServletActionHandler(servletActions));
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
         handlers.add(new PhotoFrameHandler(photoFrameConfig.dir()));
+        // shell page of the wall tablet: console and photo frame; not linked from the other pages
+        handlers.add(new StaticPage("/tablet", "/tablet.html", null));
         handlers.addAll(deviceRestHandlers);
         handlers.add(new AllStatusHandler(deviceRestHandlers));
         servlet = new Servlet(handlers, floorsPage.getPath(), wsHandlers);
