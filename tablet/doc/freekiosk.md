@@ -120,8 +120,9 @@ Run over the API with no privilege granted to the app:
   Accessibility service.
 - ✅ The HTTP server kept answering while the screen was off.
 - ✅ `webview.currentUrl` was unchanged after the wake.
-- ⬜ To confirm on the tablet: after `screen/on` the page shows without a touch (no lock
+- ✅ To confirm on the tablet: after `screen/on` the page shows without a touch (no lock
   screen or swipe in between).
+  2026-11-25: confirmed by the owner with `scripts/screen_on.py`, which does not reload the page.
 - ⬜ Not tested: a long screen-off period (hours, Doze) followed by `screen/on`.
   2026-11-16 17:49 CET: test started, screen turned off over the API. At that moment the
   device uptime was 787 s, so the tablet had been restarted about 13 minutes earlier and

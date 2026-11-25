@@ -46,8 +46,11 @@ the tablet with a shorter idle time. ⏳ step 6, the day view, done and tested o
 and Java unit tests, headless Chrome against the real script); committed, not deployed.
 Details under "Script `photoFrame.py`", "home-controller", "Page" and step 6.
 2026-11-25 (late): step 6 committed (`91f647a`). Owner's changes after the first look: the day
-view wraps around its ends, and a second tap hides the controls (step 6); not committed, not
-deployed.
+view wraps around its ends, and a second tap hides the controls (step 6); committed (`17bc1c2`).
+2026-11-25 (night): ✅ steps 5 and 6 done. Deployed and checked by the owner on the Pi and the
+tablet: gestures, day view, day batches on the Pi, and the screen off / on over FreeKiosk with
+`tablet/scripts/screen_off.py` and the new `screen_on.py` (no reload) all work. Next: step 7
+(screen control) and step 8 (documentation).
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -778,8 +781,11 @@ They decide between branches of the plan, and each takes minutes:
 - Tablet: does the page get `visibilitychange` on `/api/screen/off` and `on`, and do its
   timers still run while the screen is off? A test page that reports both to a server log.
   If not, the page reads the screen state from home-controller with its set poll.
+  2026-11-25 (night): ✅ checked by the owner with `screen_off.py` / `screen_on.py`, the page
+  survives the screen off and on; no poll of the screen state needed.
 - Tablet: swipes inside the FreeKiosk WebView (pull-to-refresh, overscroll), and touch
   listeners in the document of a same-origin iframe.
+  2026-11-25 (night): ✅ checked by the owner, the frame works on the tablet.
 - Pi: Python and Pillow version after `apt install python3-pil`; time and memory for 20
   photos; the user that runs home-controller can write `/mnt/flash` and read the photo tree.
   2026-11-24, ✅ done: Debian 12 with Python 3.11.2; `python3-pil` installed, Pillow 9.4.0.
@@ -855,7 +861,7 @@ They decide between branches of the plan, and each takes minutes:
 4. ✅ home-controller: a REST handler that serves the manifest and the photos from the flash
    drive; `getPhotoFrameConfig()` in `configuration-pi.js`.
    2026-11-24: done, see the status line under "home-controller". Not deployed yet.
-5. ⏳ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
+5. ✅ Page: photo frame view, idle timer, gestures, caption, position in `localStorage`,
    previous and next photo loaded in advance, stop while the page is hidden.
    2026-11-25: done and tested in headless Chrome on the Mac (see the status line under
    "Page" in "Implementation plan"). Open: deploy, and on the tablet the checks of "Checks
@@ -863,13 +869,23 @@ They decide between branches of the plan, and each takes minutes:
    iframe, `visibilitychange` on screen off and on).
    2026-11-25, later: committed (`95a5c31`) and deployed by the owner; trying it on the tablet
    with a shorter `idleSeconds` (not committed). The checks on the tablet are still open.
-6. ⏳ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
+   2026-11-25 (night): ✅ the checks on the tablet done by the owner, see the status at the top.
+6. ✅ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
    cache limit.
    2026-11-25: done and tested on the Mac (see the status lines of 2026-11-25 under "Script
    `photoFrame.py`", "home-controller", the handler and "Page"). The cache limit stays in the
    nightly run; a day batch only marks its day as used. Committed ("Add the day view to the
    photo frame"). Open: deploy, a batch on the Pi (time with the disk spinning up), and the
    day view on the tablet.
+   2026-11-25 (night): ✅ deployed with the ring and tap changes (`17bc1c2`); a batch on the Pi
+   and the day view on the tablet checked by the owner. Batch times from the Pi log
+   (`photoFrame.py: day …` lines): 11 photos in 10.2 s (day of 12 photos, `both` batch, GeoNames
+   load included, disk state unknown); 1 photo in 1.0 s (day of 2). No day yet large enough
+   for a `forward` / `backward` refill batch.
+   The nightly set of 2026-11-25 04:00 took 614 s against 157 s for the first set the evening
+   before (index walk 9 s against 4 s, uneven progress between the 50-photo lines); not
+   investigated. `ionice -c3` yields to any other disk I/O, so another job at 04:00 is a
+   possible cause.
 7. ⬜ Screen control from PIR sensors with the quiet hours (depends on the tablet
    integration, `integration-design.md` test plan step 11).
 8. ⬜ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
@@ -909,6 +925,8 @@ of the shell page.
 - To verify on the tablet: after `/api/screen/off` the page gets `visibilitychange` with
   `hidden`, and with `visible` after `/api/screen/on`. Not measured yet. If the event does
   not come, the slideshow needs another stop signal.
+  2026-11-25 (night): ✅ checked by the owner, screen off and on over FreeKiosk work with the
+  photo frame; no other stop signal needed.
 
 ## Ideas (not part of this issue)
 

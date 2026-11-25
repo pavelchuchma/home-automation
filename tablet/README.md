@@ -60,8 +60,10 @@ the FreeKiosk REST API. Copy `scripts/tablet.example.ini` to `scripts/tablet.loc
 - `show_page.py [url]`: wakes the screen and loads the page, or reloads it when it is
   already shown.
 - `screen_off.py`: turns the screen off and checks that it reports off.
+- `screen_on.py`: turns the screen on and checks that it reports on; the page is not
+  reloaded, so it shows how the page survived the screen off.
 
-Both retry for up to a minute, because a tablet asleep for hours ignores the first requests.
+All retry for up to a minute, because a tablet asleep for hours ignores the first requests.
 
 ## Documents
 
