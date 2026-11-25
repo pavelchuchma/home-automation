@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import random
+import subprocess
 import sys
 import tempfile
 import time
@@ -417,6 +418,130 @@ class PrepareDaySetTest(unittest.TestCase):
                             'prepare-day-set', '--folders', self.config,
                             '--geonames-url', self.geonames_url], messages.append)
         self.assertEqual(pf.EXIT_LOCK_BUSY, code)
+
+
+class BatchOrderTest(unittest.TestCase):
+    def test_nearest_first_next_before_previous(self):
+        self.assertEqual([5, 6, 4, 7, 3, 8], pf.batch_order(10, 5, 2, 3))
+
+    def test_ends_of_the_day(self):
+        self.assertEqual([0, 1, 2, 3], pf.batch_order(5, 0, 3, 3))
+        self.assertEqual([4, 3, 2, 1, 0], pf.batch_order(5, 4, 10, 0))
+        self.assertEqual([0], pf.batch_order(1, 0, 10, 10))
+
+
+@unittest.skipIf(Image is None, 'Pillow is not installed')
+class PrepareDayTest(unittest.TestCase):
+    KEY = '2026-03-01'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.photos = os.path.join(self.tmp.name, 'photos', 'trip')
+        self.frame = os.path.join(self.tmp.name, 'frame')
+        os.makedirs(self.frame)
+        self.paths = [os.path.join(self.photos, f'2026-03-01 1{i}.00.00.jpg') for i in range(8)]
+        for path in self.paths:
+            save_photo(path, (64, 48))
+        touch(self.paths[3], b'broken')
+        save_photo(os.path.join(self.photos, '2026-03-02 10.00.00.jpg'), (64, 48))
+        self.write_index()
+        self.messages = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_index(self):
+        rules = pf.FolderRules.parse([os.path.dirname(self.photos)], silent)
+        pf.write_index(os.path.join(self.frame, 'index'), pf.scan_photos(rules, DAY_END, silent))
+
+    def run_day(self, from_index, before, after, from_id=None):
+        pf.prepare_day(self.frame, self.KEY, from_id or pf.photo_id(self.paths[from_index]), before, after, (32, 32),
+                       self.messages.append)
+
+    def day_dir(self):
+        return os.path.join(self.frame, 'cache', self.KEY)
+
+    def ready_lines(self):
+        with open(os.path.join(self.day_dir(), 'ready.jsonl')) as f:
+            return [json.loads(line) for line in f]
+
+    def resized(self):
+        return sorted(name for name in os.listdir(self.day_dir()) if name.endswith('.jpg'))
+
+    def expected(self, *indices):
+        return sorted(pf.photo_id(self.paths[i]) + '.jpg' for i in indices)
+
+    def test_day_list_without_paths(self):
+        self.run_day(5, 1, 1)
+        with open(os.path.join(self.day_dir(), 'day.json')) as f:
+            day = json.load(f)
+        self.assertEqual(self.KEY, day['key'])
+        self.assertEqual([pf.photo_id(p) for p in self.paths], [p['id'] for p in day['photos']])
+        self.assertEqual({'id': pf.photo_id(self.paths[0]), 'time': '2026-03-01T10:00:00', 'folder': 'trip'},
+                         day['photos'][0])
+        self.assertNotIn(self.tmp.name, json.dumps(day))
+
+    def test_batch_around_the_photo(self):
+        self.run_day(5, 1, 2)
+        self.assertEqual(self.expected(4, 5, 6, 7), self.resized())
+        self.assertEqual([pf.photo_id(self.paths[i]) for i in (5, 6, 4, 7)], [r['id'] for r in self.ready_lines()])
+        self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 4 photos resized, 0 unreadable, photo 6 of 8'),
+                        self.messages)
+
+    def test_broken_photo_is_marked_and_not_tried_again(self):
+        self.run_day(4, 2, 0)
+        self.assertEqual(self.expected(2, 4), self.resized())
+        failed = [r for r in self.ready_lines() if r.get('failed')]
+        self.assertEqual([{'id': pf.photo_id(self.paths[3]), 'failed': True}], failed)
+        self.run_day(2, 0, 2)
+        self.assertEqual(1, sum(1 for r in self.ready_lines() if r.get('failed')))
+        self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 0 photos resized, 0 unreadable'), self.messages)
+
+    def test_missing_source_file_is_not_marked_failed(self):
+        os.remove(self.paths[1])
+        self.run_day(1, 0, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.day_dir(), 'ready.jsonl')))
+
+    def test_unknown_photo_starts_at_the_first_one(self):
+        self.run_day(0, 0, 1, from_id='0123456789ab')
+        self.assertEqual(self.expected(0, 1), self.resized())
+
+    def test_unknown_day_fails(self):
+        with self.assertRaises(pf.PhotoFrameError):
+            pf.prepare_day(self.frame, '2026-03-05', '0123456789ab', 1, 1, (32, 32), silent)
+        with self.assertRaises(pf.PhotoFrameError):
+            pf.prepare_day(self.frame, '../x', '0123456789ab', 1, 1, (32, 32), silent)
+
+    def test_day_list_follows_the_index(self):
+        self.run_day(0, 0, 0)
+        day_json = os.path.join(self.day_dir(), 'day.json')
+        os.utime(day_json, (1, 1))
+        self.run_day(0, 0, 0)
+        self.assertEqual(1, os.path.getmtime(day_json))
+        save_photo(os.path.join(self.photos, '2026-03-01 20.00.00.jpg'), (64, 48))
+        self.write_index()
+        self.run_day(0, 0, 0)
+        with open(day_json) as f:
+            self.assertEqual(9, len(json.load(f)['photos']))
+
+    def test_command_line(self):
+        code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0', 'prepare-day',
+                        '--day-key', self.KEY, '--from', pf.photo_id(self.paths[0]), '--before', '0', '--after', '1'],
+                       self.messages.append)
+        self.assertEqual(0, code, self.messages)
+        self.assertEqual(self.expected(0, 1), self.resized())
+
+    def test_sigterm_stops_the_script(self):
+        script = os.path.join(os.path.dirname(__file__), '..', '..', 'main', 'dist', 'script', 'photoFrame.py')
+        with pf.Lock(os.path.join(self.frame, 'lock'), 0):
+            process = subprocess.Popen(
+                [sys.executable, script, '--dir', self.frame, '--memory-limit-mb', '0', 'prepare-day', '--day-key', self.KEY,
+                 '--from', pf.photo_id(self.paths[0])], stdout=subprocess.PIPE, text=True)
+            time.sleep(1)  # waits for the lock now
+            process.terminate()
+            output, _ = process.communicate(timeout=10)
+        self.assertEqual(pf.EXIT_STOPPED, process.returncode, output)
+        self.assertEqual('stopped\n', output)
 
 
 if __name__ == '__main__':

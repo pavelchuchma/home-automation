@@ -1,11 +1,13 @@
 'use strict';
 
 /**
- * Photo frame view of the tablet shell: the daily set of photoFrame.py as a slideshow.
+ * Photo frame view of the tablet shell: the daily set of photoFrame.py as a slideshow, and the day view, which
+ * browses the day of a photo by hand.
  * <p>
  * Three image elements hold the previous, the current and the next photo, so a swipe shows a photo at once.
- * The element of a photo is chosen by its step modulo 3; the step is the position without the wrap-around of
- * the set, so the three neighbours always have different elements.
+ * The element of a photo is chosen by a slot number modulo 3 that moves by one with every move, so the three
+ * neighbours always have different elements. In the random slideshow the slot is the step, the position without
+ * the wrap-around of the set; the day view counts its own slot from there.
  */
 class PhotoFrame {
     static POSITION_KEY = 'photoFrame.position';
@@ -15,6 +17,8 @@ class PhotoFrame {
     static TOP_EDGE_PX = 30;
     static MANIFEST_CHECK_MS = 10 * 60_000;
     static NO_SET_RETRY_MS = 60_000;
+    static DAY_POLL_MS = 1000;
+    static NOTICE_MS = 3000;
 
     /**
      * @param root element of the view
@@ -31,12 +35,15 @@ class PhotoFrame {
         this.caption = root.querySelector('.caption');
         this.buttons = root.querySelector('.buttons');
         this.message = root.querySelector('.message');
+        this.loading = root.querySelector('.loading');
         this.set = null;
         this.step = 0;
+        this.day = null;
         this.shown = false;
         this.photoTimer = null;
         this.controlsTimer = null;
         this.manifestTimer = null;
+        this.noticeTimer = null;
         this.gesture = null;
 
         root.addEventListener('pointerdown', e => this._onPointerDown(e));
@@ -57,6 +64,7 @@ class PhotoFrame {
     hide() {
         this.shown = false;
         this.root.hidden = true;
+        this._leaveDay(false);
         this._stopTimers();
     }
 
@@ -69,8 +77,10 @@ class PhotoFrame {
             return;
         }
         if (document.hidden) {
+            this._leaveDay(false);
             this._stopTimers();
         } else {
+            this._render();
             this._loadSet();
         }
     }
@@ -123,14 +133,18 @@ class PhotoFrame {
     _restartPhotoTimer() {
         clearTimeout(this.photoTimer);
         this.photoTimer = null;
-        if (this._isRunning() && this.set !== null) {
+        if (this._isRunning() && this.set !== null && this.day === null) {
             this.photoTimer = setTimeout(() => this.move(1), this.config.photoSeconds * 1000);
         }
     }
 
-    /** Moves by delta photos; the set starts again after its end. */
+    /** Moves by delta photos: in the set, which starts again after its end, or in the day view. */
     move(delta) {
         if (this.set === null) {
+            return;
+        }
+        if (this.day !== null) {
+            this._dayMove(delta);
             return;
         }
         this.step += delta;
@@ -144,21 +158,39 @@ class PhotoFrame {
         return ((step % count) + count) % count;
     }
 
-    _image(step) {
-        return this.images[((step % 3) + 3) % 3];
+    _setPhoto(step) {
+        return this.set.photos[this._photoIndex(step)];
+    }
+
+    _image(slot) {
+        return this.images[((slot % 3) + 3) % 3];
     }
 
     _render() {
-        for (const delta of [-1, 1, 0]) {
-            const image = this._image(this.step + delta);
-            const photo = this.set.photos[this._photoIndex(this.step + delta)];
-            const src = `${getBaseUrl()}/rest/photoframe/photo/${photo.day}/${photo.id}.jpg`;
-            if (image.getAttribute('src') !== src) {
-                image.src = src;
+        if (this.set === null) {
+            return;
+        }
+        if (this.day !== null) {
+            this._renderDay();
+            return;
+        }
+        this._renderPhotos(this.step, this._setPhoto(this.step - 1), this._setPhoto(this.step),
+            this._setPhoto(this.step + 1));
+        this.caption.textContent = PhotoFrame.captionText(this._setPhoto(this.step));
+    }
+
+    /** Shows current in the element of slot and loads the neighbours that exist into the elements beside it. */
+    _renderPhotos(slot, previous, current, next) {
+        for (const [delta, photo] of [[-1, previous], [1, next], [0, current]]) {
+            const image = this._image(slot + delta);
+            if (photo) {
+                const src = `${getBaseUrl()}/rest/photoframe/photo/${photo.day}/${photo.id}.jpg`;
+                if (image.getAttribute('src') !== src) {
+                    image.src = src;
+                }
             }
             image.classList.toggle('current', delta === 0);
         }
-        this.caption.textContent = PhotoFrame.captionText(this.set.photos[this._photoIndex(this.step)]);
     }
 
     /** "24. 3. 2026 · Hanoi, Vietnam · 260300 Vietnam trip", without the parts the photo does not have. */
@@ -203,6 +235,16 @@ class PhotoFrame {
         this.message.hidden = !text;
     }
 
+    /** A small note in the corner: "loading" while text is set, or a notice that hides by itself. */
+    _showLoading(text, notice = false) {
+        clearTimeout(this.noticeTimer);
+        this.loading.textContent = text || '';
+        this.loading.hidden = !text;
+        if (text && notice) {
+            this.noticeTimer = setTimeout(() => this._showLoading(null), PhotoFrame.NOTICE_MS);
+        }
+    }
+
     _showControls(withCaption) {
         this.caption.classList.toggle('visible', withCaption && this.set !== null);
         this.buttons.classList.add('visible');
@@ -216,7 +258,258 @@ class PhotoFrame {
         this.buttons.classList.remove('visible');
     }
 
+    // ---------------------------------------------------------------------------------------------------------
+    // Day view: photoFrame.py resizes batches around the viewer; the page shows what is ready
+
+    /** Opens the day of the current photo of the set; that photo is already resized, so it stays on the screen. */
+    enterDay() {
+        if (this.set === null || this.day !== null) {
+            return;
+        }
+        const photo = this._setPhoto(this.step);
+        this.day = {
+            key: photo.day,
+            photos: null,           // day.json: id, time, folder in the order of the day
+            ready: new Map([[photo.id, photo]]),
+            failed: new Set(),
+            index: null,            // position in photos, once known
+            currentId: photo.id,
+            entry: photo,
+            slot: this.step,
+            running: false,
+            pending: 0,             // a move waiting for its photo
+            requested: new Set(),
+            pollTimer: null,
+            returnTimer: null,
+        };
+        clearTimeout(this.photoTimer);
+        this.photoTimer = null;
+        this.root.classList.add('in-day');
+        this._restartDayReturnTimer();
+        this._render();
+        this._requestBatch('both', photo.id);
+    }
+
+    /** Back to the random slideshow at its stored position. */
+    _leaveDay(render = true) {
+        if (this.day === null) {
+            return;
+        }
+        clearTimeout(this.day.pollTimer);
+        clearTimeout(this.day.returnTimer);
+        this.day = null;
+        this.root.classList.remove('in-day');
+        this._showLoading(null);
+        if (render) {
+            this._render();
+            this._restartPhotoTimer();
+        }
+    }
+
+    _restartDayReturnTimer() {
+        if (this.day !== null) {
+            clearTimeout(this.day.returnTimer);
+            this.day.returnTimer = setTimeout(() => this._leaveDay(), this.config.dayReturnSeconds * 1000);
+        }
+    }
+
+    /** Asks for a batch once per direction and photo. @return true when it was asked for */
+    _requestBatch(direction, fromId) {
+        const day = this.day;
+        const request = `${direction}:${fromId}`;
+        if (day.requested.has(request)) {
+            return false;
+        }
+        day.requested.add(request);
+        day.running = true;
+        const query = `key=${encodeURIComponent(day.key)}&from=${encodeURIComponent(fromId)}&dir=${direction}`;
+        fetch(`${getBaseUrl()}/rest/photoframe/day/prepare?${query}`, {method: 'POST'})
+            .then(response => {
+                if (!response.ok) {
+                    console.error(`Photo frame: day batch request failed with ${response.status}`);
+                }
+            })
+            .catch(e => console.error('Photo frame: day batch request failed', e))
+            .finally(() => {
+                if (this.day === day) {
+                    this._pollDay();
+                }
+            });
+        return true;
+    }
+
+    async _pollDay() {
+        const day = this.day;
+        clearTimeout(day.pollTimer);
+        let status = null;
+        try {
+            const response = await fetch(`${getBaseUrl()}/rest/photoframe/day?key=${encodeURIComponent(day.key)}`,
+                {cache: 'no-cache'});
+            if (response.ok) {
+                status = await response.json();
+            } else {
+                console.error(`Photo frame: day request failed with ${response.status}`);
+            }
+        } catch (e) {
+            console.error('Photo frame: day request failed', e);
+        }
+        if (this.day !== day) {
+            return;
+        }
+        if (status !== null) {
+            if (status.day && Array.isArray(status.day.photos)) {
+                day.photos = status.day.photos;
+            }
+            for (const record of status.ready) {
+                if (record.failed) {
+                    day.failed.add(record.id);
+                } else {
+                    day.ready.set(record.id, record);
+                }
+            }
+            day.running = status.running;
+        }
+        // an unreachable server counts as still running, so the view keeps asking
+        if (day.running || status === null) {
+            day.pollTimer = setTimeout(() => this._pollDay(), PhotoFrame.DAY_POLL_MS);
+        }
+        this._dayUpdated();
+    }
+
+    _dayUpdated() {
+        const day = this.day;
+        if (day.photos === null) {
+            if (!day.running) {
+                day.pending = 0;
+                this._showLoading('Den se nepodařilo načíst', true);
+            }
+            return;
+        }
+        if (day.index === null) {
+            day.index = day.photos.findIndex(photo => photo.id === day.currentId);
+            if (day.index < 0) {
+                // the photo is not in the day any more, e.g. moved since the night
+                day.index = 0;
+                day.currentId = day.photos[0].id;
+            }
+        }
+        if (day.pending !== 0) {
+            this._dayMove(day.pending);
+            return;
+        }
+        this._render();
+        this._dayRefill();
+    }
+
+    _isSettled(photo) {
+        return this.day.ready.has(photo.id) || this.day.failed.has(photo.id);
+    }
+
+    /** Index of the next photo in the direction that is not known to be broken, or null at the end of the day. */
+    _dayNeighbour(delta) {
+        const day = this.day;
+        let i = day.index + delta;
+        while (i >= 0 && i < day.photos.length && day.failed.has(day.photos[i].id)) {
+            i += delta;
+        }
+        return (i >= 0 && i < day.photos.length) ? i : null;
+    }
+
+    _dayMove(delta) {
+        const day = this.day;
+        if (day.photos === null) {
+            day.pending = delta;
+            this._showLoading('Načítám…');
+            return;
+        }
+        const target = this._dayNeighbour(delta);
+        if (target === null) {
+            day.pending = 0;
+            this._showLoading(delta > 0 ? 'Poslední fotka dne' : 'První fotka dne', true);
+            return;
+        }
+        if (!day.ready.has(day.photos[target].id)) {
+            day.pending = delta;
+            this._dayRefill();
+            if (day.running) {
+                this._showLoading('Načítám…');
+            } else {
+                day.pending = 0;
+                this._showLoading('Fotku se nepodařilo načíst', true);
+            }
+            return;
+        }
+        day.pending = 0;
+        day.index = target;
+        day.currentId = day.photos[target].id;
+        day.slot += delta;
+        this._showLoading(null);
+        this._render();
+        this._dayRefill();
+    }
+
+    /** Asks for the next batch when the viewer gets close to an end of the photos ready around the current one. */
+    _dayRefill() {
+        const day = this.day;
+        if (day.running || day.photos === null) {
+            return;
+        }
+        let high = day.index;
+        while (high + 1 < day.photos.length && this._isSettled(day.photos[high + 1])) {
+            high++;
+        }
+        let low = day.index;
+        while (low > 0 && this._isSettled(day.photos[low - 1])) {
+            low--;
+        }
+        const distance = this.config.dayRefillDistance;
+        if (high < day.photos.length - 1 && high - day.index < distance
+            && this._requestBatch('forward', day.photos[high].id)) {
+            return;
+        }
+        if (low > 0 && day.index - low < distance) {
+            this._requestBatch('backward', day.photos[low].id);
+        }
+    }
+
+    /** The photo at the index of the day view with its ready record, in the form of a set photo. */
+    _dayPhoto(index) {
+        const day = this.day;
+        if (index === null) {
+            return null;
+        }
+        const listed = day.photos[index];
+        const ready = day.ready.get(listed.id);
+        if (!ready) {
+            return null;
+        }
+        return {
+            id: listed.id, day: day.key, time: listed.time || ready.time || ready.taken,
+            folder: listed.folder || ready.folder, location: ready.location,
+        };
+    }
+
+    _renderDay() {
+        const day = this.day;
+        if (day.index === null) {
+            this._renderPhotos(day.slot, null, day.entry, null);
+            this.caption.textContent = PhotoFrame.captionText(day.entry);
+            return;
+        }
+        const current = this._dayPhoto(day.index);
+        if (current === null) {
+            return;
+        }
+        this._renderPhotos(day.slot, this._dayPhoto(this._dayNeighbour(-1)), current,
+            this._dayPhoto(this._dayNeighbour(1)));
+        this.caption.textContent = `${PhotoFrame.captionText(current)} · ${day.index + 1} / ${day.photos.length}`;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Input
+
     _onPointerDown(e) {
+        this._restartDayReturnTimer();
         if (e.target.closest('button') || e.clientY < PhotoFrame.TOP_EDGE_PX) {
             this.gesture = null;
             return;
@@ -256,6 +549,12 @@ class PhotoFrame {
             case 'next':
                 this.move(1);
                 break;
+            case 'day':
+                this.enterDay();
+                break;
+            case 'random':
+                this._leaveDay();
+                break;
             case 'home':
                 this.onExit();
                 return;
@@ -268,6 +567,7 @@ class PhotoFrame {
         if (!this.shown) {
             return;
         }
+        this._restartDayReturnTimer();
         if (e.key === 'ArrowLeft') {
             this.move(-1);
         } else if (e.key === 'ArrowRight') {
@@ -276,6 +576,12 @@ class PhotoFrame {
             this.onExit();
         } else if (e.key === ' ') {
             this._showControls(true);
+        } else if (e.key === 'd') {
+            if (this.day === null) {
+                this.enterDay();
+            } else {
+                this._leaveDay();
+            }
         }
     }
 }

@@ -6,6 +6,8 @@ Commands:
   prepare-day-set  walks the photo folders, writes the index, refreshes the GeoNames data,
                    draws the daily set, resizes its photos into the cache and switches to
                    the new set
+  prepare-day      writes the photo list of one day from the index and resizes a batch of
+                   its photos around a given photo, nearest first
 
 The script is the only writer under the photo-frame directory; home-controller only reads
 there. Layout of that directory:
@@ -14,7 +16,9 @@ there. Layout of that directory:
   current                  name of the manifest of the active daily set, e.g. sets/2026-11-25.json
   sets/<date>.json         manifest of a daily set
   cache/<dayKey>/<id>.jpg  resized photos
-  cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF date, location)
+  cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF date, location),
+                           or {"id": ..., "failed": true} for a photo that cannot be read
+  cache/<dayKey>/day.json  photos of the day in order (id, time, folder), written by prepare-day
   geonames/                cities500.txt and countryInfo.txt, downloaded by prepare-day-set
                            from download.geonames.org when missing or older than 60 days
   lock                     held by a running command
@@ -34,6 +38,7 @@ import random
 import re
 import resource
 import shutil
+import signal
 import sys
 import time
 import urllib.request
@@ -51,6 +56,9 @@ GEONAMES_MAX_AGE_DAYS = 60
 DOWNLOAD_TIMEOUT_SECONDS = 300
 EXIT_FAILED = 1
 EXIT_LOCK_BUSY = 3
+EXIT_STOPPED = 4
+DAY_KEY_PATTERN = re.compile(r'\d{4}-\d{2}-\d{2}|f-[0-9a-f]{12}')
+PHOTO_ID_PATTERN = re.compile(r'[0-9a-f]{12}')
 
 # The three date formats of the file names: 2004_06_11-20_57_46, 2014-05-22 23.39.56, 20200908_083910.
 NAME_PATTERNS = (
@@ -72,6 +80,10 @@ class PhotoFrameError(Exception):
 
 class LockBusy(Exception):
     pass
+
+
+class Stopped(BaseException):
+    """Raised by SIGTERM; a BaseException, so the resize of one photo does not swallow it."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -208,6 +220,18 @@ def write_index(path: str, photos: List[Photo]) -> None:
         for photo in photos:
             f.write(f'{photo.day_key}\t{photo.time}\t{photo.path}\n')
     os.replace(tmp, path)
+
+
+def read_index_day(path: str, day_key: str) -> List[Photo]:
+    """The photos of one day in index order."""
+    photos = []
+    with open(path, encoding='utf-8', errors='surrogateescape') as f:
+        for line in f:
+            if line.startswith(day_key + '\t'):
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) == 3:
+                    photos.append(Photo(*fields))
+    return photos
 
 
 def group_by_day(photos: Iterable[Photo]) -> Dict[str, List[Photo]]:
@@ -459,8 +483,16 @@ def refresh_geonames(directory: str, base_url: str, max_age_days: float, log: Lo
 # Cache of resized photos
 
 
+def is_lasting_failure(error: BaseException) -> bool:
+    """A broken or huge file fails again next time; a missing file or a disk error may not."""
+    return not (isinstance(error, OSError) and error.errno is not None)
+
+
 class Cache:
-    """cache/<dayKey>/<id>.jpg plus ready.jsonl; a photo is ready when both its file and line exist."""
+    """cache/<dayKey>/<id>.jpg plus ready.jsonl; a photo is ready when both its file and line exist.
+
+    A photo that cannot be read gets a failed line and is not tried again while its day is cached.
+    """
 
     def __init__(self, root: str, max_size: Tuple[int, int], geo: GeoNames, log: Log = log_stdout):
         self.root = root
@@ -468,27 +500,50 @@ class Cache:
         self.geo = geo
         self.log = log
         self._ready: Dict[str, Dict[str, dict]] = {}
+        self._failed: Dict[str, Set[str]] = {}
 
     def day_dir(self, day_key: str) -> str:
         return os.path.join(self.root, day_key)
 
+    def _load(self, day_key: str) -> None:
+        records: Dict[str, dict] = {}
+        failed: Set[str] = set()
+        day_dir = self.day_dir(day_key)
+        try:
+            with open(os.path.join(day_dir, 'ready.jsonl'), encoding='utf-8') as f:
+                for line in f:
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict) or not isinstance(record.get('id'), str):
+                        continue
+                    if record.get('failed'):
+                        failed.add(record['id'])
+                    elif os.path.exists(os.path.join(day_dir, f'{record["id"]}.jpg')):
+                        records[record['id']] = record
+        except FileNotFoundError:
+            pass
+        self._ready[day_key] = records
+        self._failed[day_key] = failed
+
     def ready(self, day_key: str) -> Dict[str, dict]:
         if day_key not in self._ready:
-            records: Dict[str, dict] = {}
-            day_dir = self.day_dir(day_key)
-            try:
-                with open(os.path.join(day_dir, 'ready.jsonl'), encoding='utf-8') as f:
-                    for line in f:
-                        try:
-                            record = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(record, dict) and os.path.exists(os.path.join(day_dir, f'{record.get("id")}.jpg')):
-                            records[record['id']] = record
-            except FileNotFoundError:
-                pass
-            self._ready[day_key] = records
+            self._load(day_key)
         return self._ready[day_key]
+
+    def failed(self, day_key: str) -> Set[str]:
+        if day_key not in self._failed:
+            self._load(day_key)
+        return self._failed[day_key]
+
+    def is_done(self, photo: Photo) -> bool:
+        pid = photo_id(photo.path)
+        return pid in self.ready(photo.day_key) or pid in self.failed(photo.day_key)
+
+    def _append(self, day_key: str, record: dict) -> None:
+        with open(os.path.join(self.day_dir(day_key), 'ready.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(record, ensure_ascii=False) + '\n')
 
     def ensure(self, photo: Photo) -> Optional[dict]:
         """The ready record of the photo; resizes it when missing. None when it cannot be read."""
@@ -496,12 +551,18 @@ class Cache:
         records = self.ready(photo.day_key)
         if pid in records:
             return records[pid]
+        failed = self.failed(photo.day_key)
+        if pid in failed:
+            return None
         day_dir = self.day_dir(photo.day_key)
         os.makedirs(day_dir, exist_ok=True)
         try:
             (width, height), exif = resize_photo(photo.path, os.path.join(day_dir, pid + '.jpg'), self.max_size)
         except Exception as e:  # a broken or huge file, MemoryError under the address-space limit
             self.log(f'cannot resize {photo.path}: {type(e).__name__}: {e}')
+            if is_lasting_failure(e):
+                self._append(photo.day_key, {'id': pid, 'failed': True})
+                failed.add(pid)
             return None
         record = {
             'id': pid,
@@ -510,8 +571,7 @@ class Cache:
             'taken': exif.taken,
             'location': self.geo.lookup(*exif.gps) if exif.gps else None,
         }
-        with open(os.path.join(day_dir, 'ready.jsonl'), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(record, ensure_ascii=False) + '\n')
+        self._append(photo.day_key, record)
         records[pid] = record
         return record
 
@@ -544,6 +604,7 @@ class Cache:
                 continue
             shutil.rmtree(os.path.join(self.root, name))
             self._ready.pop(name, None)
+            self._failed.pop(name, None)
             total -= size
             evicted += 1
         if evicted:
@@ -670,6 +731,73 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
 
 
 # ---------------------------------------------------------------------------------------------
+# prepare-day
+
+
+def batch_order(count: int, start: int, before: int, after: int) -> List[int]:
+    """Indices of a batch: the start photo, then the nearest first, the next photo before the previous one."""
+    order = [start]
+    for distance in range(1, max(before, after) + 1):
+        if distance <= after and start + distance < count:
+            order.append(start + distance)
+        if distance <= before and start - distance >= 0:
+            order.append(start - distance)
+    return order
+
+
+def write_day_list(path: str, day_key: str, photos: List[Photo]) -> None:
+    """Writes day.json when it differs, e.g. after the phone import added photos to the day."""
+    data = {
+        'key': day_key,
+        'photos': [{'id': photo_id(p.path), 'time': p.time or None,
+                    'folder': os.path.basename(os.path.dirname(p.path))} for p in photos],
+    }
+    try:
+        with open(path, encoding='utf-8') as f:
+            if json.load(f) == data:
+                return
+    except (OSError, ValueError):
+        pass
+    write_json(path, data)
+
+
+def prepare_day(frame_dir: str, day_key: str, from_id: str, before: int, after: int,
+                max_size: Tuple[int, int], log: Log = log_stdout) -> None:
+    """Writes the photo list of the day and resizes the photo from_id and its neighbours.
+
+    Reads only the index and the photos of the batch; photos already done are skipped.
+    """
+    started = time.monotonic()
+    if not DAY_KEY_PATTERN.fullmatch(day_key) or not PHOTO_ID_PATTERN.fullmatch(from_id):
+        raise PhotoFrameError(f'invalid day key {day_key!r} or photo id {from_id!r}')
+    photos = read_index_day(os.path.join(frame_dir, 'index'), day_key)
+    if not photos:
+        raise PhotoFrameError(f'day {day_key} is not in the index')
+    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, GeoNames(os.path.join(frame_dir, 'geonames'), log), log)
+    day_dir = cache.day_dir(day_key)
+    os.makedirs(day_dir, exist_ok=True)
+    write_day_list(os.path.join(day_dir, 'day.json'), day_key, photos)
+
+    ids = [photo_id(p.path) for p in photos]
+    if from_id in ids:
+        start = ids.index(from_id)
+    else:
+        log(f'photo {from_id} is not in day {day_key}, starting at its first photo')
+        start = 0
+    resized = failed = 0
+    for i in batch_order(len(photos), start, before, after):
+        if cache.is_done(photos[i]):
+            continue
+        if cache.ensure(photos[i]) is None:
+            failed += 1
+        else:
+            resized += 1
+    cache.touch(day_key)
+    log(f'day {day_key}: {resized} photos resized, {failed} unreadable, photo {start + 1} of {len(photos)}, '
+        f'{time.monotonic() - started:.1f} s')
+
+
+# ---------------------------------------------------------------------------------------------
 # Command line
 
 
@@ -717,6 +845,12 @@ def build_parser() -> argparse.ArgumentParser:
     day_set.add_argument('--geonames-url', default=GEONAMES_URL, help='where the GeoNames files are downloaded from')
     day_set.add_argument('--geonames-max-age-days', type=float, default=GEONAMES_MAX_AGE_DAYS,
                          help='older GeoNames data is deleted and downloaded again')
+
+    day = commands.add_parser('prepare-day', help='write the photo list of a day and resize a batch of it')
+    day.add_argument('--day-key', required=True, help='day key from the index, e.g. 2026-03-24 or f-<12 hex>')
+    day.add_argument('--from', dest='from_id', required=True, help='id of the photo the viewer is at')
+    day.add_argument('--before', type=int, default=10, help='photos before it to resize')
+    day.add_argument('--after', type=int, default=10, help='photos after it to resize')
     return parser
 
 
@@ -731,14 +865,25 @@ def main(argv: Optional[List[str]] = None, log: Log = log_stdout) -> int:
                                 args.cache_limit_mb * 1024 * 1024, args.seed,
                                 geonames_url=args.geonames_url, geonames_max_age_days=args.geonames_max_age_days,
                                 log=log)
+            elif args.command == 'prepare-day':
+                prepare_day(args.dir, args.day_key, args.from_id, args.before, args.after, args.size, log)
     except LockBusy as e:
         log(f'another photoFrame.py command holds {e}')
         return EXIT_LOCK_BUSY
+    except Stopped:
+        log('stopped')
+        return EXIT_STOPPED
     except (PhotoFrameError, OSError) as e:
         log(f'failed: {e}')
         return EXIT_FAILED
     return 0
 
 
+def on_sigterm(_signal, _frame) -> None:
+    raise Stopped()
+
+
 if __name__ == '__main__':
+    # home-controller stops a batch of a day nobody looks at any more
+    signal.signal(signal.SIGTERM, on_sigterm)
     sys.exit(main())

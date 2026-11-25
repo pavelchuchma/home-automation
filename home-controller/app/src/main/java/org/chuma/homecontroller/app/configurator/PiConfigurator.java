@@ -914,7 +914,7 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new NodeHandler(nodeInfoRegistry));
         handlers.add(new ServletActionHandler(servletActions));
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
-        handlers.add(new PhotoFrameHandler(photoFrameConfig.dir()));
+        handlers.add(new PhotoFrameHandler(photoFrameConfig.dir(), photoFrameManager));
         // shell page of the wall tablet: console and photo frame; not linked from the other pages
         handlers.add(new StaticPage("/tablet", "/tablet.html", null));
         handlers.addAll(deviceRestHandlers);
@@ -947,7 +947,8 @@ public class PiConfigurator extends AbstractConfigurator {
                 3,
                 LocalTime.of(4, 0),
                 1920, 1200,
-                20 * 1024);
+                20 * 1024,
+                10);
     }
 
     private Room addFloorHeater(String id, String room, OutputNodePin output, int powerW) {

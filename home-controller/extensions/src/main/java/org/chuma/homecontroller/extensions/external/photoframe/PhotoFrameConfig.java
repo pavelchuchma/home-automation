@@ -16,7 +16,9 @@ import java.time.LocalTime;
  * @param width        photo width in pixels
  * @param height       photo height in pixels
  * @param cacheLimitMb size limit of the resized photos on the flash drive
+ * @param batchSize    photos resized by one request of the day view, on each side of the photo
  */
 public record PhotoFrameConfig(Path script, Path folderConfig, Path dir, LocalTime nightlyRun, int setSize,
-                               int maxPerDay, LocalTime dayEnd, int width, int height, int cacheLimitMb) {
+                               int maxPerDay, LocalTime dayEnd, int width, int height, int cacheLimitMb,
+                               int batchSize) {
 }

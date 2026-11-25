@@ -29,6 +29,7 @@ public class PhotoFrameManagerTest {
     static class FakeProcess extends Process {
         final CountDownLatch finish = new CountDownLatch(1);
         final int exitCode;
+        volatile boolean destroyed;
         final InputStream output;
 
         FakeProcess(int exitCode, String output) {
@@ -67,6 +68,12 @@ public class PhotoFrameManagerTest {
 
         @Override
         public void destroy() {
+            destroyed = true;
+            finish.countDown();
+        }
+
+        /** Ends the process normally. */
+        void end() {
             finish.countDown();
         }
     }
@@ -75,7 +82,7 @@ public class PhotoFrameManagerTest {
     public void setUp() throws IOException {
         dir = Files.createTempDirectory("photo-frame-test");
         config = new PhotoFrameConfig(Path.of("/opt/app/script/photoFrame.py"), Path.of("/cfg/folders.txt"), dir,
-                LocalTime.of(4, 0), 360, 3, LocalTime.of(4, 0), 1920, 1200, 20480);
+                LocalTime.of(4, 0), 360, 3, LocalTime.of(4, 0), 1920, 1200, 20480, 10);
     }
 
     @After
@@ -132,7 +139,7 @@ public class PhotoFrameManagerTest {
         Assert.assertTrue(manager.prepareFirstSet());
         Assert.assertTrue(manager.isRunning());
         awaitStarted(1);
-        processes.get(0).destroy();
+        processes.get(0).end();
         awaitIdle(manager);
         Assert.assertEquals(1, started.size());
     }
@@ -154,7 +161,7 @@ public class PhotoFrameManagerTest {
         awaitStarted(1);
         Assert.assertTrue(manager.isRunning());
 
-        processes.get(0).destroy();
+        processes.get(0).end();
         awaitIdle(manager);
         Assert.assertTrue(manager.prepareDaySet());
         awaitStarted(2);
@@ -196,5 +203,133 @@ public class PhotoFrameManagerTest {
         Path jar = touch(dir.resolve("extensions/build/libs/extensions-0.1.0.jar"));
         Path script = touch(dir.resolve("app/src/main/dist/script/photoFrame.py"));
         Assert.assertEquals(script, PhotoFrameManager.locateScript(jar));
+    }
+
+    private static final String DAY_A = "2026-03-24";
+    private static final String DAY_B = "f-0123456789ab";
+    private static final String PHOTO_1 = "111111111111";
+    private static final String PHOTO_2 = "222222222222";
+    private static final String PHOTO_3 = "333333333333";
+
+    private static List<String> tail(List<String> command) {
+        return command.subList(command.indexOf(command.contains("prepare-day") ? "prepare-day" : "prepare-day-set"),
+                command.size());
+    }
+
+    @Test
+    public void dayCommands() throws InterruptedException {
+        PhotoFrameManager manager = manager(false);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        Assert.assertEquals(List.of("nice", "-n", "10", "python3", "/opt/app/script/photoFrame.py", "--dir", dir.toString()),
+                started.get(0).subList(0, 7));
+        Assert.assertEquals(List.of("prepare-day", "--day-key", DAY_A, "--from", PHOTO_1, "--before", "10", "--after", "10"),
+                tail(started.get(0)));
+        Assert.assertEquals(List.of("prepare-day", "--day-key", DAY_B, "--from", PHOTO_2, "--before", "0", "--after", "10"),
+                tail(manager.dayCommand(DAY_B, PHOTO_2, 0, 10)));
+        processes.get(0).end();
+        awaitIdle(manager);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BACKWARD);
+        awaitStarted(2);
+        Assert.assertEquals(List.of("--before", "10", "--after", "0"), started.get(1).subList(started.get(1).size() - 4, started.get(1).size()));
+    }
+
+    @Test
+    public void malformedDayRequestsAreRefused() {
+        PhotoFrameManager manager = manager(true);
+        for (String[] request : new String[][]{{"../x", PHOTO_1}, {"2026-3-24", PHOTO_1}, {null, PHOTO_1},
+                {DAY_A, "11111111111"}, {DAY_A, "ABCDEF012345"}, {DAY_A, "1111111111111"}, {DAY_A, null}}) {
+            Assert.assertThrows(IllegalArgumentException.class,
+                    () -> manager.prepareDay(request[0], request[1], PhotoFrameManager.Direction.BOTH));
+        }
+        Assert.assertFalse(manager.isRunning());
+    }
+
+    @Test
+    public void batchOfTheSameDayWaitsAndANewerOneReplacesIt() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        manager.prepareDay(DAY_A, PHOTO_2, PhotoFrameManager.Direction.FORWARD);
+        manager.prepareDay(DAY_A, PHOTO_3, PhotoFrameManager.Direction.FORWARD);
+        Assert.assertTrue(manager.isDayBusy(DAY_A));
+        Assert.assertFalse(manager.isDayBusy(DAY_B));
+        Thread.sleep(50);
+        Assert.assertEquals(1, processes.size());
+        Assert.assertFalse(processes.get(0).destroyed);
+
+        processes.get(0).end();
+        awaitStarted(2);
+        Assert.assertTrue(started.get(1).contains(PHOTO_3));
+        processes.get(1).end();
+        awaitIdle(manager);
+        Assert.assertEquals(2, started.size());
+        Assert.assertFalse(manager.isDayBusy(DAY_A));
+    }
+
+    @Test
+    public void sameBatchTwiceRunsOnce() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        processes.get(0).end();
+        awaitIdle(manager);
+        Assert.assertEquals(1, started.size());
+    }
+
+    @Test
+    public void batchOfAnotherDayStopsTheRunningBatch() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        manager.prepareDay(DAY_B, PHOTO_2, PhotoFrameManager.Direction.BOTH);
+        Assert.assertFalse(manager.isDayBusy(DAY_A));
+        Assert.assertTrue(manager.isDayBusy(DAY_B));
+        awaitStarted(2);
+        Assert.assertTrue(processes.get(0).destroyed);
+        Assert.assertTrue(started.get(1).contains(DAY_B));
+        processes.get(1).end();
+        awaitIdle(manager);
+    }
+
+    @Test
+    public void batchWaitsForTheDaySetWhichIsNeverStopped() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        Assert.assertTrue(manager.prepareDaySet());
+        awaitStarted(1);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        manager.prepareDay(DAY_B, PHOTO_2, PhotoFrameManager.Direction.BOTH);
+        Assert.assertTrue(manager.isDayBusy(DAY_B));
+        Thread.sleep(50);
+        Assert.assertEquals(1, processes.size());
+        Assert.assertFalse(processes.get(0).destroyed);
+
+        processes.get(0).end();
+        awaitStarted(2);
+        Assert.assertTrue(started.get(1).contains(DAY_B));
+        processes.get(1).end();
+        awaitIdle(manager);
+        Assert.assertEquals(2, started.size());
+    }
+
+    @Test
+    public void daySetAskedForDuringABatchRunsNextBeforeTheWaitingBatch() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        Assert.assertTrue(manager.prepareDaySet());
+        Assert.assertFalse("one waiting daily set is enough", manager.prepareDaySet());
+        manager.prepareDay(DAY_A, PHOTO_2, PhotoFrameManager.Direction.FORWARD);
+
+        processes.get(0).end();
+        awaitStarted(2);
+        Assert.assertTrue(started.get(1).contains("prepare-day-set"));
+        Assert.assertFalse(processes.get(0).destroyed);
+        processes.get(1).end();
+        awaitStarted(3);
+        Assert.assertTrue(started.get(2).contains(PHOTO_2));
+        processes.get(2).end();
+        awaitIdle(manager);
     }
 }

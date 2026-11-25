@@ -11,6 +11,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,9 +20,15 @@ import org.chuma.homecontroller.extensions.external.inverter.Scheduler;
 
 /**
  * Runs photoFrame.py: the nightly preparation of the daily set, and right after start-up only when there is
- * no set at all. Never catches up a missed night, which would wake the photo disks during the day.
+ * no set at all. Never catches up a missed night, which would wake the photo disks during the day. The day view
+ * of the page asks for batches of one day.
  * <p>
- * One script process at a time; the script also holds its own lock file.
+ * One script process at a time; the script also holds its own lock file. Rules of the slot:
+ * <ul>
+ *     <li>a batch asked for while another process runs waits; a newer batch replaces the waiting one;</li>
+ *     <li>a waiting batch of another day stops the running batch, at most one photo of work is lost;</li>
+ *     <li>the daily set is never stopped; asked for during a batch, it runs next, before a waiting batch.</li>
+ * </ul>
  */
 public class PhotoFrameManager {
     static Logger log = LoggerFactory.getLogger(PhotoFrameManager.class.getName());
@@ -29,19 +36,29 @@ public class PhotoFrameManager {
     static final String DEV_SCRIPT_DIR = "app/src/main/dist/script";
     static final String CURRENT_SET_FILE = "current";
     static final int EXIT_LOCK_BUSY = 3;
+    public static final Pattern DAY_KEY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12}");
+    public static final Pattern PHOTO_ID = Pattern.compile("[0-9a-f]{12}");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final PhotoFrameConfig config;
     private final ProcessStarter processStarter;
     private final boolean linux;
     private final Object slotLock = new Object();
-    private String running;
+    // guarded by slotLock
+    private Job running;
+    private Job waitingBatch;
+    private boolean daySetWaiting;
+
+    /** Which photos of the day a batch resizes, relative to the photo it starts from. */
+    public enum Direction {
+        BOTH, FORWARD, BACKWARD
+    }
 
     public PhotoFrameManager(PhotoFrameConfig config) {
         this(config, PhotoFrameManager::startProcess, System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux"));
     }
 
-    PhotoFrameManager(PhotoFrameConfig config, ProcessStarter processStarter, boolean linux) {
+    public PhotoFrameManager(PhotoFrameConfig config, ProcessStarter processStarter, boolean linux) {
         this.config = config;
         this.processStarter = processStarter;
         this.linux = linux;
@@ -68,18 +85,54 @@ public class PhotoFrameManager {
     }
 
     /**
-     * Starts the preparation of a new daily set in the background.
+     * Starts the preparation of a new daily set in the background, or after a running batch.
      *
-     * @return false when another script process is running; the request is then dropped
+     * @return false when the daily set is already running or waiting; the request is then dropped
      */
     public boolean prepareDaySet() {
-        return submit("prepare-day-set", daySetCommand());
+        return submit(new Job("prepare-day-set", daySetCommand(), null));
+    }
+
+    /**
+     * Asks for a batch of the day view: the photos around {@code fromId} in the given direction, see the rules of
+     * the slot.
+     *
+     * @throws IllegalArgumentException for a malformed day key or photo id
+     */
+    public void prepareDay(String dayKey, String fromId, Direction direction) {
+        if (dayKey == null || !DAY_KEY.matcher(dayKey).matches()) {
+            throw new IllegalArgumentException("Invalid day key: " + dayKey);
+        }
+        if (fromId == null || !PHOTO_ID.matcher(fromId).matches()) {
+            throw new IllegalArgumentException("Invalid photo id: " + fromId);
+        }
+        int before = (direction == Direction.FORWARD) ? 0 : config.batchSize();
+        int after = (direction == Direction.BACKWARD) ? 0 : config.batchSize();
+        submit(new Job("prepare-day " + dayKey, dayCommand(dayKey, fromId, before, after), dayKey));
     }
 
     public boolean isRunning() {
         synchronized (slotLock) {
             return running != null;
         }
+    }
+
+    /** @return true while a batch of the day runs or waits */
+    public boolean isDayBusy(String dayKey) {
+        synchronized (slotLock) {
+            return (running != null && dayKey.equals(running.dayKey) && !running.stopped)
+                    || (waitingBatch != null && dayKey.equals(waitingBatch.dayKey));
+        }
+    }
+
+    List<String> dayCommand(String dayKey, String fromId, int before, int after) {
+        List<String> command = scriptCommand();
+        command.addAll(List.of("prepare-day",
+                "--day-key", dayKey,
+                "--from", fromId,
+                "--before", Integer.toString(before),
+                "--after", Integer.toString(after)));
+        return command;
     }
 
     List<String> daySetCommand() {
@@ -104,33 +157,74 @@ public class PhotoFrameManager {
         return command;
     }
 
-    private boolean submit(String name, List<String> command) {
+    private boolean submit(Job job) {
         synchronized (slotLock) {
-            if (running != null) {
-                log.warn("Photo frame: {} not started, {} is still running", name, running);
-                return false;
+            if (running == null) {
+                startLocked(job);
+                return true;
             }
-            running = name;
+            if (!job.isBatch()) {
+                if (!running.isBatch() || daySetWaiting) {
+                    log.warn("Photo frame: {} not started, it is already running or waiting", job.name);
+                    return false;
+                }
+                log.info("Photo frame: {} waits for {}", job.name, running.name);
+                daySetWaiting = true;
+                return true;
+            }
+            if (job.command.equals(running.command) && !running.stopped) {
+                // the same batch is running already
+                return true;
+            }
+            waitingBatch = job;
+            if (running.isBatch() && !running.dayKey.equals(job.dayKey) && !running.stopped) {
+                log.info("Photo frame: stopping {}, {} asked for", running.name, job.name);
+                running.stopped = true;
+                if (running.process != null) {
+                    running.process.destroy();
+                }
+            }
+            return true;
         }
+    }
+
+    private void startLocked(Job job) {
+        running = job;
         Thread thread = new Thread(() -> {
             try {
-                execute(name, command);
+                execute(job);
             } finally {
                 synchronized (slotLock) {
                     running = null;
+                    Job next = null;
+                    if (daySetWaiting) {
+                        daySetWaiting = false;
+                        next = new Job("prepare-day-set", daySetCommand(), null);
+                    } else if (waitingBatch != null) {
+                        next = waitingBatch;
+                        waitingBatch = null;
+                    }
+                    if (next != null) {
+                        startLocked(next);
+                    }
                 }
             }
         }, "PhotoFrameScript");
         thread.setDaemon(true);
         thread.start();
-        return true;
     }
 
-    private void execute(String name, List<String> command) {
+    private void execute(Job job) {
         long startNanos = System.nanoTime();
-        log.info("Photo frame: starting {}", String.join(" ", command));
+        log.info("Photo frame: starting {}", String.join(" ", job.command));
         try {
-            Process process = processStarter.start(command);
+            Process process = processStarter.start(job.command);
+            synchronized (slotLock) {
+                job.process = process;
+                if (job.stopped) {
+                    process.destroy();
+                }
+            }
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 for (String line; (line = reader.readLine()) != null; ) {
                     log.info("{}: {}", SCRIPT_NAME, line);
@@ -138,17 +232,23 @@ public class PhotoFrameManager {
             }
             int exitCode = process.waitFor();
             long seconds = Math.round((System.nanoTime() - startNanos) / 1e9);
+            boolean stopped;
+            synchronized (slotLock) {
+                stopped = job.stopped;
+            }
             if (exitCode == 0) {
-                log.info("Photo frame: {} done in {} s", name, seconds);
+                log.info("Photo frame: {} done in {} s", job.name, seconds);
+            } else if (stopped) {
+                log.info("Photo frame: {} stopped after {} s", job.name, seconds);
             } else if (exitCode == EXIT_LOCK_BUSY) {
-                log.warn("Photo frame: {} gave up after {} s, another photoFrame.py holds the lock", name, seconds);
+                log.warn("Photo frame: {} gave up after {} s, another photoFrame.py holds the lock", job.name, seconds);
             } else {
-                log.error("Photo frame: {} failed with exit code {} after {} s", name, exitCode, seconds);
+                log.error("Photo frame: {} failed with exit code {} after {} s", job.name, exitCode, seconds);
             }
         } catch (IOException e) {
-            log.error("Photo frame: {} failed", name, e);
+            log.error("Photo frame: {} failed", job.name, e);
         } catch (InterruptedException e) {
-            log.warn("Photo frame: interrupted while waiting for {}", name);
+            log.warn("Photo frame: interrupted while waiting for {}", job.name);
             Thread.currentThread().interrupt();
         }
     }
@@ -199,5 +299,25 @@ public class PhotoFrameManager {
     /** Starts the script process, with stderr merged into stdout. Replaced by a fake in tests. */
     public interface ProcessStarter {
         Process start(List<String> command) throws IOException;
+    }
+
+    /** One script run; a batch has the day key, the daily set has none. */
+    private static final class Job {
+        final String name;
+        final List<String> command;
+        final String dayKey;
+        // guarded by slotLock
+        Process process;
+        boolean stopped;
+
+        Job(String name, List<String> command, String dayKey) {
+            this.name = name;
+            this.command = command;
+            this.dayKey = dayKey;
+        }
+
+        boolean isBatch() {
+            return dayKey != null;
+        }
     }
 }

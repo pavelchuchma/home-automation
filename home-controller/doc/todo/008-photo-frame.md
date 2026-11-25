@@ -41,6 +41,10 @@ in `configuration-pi.js`. Next: step 5, the page.
 2026-11-25: step 4 committed (`9b18428`). ⏳ step 5, the page `/tablet` with the random
 slideshow, done and tested in headless Chrome on the Mac; not committed, not deployed, not
 tried on the tablet.
+2026-11-25 (later): step 5 committed (`95a5c31`) and deployed by the owner, who is trying it on
+the tablet with a shorter idle time. ⏳ step 6, the day view, done and tested on the Mac (Python
+and Java unit tests, headless Chrome against the real script); committed, not deployed.
+Details under "Script `photoFrame.py`", "home-controller", "Page" and step 6.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -485,6 +489,29 @@ the plan did not fix, or where it differs:
 - The tests write EXIF sub-IFDs as dicts: Pillow 9.4 on the Pi does not save what `get_ifd()`
   returns for a new `Exif`. Reading real photos works the same in 9.4 and 11.
 
+2026-11-25, ✅ `prepare-day` implemented, 43 tests now (Python 3.9 and 3.13 on the Mac, not run
+on the Pi yet). Details and deviations:
+
+- `prepare-day --day-key K --from ID --before N --after M` (defaults 10 and 10). It reads the
+  photos of the day from the index, writes `cache/<K>/day.json` (`key`, and per photo `id`,
+  `time` from the name or null, `folder`; no path) and resizes `ID`, then the nearest first:
+  the next photo before the previous one at each distance. Photos already done are skipped.
+- `day.json` is written whenever it differs from the index, not only when it is missing: the
+  phone import at 23:00 can add photos to a day that is already cached.
+- An unknown `ID` (the photo is gone from the index) logs and starts at the first photo of the
+  day; an unknown day or a malformed key or id fails with exit code 1.
+- A photo that cannot be read gets the line `{"id": …, "failed": true}` in `ready.jsonl` and is
+  not tried again while its day is in the cache, by either command, so the day view can step
+  over it. A missing file or a disk error (an `OSError` with an errno) is not marked: the disk
+  may only be away for a moment.
+- SIGTERM ends the script after the photo being decoded, with the line `stopped` and exit code
+  4; the temporary file is removed and `ready.jsonl` stays consistent. home-controller sends it
+  to stop a batch (see "home-controller").
+- The cache limit is applied only by the nightly run. A day batch marks its day as used (the
+  mtime of `ready.jsonl`), so the days looked at last are deleted last; the cache grows during
+  the day only by what is browsed.
+- On the Mac a batch of 19 photos of the Vietnam folder took about 1 s.
+
 ### home-controller
 
 `extensions/external/photoframe/`:
@@ -543,6 +570,21 @@ hardware). Details and deviations:
   replaces it, like `photoFrame.dir` (defaults in `default-app.properties`, empty = the
   configurator's path).
 
+2026-11-25, ✅ the batches (step 6), 16 tests in `PhotoFrameManagerTest` now. Details:
+
+- `prepareDay(dayKey, fromId, Direction)`: `BOTH` gives `--before 10 --after 10`, `FORWARD` and
+  `BACKWARD` 10 on one side. The batch size is `PhotoFrameConfig.batchSize` (10). Key and id
+  are checked against `DAY_KEY` and `PHOTO_ID` before they become arguments.
+- The slot rules as planned: one waiting batch, a newer one replaces it; a waiting batch of
+  another day stops the running batch with `Process.destroy()` (SIGTERM; `nice` and `ionice`
+  exec the script, so it reaches Python); the daily set is never stopped. Added: a daily set
+  asked for during a batch runs next, before a waiting batch; the same batch asked for again
+  while it runs is ignored.
+- `isDayBusy(dayKey)`: a batch of the day runs (and is not being stopped) or waits.
+- A stopped batch is logged as `prepare-day <key> stopped after N s`. The script's own
+  `stopped` line does not reach the log, because the JDK closes the process streams on
+  `destroy()`; checked on the Mac that the cache of the stopped day stays consistent.
+
 `extensions/external/tablet/`:
 
 - `FreeKioskClient`: `status()`, `screenOn()`, `screenOff()`, `isInFront()` over
@@ -577,6 +619,15 @@ a process argument. JSON written by the script is passed through, not parsed.
 - Checked through Jetty with a copy of the first set from the Pi: manifest 62 KB, photo
   `image/jpeg` with the headers above; a `..%2F` path never reaches the handler (Jetty
   normalises it outside `/rest/photoframe`).
+
+2026-11-25, ✅ `day` and `day/prepare` done (step 6), 11 tests in `PhotoFrameHandlerTest` now:
+
+- `POST /rest/photoframe/day/prepare?key=K&from=ID&dir=both|forward|backward`: 204, 400 for a
+  malformed parameter, 405 for another method. The handler now gets the manager too.
+- `GET /rest/photoframe/day?key=K`: `{"key", "running", "day": <day.json or null>, "ready":
+  [<lines of ready.jsonl>]}`, `no-cache`. The files are passed through, not parsed; only
+  complete lines that look like an object (`{` … `}`) are taken, so a line the script is
+  appending at that moment is left out. 400 for a malformed key.
 
 `getPhotoFrameConfig()` in `configuration-pi.js`: `idleSeconds` 60, `photoSeconds` 30,
 `controlsSeconds` 5, `dayRefillDistance` 5, `dayReturnSeconds` 60. The other deployments do not
@@ -646,6 +697,37 @@ linked from the other pages), `tablet.js` (shell, idle timer), `photoFrame.js`,
   touch in the console postpones the frame, the frame after 60 s, a new set id (reload into
   the frame at the first photo), and the message without a set. Not tested: the page being
   hidden (no way to make it hidden in headless Chrome) and anything on the tablet.
+
+2026-11-25, ✅ the day view done (step 6), not deployed, not tried on the tablet. Details and
+deviations:
+
+- Buttons: previous, "this day" (📅) or in the day view "back to random photos" (🔀), home,
+  next. Key `d` on a desktop.
+- Entering keeps the current photo on the screen at once (it is in the cache), asks for a
+  `both` batch and polls `/rest/photoframe/day` once a second while `running` is true or the
+  server does not answer.
+- Moves go over the photos of `day.json` and step over the failed ones. A move to a photo that
+  is not ready yet waits with "Načítám…" in the corner and is done when the photo arrives; a
+  move before `day.json` arrived waits the same way. At an end of the day a short "První / Poslední
+  fotka dne", and "Fotku se nepodařilo načíst" or "Den se nepodařilo načíst" when the batch has
+  ended without it.
+- Refill: when the viewer is fewer than `dayRefillDistance` (5) photos from an end of the
+  photos ready or failed around the current one, the page asks for `forward` or `backward` from the last
+  one. Each direction and photo is asked for once, so a photo that stays missing cannot cause
+  a loop.
+- The caption adds the position, e.g. `25. 3. 2026 · Pleiku, Vietnam · Vietnam2026 · 62 / 79`.
+- The image element is chosen by a slot counter that the day view moves by one with every move
+  (a step over a failed photo would otherwise give two neighbours the same element). The
+  random position (`step`) is not changed by the day view.
+- Back to the random slideshow after `dayReturnSeconds` without a touch or key, by the button,
+  when the page becomes hidden, or on the way to the console.
+- Tested in headless Chrome against a copy of the Mac photo-frame directory, with the real
+  `PhotoFrameManager` running the real script: the day view at once with the same photo, the
+  buttons of both views, a move before `day.json` waits and is done, 79 photos listed and the
+  batch ready in under 4 s, neighbours loaded, seven swipes and a `forward` refill, the random
+  position untouched, return after the return time and by the button. Also through curl: two
+  days asked for in a row stop the first batch and run the second. The random slideshow tests
+  of step 5 pass unchanged.
 
 ### Screen control
 
@@ -767,8 +849,15 @@ They decide between branches of the plan, and each takes minutes:
    "Page" in "Implementation plan"). Open: deploy, and on the tablet the checks of "Checks
    before coding" (gestures and pull-to-refresh in the FreeKiosk WebView, touches in the
    iframe, `visibilitychange` on screen off and on).
-6. ⬜ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
+   2026-11-25, later: committed (`95a5c31`) and deployed by the owner; trying it on the tablet
+   with a shorter `idleSeconds` (not committed). The checks on the tablet are still open.
+6. ⏳ `photoFrame.py prepare-day`, the handler that starts it, the day view in the page, the
    cache limit.
+   2026-11-25: done and tested on the Mac (see the status lines of 2026-11-25 under "Script
+   `photoFrame.py`", "home-controller", the handler and "Page"). The cache limit stays in the
+   nightly run; a day batch only marks its day as used. Committed ("Add the day view to the
+   photo frame"). Open: deploy, a batch on the Pi (time with the disk spinning up), and the
+   day view on the tablet.
 7. ⬜ Screen control from PIR sensors with the quiet hours (depends on the tablet
    integration, `integration-design.md` test plan step 11).
 8. ⬜ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
