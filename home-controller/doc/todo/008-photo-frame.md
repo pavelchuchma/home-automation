@@ -45,6 +45,9 @@ tried on the tablet.
 the tablet with a shorter idle time. ⏳ step 6, the day view, done and tested on the Mac (Python
 and Java unit tests, headless Chrome against the real script); committed, not deployed.
 Details under "Script `photoFrame.py`", "home-controller", "Page" and step 6.
+2026-11-25 (late): step 6 committed (`91f647a`). Owner's changes after the first look: the day
+view wraps around its ends, and a second tap hides the controls (step 6); not committed, not
+deployed.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -319,7 +322,7 @@ Gestures:
 | swipe left / right | next / previous photo |
 | swipe down | web UI |
 | swipe up | button bar |
-| tap | caption and button bar together; both hide after a few seconds |
+| tap | caption and button bar together; both hide after a few seconds or on the next tap (owner, 2026-11-25) |
 
 - Button bar: previous, next, "this day", back to the random slideshow, home.
 - Caption: date, location, folder name, e.g.
@@ -711,10 +714,19 @@ deviations:
   move before `day.json` arrived waits the same way. At an end of the day a short "První / Poslední
   fotka dne", and "Fotku se nepodařilo načíst" or "Den se nepodařilo načíst" when the batch has
   ended without it.
+  2026-11-25 (late), owner: ❌ decided otherwise, the day is a ring. A move past the last photo
+  goes to the first one with the notice "První fotka dne", a move back past the first one to the
+  last with "Poslední fotka dne"; "Jediná fotka dne" when no other photo of the day is readable.
 - Refill: when the viewer is fewer than `dayRefillDistance` (5) photos from an end of the
   photos ready or failed around the current one, the page asks for `forward` or `backward` from the last
   one. Each direction and photo is asked for once, so a photo that stays missing cannot cause
   a loop.
+  2026-11-25 (late): with the ring the page looks around the end of the day and asks from the
+  first photo that is neither ready nor failed (the script's batch includes its start photo).
+  A batch still stops at the end of the day; the next refill then starts at the other end, so
+  the script is unchanged.
+- 2026-11-25 (late), owner: a tap on a photo shows the caption and buttons, the next tap hides
+  them (space on a desktop likewise).
 - The caption adds the position, e.g. `25. 3. 2026 · Pleiku, Vietnam · Vietnam2026 · 62 / 79`.
 - The image element is chosen by a slot counter that the day view moves by one with every move
   (a step over a failed photo would otherwise give two neighbours the same element). The

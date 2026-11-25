@@ -252,6 +252,15 @@ class PhotoFrame {
         this.controlsTimer = setTimeout(() => this._hideControls(), this.config.controlsSeconds * 1000);
     }
 
+    /** A tap shows the caption and the buttons, the next tap hides them. */
+    _toggleControls() {
+        if (this.buttons.classList.contains('visible')) {
+            this._hideControls();
+        } else {
+            this._showControls(true);
+        }
+    }
+
     _hideControls() {
         clearTimeout(this.controlsTimer);
         this.caption.classList.remove('visible');
@@ -405,14 +414,22 @@ class PhotoFrame {
         return this.day.ready.has(photo.id) || this.day.failed.has(photo.id);
     }
 
-    /** Index of the next photo in the direction that is not known to be broken, or null at the end of the day. */
+    /** The day as a ring: the photo after the last one is the first one. */
+    _dayRing(index) {
+        const count = this.day.photos.length;
+        return ((index % count) + count) % count;
+    }
+
+    /** Index of the next photo in the direction, around the end, that is not known to be broken, or null. */
     _dayNeighbour(delta) {
         const day = this.day;
-        let i = day.index + delta;
-        while (i >= 0 && i < day.photos.length && day.failed.has(day.photos[i].id)) {
-            i += delta;
+        for (let distance = 1; distance < day.photos.length; distance++) {
+            const i = this._dayRing(day.index + delta * distance);
+            if (!day.failed.has(day.photos[i].id)) {
+                return i;
+            }
         }
-        return (i >= 0 && i < day.photos.length) ? i : null;
+        return null;
     }
 
     _dayMove(delta) {
@@ -425,7 +442,7 @@ class PhotoFrame {
         const target = this._dayNeighbour(delta);
         if (target === null) {
             day.pending = 0;
-            this._showLoading(delta > 0 ? 'Poslední fotka dne' : 'První fotka dne', true);
+            this._showLoading('Jediná fotka dne', true);
             return;
         }
         if (!day.ready.has(day.photos[target].id)) {
@@ -439,36 +456,41 @@ class PhotoFrame {
             }
             return;
         }
+        const wrapped = delta > 0 ? target < day.index : target > day.index;
         day.pending = 0;
         day.index = target;
         day.currentId = day.photos[target].id;
         day.slot += delta;
-        this._showLoading(null);
+        if (wrapped) {
+            this._showLoading(delta > 0 ? 'První fotka dne' : 'Poslední fotka dne', true);
+        } else {
+            this._showLoading(null);
+        }
         this._render();
         this._dayRefill();
     }
 
-    /** Asks for the next batch when the viewer gets close to an end of the photos ready around the current one. */
+    /**
+     * Asks for the next batch when the viewer gets close to the first photo around the ring that is neither ready
+     * nor failed. The batch starts at that photo; a batch of the script stops at the end of the day, so the next
+     * one starts at the other end.
+     */
     _dayRefill() {
         const day = this.day;
         if (day.running || day.photos === null) {
             return;
         }
-        let high = day.index;
-        while (high + 1 < day.photos.length && this._isSettled(day.photos[high + 1])) {
-            high++;
-        }
-        let low = day.index;
-        while (low > 0 && this._isSettled(day.photos[low - 1])) {
-            low--;
-        }
-        const distance = this.config.dayRefillDistance;
-        if (high < day.photos.length - 1 && high - day.index < distance
-            && this._requestBatch('forward', day.photos[high].id)) {
-            return;
-        }
-        if (low > 0 && day.index - low < distance) {
-            this._requestBatch('backward', day.photos[low].id);
+        const limit = this.config.dayRefillDistance;
+        for (const [delta, direction] of [[1, 'forward'], [-1, 'backward']]) {
+            let distance = 1;
+            while (distance < day.photos.length
+                && this._isSettled(day.photos[this._dayRing(day.index + delta * distance)])) {
+                distance++;
+            }
+            if (distance < day.photos.length && distance <= limit
+                && this._requestBatch(direction, day.photos[this._dayRing(day.index + delta * distance)].id)) {
+                return;
+            }
         }
     }
 
@@ -525,7 +547,7 @@ class PhotoFrame {
         const dy = e.clientY - this.gesture.y;
         this.gesture = null;
         if (Math.abs(dx) < PhotoFrame.TAP_PX && Math.abs(dy) < PhotoFrame.TAP_PX) {
-            this._showControls(true);
+            this._toggleControls();
         } else if (Math.abs(dx) >= Math.abs(dy) && Math.abs(dx) >= PhotoFrame.SWIPE_PX) {
             this.move(dx < 0 ? 1 : -1);
         } else if (Math.abs(dy) >= PhotoFrame.SWIPE_PX) {
@@ -575,7 +597,7 @@ class PhotoFrame {
         } else if (e.key === 'Escape') {
             this.onExit();
         } else if (e.key === ' ') {
-            this._showControls(true);
+            this._toggleControls();
         } else if (e.key === 'd') {
             if (this.day === null) {
                 this.enterDay();
