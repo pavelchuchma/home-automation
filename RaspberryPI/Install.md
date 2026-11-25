@@ -150,6 +150,44 @@ sudo systemctl daemon-reload
 sudo mount -a
 ```
 
+### A drive that dropped out (Input/output error)
+
+Symptom: `ls /mnt/External1T` (or another drive) fails with `Input/output error`,
+and `findmnt /mnt/External1T` still shows the old device, e.g. `/dev/sdb1`, while
+`lsblk` lists the drive under a new name (`sdd1`). The kernel log has
+`USB disconnect`, `EXT4-fs (sdb1): shut down requested` and, later,
+`error -5 reading directory block`.
+
+Cause: when a drive disappears, systemd tries to unmount it, but the unmount
+fails with `target is busy` when a process (e.g. `smbd` serving the share) has a
+file open on it. The dead mount stays, and the automount does nothing while
+something is mounted there, so the drive stays dead until somebody notices
+(`journalctl -k`, `journalctl -u 'mnt-*.mount'`). On 2026-11-03 this left the
+backup drive dead for three weeks; `backup_external.sh` only wrote the error to
+its log.
+
+Recovery, shown for `External1T`; the unit name is the mount path with `/`
+replaced by `-` (`/mnt/External4T-2` → `mnt-External4T\x2d2`, see
+`systemd-escape -p`):
+
+```bash
+lsblk -o NAME,SIZE,UUID,MOUNTPOINT                # the new device of the drive's UUID (fstab)
+sudo systemctl stop mnt-External1T.automount      # nothing may mount it during the check;
+                                                  # this also drops the dead mount
+sudo umount -l /mnt/External1T                    # only if findmnt still shows the old device
+sudo fsck.ext4 -n -f /dev/sdd1                    # read-only check of the new device
+sudo systemctl start mnt-External1T.automount
+ls /mnt/External1T                                # mounts it; ext4 replays its journal
+findmnt /mnt/External1T                           # must show the new device
+```
+
+- Run a repairing `fsck.ext4 -f` (without `-n`) on the unmounted device only
+  when the read-only check reports errors.
+- A drive that was unplugged cleanly a moment ago needs only
+  `sudo umount -l <mount point>` and an access.
+- `umount -l` detaches the mount at once even while files are open; the
+  processes holding them get errors until they close them.
+
 ## 6. Samba server
 
 [source](https://pimylifeup.com/raspberry-pi-samba/)
@@ -577,6 +615,7 @@ key in `cfg/app.properties`.
 | 2026-08-16 | §12 `change notify = no` in smb.conf + smbd restart; §13 Grafana `mem_limit` 250m → 400m and container force-recreated | `smbd-notifyd` held 813 MB RSS + 410 MB swap (1.28 GB peak) with no clients connected, filling zram to 100%; Grafana thrashed inside its 250m cgroup at ~40 MB/s off the SD card. Available RAM 218 MB → 1051 MB, load 6.8 → 0.8, iowait 55–78% → 0–2% |
 | 2026-11-24 | Merged the base installation from `home-controller/doc/rpi-installation.md` as §1–§7 (Java 21 and `fstab` updated to the state of the Pi); the existing §1–§8 renumbered to §8–§15; §16 photo frame: `apt install python3-pil`; GeoNames is downloaded by the script itself | One installation guide for the Pi; photo frame (todo 008) |
 | 2026-11-24 | §16: the folder config file `cfg/photo-frame-folders.txt`; home-controller starts the script at 04:00 | Photo frame (todo 008), step 3 |
+| 2026-11-25 | §5: recovery of a drive that dropped out; `External1T` (dead since 2026-11-03, `fsck -n` clean) and `External4T` (unplugged by hand) remounted that way | `backup_external.sh` had failed every night since 2026-11-04 with `Input/output error` |
 
 ## Open hardware issue
 
@@ -586,3 +625,10 @@ spike (seen on the 2026-08-04 morning boots; `vcgencmd get_throttled` returned
 two USB disks were attached and spinning up. Replace the PSU with an official
 5.1 V / 3 A unit (and its cable), and power USB disks from a self-powered hub.
 Unrelated to the memory livelock above.
+
+2026-11-25: still open, and it drops drives. On 2026-11-03 23:39:56 plugging in
+the bus-powered WD Elements 2620 gave `Undervoltage detected!`, and in the same
+second the WD My Book (`External1T`, powered from 12 V) disconnected; its mount
+stayed dead for three weeks (section 5). On 2026-11-25 `Undervoltage detected!`
+repeated every 20–30 s after a drive was replugged, and `vcgencmd get_throttled`
+returned `0x50005` (under-voltage and throttling right now).
