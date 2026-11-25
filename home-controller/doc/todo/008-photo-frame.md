@@ -730,6 +730,18 @@ deviations:
   the script is unchanged.
 - 2026-11-25 (late), owner: a tap on a photo shows the caption and buttons, the next tap hides
   them (space on a desktop likewise).
+- Known limitation, accepted by the owner (2026-11-25): the page is built for one primary
+  tablet; `/tablet` open on another device at the same time is an exception. The random
+  slideshow and the position are per browser, so several devices do not disturb each other
+  there. The day batches share one script process with one waiting slot
+  (`PhotoFrameManager`): a batch of another day stops the running one, and a newer batch
+  replaces the waiting one. The device whose batch was stopped or dropped shows "Fotku se
+  nepodařilo načíst" and, since each direction and photo is asked for once, stays at the edge
+  of the resized photos until it leaves the day (button or the return after
+  `dayReturnSeconds`) and enters it again. Nothing breaks on the server: at most one photo of
+  work is lost and the daily set is never stopped. Possible fix if it ever matters: the page
+  asks again, a few times per photo, when the day reports no batch running and the photo is
+  still not ready.
 - The caption adds the position, e.g. `25. 3. 2026 · Pleiku, Vietnam · Vietnam2026 · 62 / 79`.
 - The image element is chosen by a slot counter that the day view moves by one with every move
   (a step over a failed photo would otherwise give two neighbours the same element). The
