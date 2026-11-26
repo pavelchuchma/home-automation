@@ -233,4 +233,13 @@ results are in [freekiosk.md](freekiosk.md).
     still works then.
     2026-11-16: it returns HTTP 503, the same as with another app in front. The check does
     not work while the screen is off; see [On-wall detection](#on-wall-detection).
-11. ⬜ If all of this works, write the integration in home-controller.
+11. ⏳ If all of this works, write the integration in home-controller.
+    2026-11-26: the screen control is written and runs on the Pi (photo frame, todo 008;
+    `home-controller/doc/photo-frame.md`), without waiting for steps 5 to 7: a tablet that
+    cannot be controlled parks the controller instead. Checked on the tablet: screen off
+    after 10 minutes, wake by a PIR, a screen found off after a restart of home-controller
+    woken at the first presence. New finding: right after `/api/screen/on`,
+    `/api/screenshot` answers 503 for about a second with FreeKiosk in front, so the check
+    after a wake polls it for up to 5 s. Open: parking with another app in front and off
+    the charger (the `battery.plugged` value without the charger is step 5), the quiet
+    hours, the door bell.

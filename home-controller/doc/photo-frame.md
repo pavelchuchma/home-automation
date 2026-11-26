@@ -1,0 +1,247 @@
+# Photo frame and wall tablet screen
+
+How the wall tablet turns into a photo frame, how the photos are prepared at night,
+how home-controller turns the tablet screen off and on by presence, and how to read
+the log. Design, decisions and the history of the implementation in
+`doc/todo/008-photo-frame.md`. The tablet itself (FreeKiosk, its REST API, the device)
+is described in `../tablet/README.md` at the repo root; installation on the Pi in
+`../RaspberryPI/Install.md` §16.
+
+## Overview
+
+```
+04:00  home-controller --starts--> photoFrame.py prepare-day-set --> /mnt/flash/photo-frame (index, cache, set)
+                                         reads the photo folders on the USB disks (spun down the rest of the day)
+
+tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo frame layer
+                   <--------- /rest/photoframe/set, /photo/...  the daily set, from the flash drive only
+                   ---------> /rest/photoframe/day/prepare      "this day": a batch of photoFrame.py prepare-day
+                   ---------> /rest/photoframe/touch            presence and sign of life
+
+PIRs pirJid, pirObyv, pirSch --> TabletScreenController --FreeKiosk REST--> screen off / on
+```
+
+Only the Pi deployment (`PiConfigurator`) has the photo frame. The other deployments
+create none of it.
+
+## Components
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| `photoFrame.py` | `app/src/main/dist/script/`, in the distribution as `home-controller-0.1.0/script/` | the only writer on the flash drive: index, resize (Pillow), locations (GeoNames), manifest, cache limit |
+| `PhotoFrameConfig`, `PhotoFrameManager` | `extensions/.../external/photoframe/` | the nightly run at 04:00, the day batches, one script process at a time |
+| `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the touch |
+| `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, sign of life |
+| `getPhotoFrameConfig()` | `configuration-pi.js` | page timings |
+| `TabletApi`, `FreeKioskClient`, `TabletScreenController` | `extensions/.../external/tablet/` | screen control over the FreeKiosk REST API |
+
+The resize runs in Python, not in the JVM: one 20-megapixel JPEG needs about 80 MB of
+heap in Java, and home-controller runs with 128 MB. Pillow decodes a JPEG at a reduced
+size within tens of MB.
+
+## Configuration
+
+Fixed values are in `PiConfigurator.createPhotoFrameConfig()`: the folder config file
+`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt`, the directory
+`/mnt/flash/photo-frame`, the nightly run at 04:00, 360 photos in a set, at most 3 of one
+day, the day ends at 04:00, photos 1920 × 1200, a cache limit of 20 GB, batches of 10. The
+screen values are in `createTabletScreenController()`: off after 10 minutes, quiet hours
+01:00 to 06:00, the PIRs `pirJid`, `pirObyv` and `pirSch`.
+
+Options in `cfg/app.properties` (defaults in `default-app.properties`):
+
+| Option | Meaning |
+| --- | --- |
+| `photoFrame.dir` | replaces `/mnt/flash/photo-frame` (development on the Mac) |
+| `photoFrame.folders` | replaces the path of the folder config file |
+| `tablet.api.url` | FreeKiosk REST API, `http://<tablet-ip>:8080`; empty = no screen control |
+| `tablet.api.key` | `X-Api-Key`, empty while FreeKiosk has none |
+| `tablet.page.url` | the page the tablet shows (`http://<pi-ip>/tablet`), loaded after a wake when another one is shown; empty = not checked |
+
+The folder config file has one absolute path per line; `!` in front excludes a folder,
+the longest matching path wins, `#` starts a comment, a folder that matches no line is
+not shown. Example in `Install.md` §16.
+
+Page timings in `getPhotoFrameConfig()`: `idleSeconds` (60, without a touch before the
+console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
+`dayRefillDistance` (5), `dayReturnSeconds` (60).
+
+## Files on the flash drive
+
+```
+/mnt/flash/photo-frame/
+  index                      all photos of the included folders: dayKey <tab> time <tab> path, sorted
+  current                    name of the active manifest, e.g. sets/2026-11-25.json
+  sets/<date>.json           the daily set: order and per photo id, day, time, folder, location, size
+  cache/<dayKey>/<id>.jpg    resized photos, shared by the daily set and the day view
+  cache/<dayKey>/ready.jsonl one line per resized (or unreadable) photo
+  cache/<dayKey>/day.json    the photos of a day in order, written by prepare-day
+  geonames/                  cities500.txt and countryInfo.txt, downloaded by the script
+```
+
+- Day key: `2026-03-24` for a photo with a date in the file name (a photo taken before
+  04:00 belongs to the day before), `f-<12 hex>` for a folder of photos without a date.
+  Photo id: 12 hex of the hash of the source path. No source path reaches the page.
+- A photo counts as ready when its file and its `ready.jsonl` line both exist. An
+  unreadable photo gets a `failed` line and is not tried again while its day is cached.
+- vfat has no symlinks, so the switch to a new set is the `current` file, written last.
+  A failed run leaves yesterday's set.
+
+## Nightly run (04:00)
+
+`PhotoFrameManager` starts `nice -n 10 ionice -c3 python3 photoFrame.py … prepare-day-set`:
+
+1. downloads GeoNames when the files are missing or older than 60 days (a failure only
+   means no locations tonight);
+2. walks the included folders, parses the date from the file name, writes the index;
+3. draws 360 photos: a random day, then a random photo of it, at most 3 per day;
+4. resizes them into the cache (EXIF rotation, fit into 1920 × 1200), with the location of
+   the nearest GeoNames place within 100 km;
+5. writes the manifest, switches `current`, deletes the old manifests;
+6. deletes the days used longest ago while the cache is above 20 GB, never the days of the
+   current set.
+
+At start-up home-controller runs it at once only when there is no set at all (first
+install). A missed night is not caught up during the day, so the disks stay spun down.
+To get a new set without waiting for 04:00, delete `current` and restart home-controller.
+
+The script takes a lock file, so two runs never overlap, also with one started by hand.
+It limits its own address space (600 MB). Exit codes: 0 done, 1 failed, 3 lock still busy
+after 10 minutes, 4 stopped by SIGTERM.
+
+## The page `/tablet`
+
+FreeKiosk opens `http://<pi-ip>/tablet`. The page holds the normal console (`/`) in an
+iframe and the photo frame as a layer above it. Phones and computers open `/` and never
+see the frame.
+
+- After `idleSeconds` without a touch the frame covers the console. While it does, the
+  console does not poll (`status.js` skips while its frame is hidden).
+- The position in the set is kept in `localStorage`, so a screen off or a reload continues
+  where it stopped. A new set id reloads the page once and starts from the first photo.
+- The slideshow runs only while the page is visible; a screen off hides it.
+- Gestures: swipe left / right = next / previous; swipe down = console; swipe up = buttons;
+  tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
+  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`; `/tablet#frame`
+  starts in the frame.
+- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), home, next.
+
+### Day view
+
+📅 opens the day of the current photo. The photo is already in the cache, so it shows at
+once; the page asks for a `both` batch (10 photos before and 10 after it) and polls
+`/rest/photoframe/day` once a second while the batch runs. When the viewer gets within 5
+photos of the end of the ready range, the next batch of 10 is asked for. The day is a ring:
+past the last photo comes the first one. Browsing is by hand only; after
+`dayReturnSeconds` without a touch, or when the page is hidden, the page returns to the
+random slideshow.
+
+`PhotoFrameManager` runs one script at a time. A batch asked for while another runs waits
+(a newer one replaces the waiting one); a batch of another day stops the running batch
+(SIGTERM, at most one photo lost). The nightly run is never stopped, batches wait for it.
+
+Known limitation: the page is built for one tablet. `/tablet` on a second device works for
+the random slideshow, but two day views at once can stop each other's batches.
+
+## Screen control
+
+`TabletScreenController` works on its own thread ("TabletScreenController"); PIR events and
+page requests only queue work, so a slow tablet never blocks the application.
+
+**Presence** is an edge of `pirJid`, `pirObyv` or `pirSch`, one of them still active (seen
+by the minute tick), or `POST /rest/photoframe/touch` from the page.
+
+**Active mode:**
+
+- Screen off, checked every minute: 10 minutes without presence, the tablet on the charger
+  (`battery.plugged`), the screen on and FreeKiosk in front (`/api/screenshot` 200). Then
+  "turned off by me" is stored in `StateMap` (`tablet.screenOffByMe`), so it survives a
+  restart.
+- Screen on: a presence outside 01:00 to 06:00 while "turned off by me" is set. The wake
+  reads `/api/status`, turns the screen on, waits up to 5 s for `screen.on`, waits up to
+  5 s for FreeKiosk in front (right after a screen on `/api/screenshot` answers 503 for
+  about a second), and loads `tablet.page.url` only when another page is shown.
+- The first presence after a start-up reads the status once: a screen found off on the
+  charger is taken over and woken at once.
+- A screen found off at the screen off (power button) is taken over, the next presence
+  wakes it.
+- Every call is repeated for up to 60 s while the tablet does not answer: a tablet asleep
+  for hours ignores requests for most of a minute.
+
+**Parked mode**, no call to the tablet at all, entered when:
+
+- two attempts in a row fail (wake, screen off or the start-up status read);
+- another app is in front at the screen off, or FreeKiosk is not in front 5 s after a wake;
+- the tablet is off the charger.
+
+Parking clears "turned off by me", so a tablet used by hand is never woken. The controller
+**resumes** on a sign of life of the tablet page: `POST /rest/photoframe/touch` from the
+tablet's address (the host of `tablet.api.url`). The page sends it on load (FreeKiosk
+started again), when it becomes visible (power button) and on a touch, at most once in
+30 s. From another address the request is presence only. The parked state is not stored;
+a restart starts active.
+
+Accepted gap: a tablet that drops off Wi-Fi with the screen off stays dark until somebody
+presses the power button or restarts FreeKiosk.
+
+## REST
+
+`PhotoFrameHandler` at `/rest/photoframe`, not part of `/rest/all/status`:
+
+| Request | Answer |
+| --- | --- |
+| `GET /set` | the current manifest as it is, `no-cache`; 404 while there is no set |
+| `GET /photo/<dayKey>/<id>.jpg` | the photo, cacheable for good; 404 when not in the cache |
+| `POST /day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | queues a batch, 204 |
+| `GET /day?key=<dayKey>` | `{key, running, day: <day.json or null>, ready: [<ready.jsonl lines>]}`, starts nothing |
+| `POST /touch` | presence and sign of life for the screen control, 204 |
+
+`dayKey` and `id` are checked against a fixed pattern before they reach a path or a process
+argument. Other methods answer 405.
+
+## Reading the log
+
+The log is `/usr/local/bin/homeAutomation/out/app.log`. Photo frame, at INFO:
+
+```
+Photo frame: daily set at 04:00 in /mnt/flash/photo-frame, script …/script/photoFrame.py
+Photo frame: starting nice -n 10 ionice -c3 python3 … prepare-day-set …
+photoFrame.py: <every line the script prints>
+Photo frame: prepare-day-set done in 157 s
+Photo frame: prepare-day 2026-03-24 stopped after 3 s
+```
+
+`… failed with exit code N` is an ERROR (the previous set stays); `… gave up …, another
+photoFrame.py holds the lock` a WARN.
+
+Screen control, at INFO:
+
+```
+Tablet screen control started, screen off after 10 min, quiet hours 01:00-06:00
+Tablet screen off after 10 min without presence
+Tablet screen on (presence)[, page loaded]
+Tablet screen found off at the first presence after start-up, waking it
+Tablet screen found off, it will be woken on presence
+Tablet screen control parked until the tablet page shows a sign of life: <reason>
+Tablet screen control resumed: sign of life of the tablet page
+```
+
+`Tablet screen control off: tablet.api.url not set` means the option is empty. A first
+failed attempt is DEBUG only; the second one parks with the reason. The PIR edges show up as
+`NodeListener … action:` DEBUG lines (`Schodiste` for `pirSch`), which helps to tell a
+missing presence from a failed wake.
+
+## Tests
+
+No test talks to the tablet or the photo disks:
+
+```
+python3 -m unittest discover -s app/src/test/python
+./gradlew :extensions:test --tests "*PhotoFrameManagerTest*" --tests "*TabletScreenControllerTest*" --tests "*FreeKioskClientTest*"
+./gradlew :app:test --tests "*PhotoFrameHandlerTest*"
+```
+
+`TabletScreenControllerTest` uses a fake `TabletApi` and a clock; `FreeKioskClientTest` a
+local HTTP server; `PhotoFrameManagerTest` a fake process. The tablet scripts in
+`../tablet/scripts/` (`screen_off.py`, `screen_on.py`, `show_page.py`) drive the real tablet
+by hand.

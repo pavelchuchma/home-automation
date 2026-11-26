@@ -24,11 +24,20 @@ The home-controller app on the Pi drives it over the local network.
   FreeKiosk process was gone), the next one woke after 9 h 45 min, but only after most of
   a minute of repeated requests. A third run woke after about 11 h within a few seconds.
   Two out of three; not reliable yet.
-- ⬜ No code in home-controller yet.
+- ⏳ No code in home-controller yet.
+  2026-11-26: the photo frame and the screen control are in home-controller and run on
+  the Pi: the shell page `/tablet` (console and photo frame), screen off 10 minutes after
+  the last presence (PIRs or a touch), on at the next one, never between 01:00 and 06:00;
+  a tablet that cannot be controlled (another app in front, off the charger, no answer)
+  is left alone until its page shows a sign of life. See
+  [home-controller/doc/photo-frame.md](../home-controller/doc/photo-frame.md). The door
+  bell is not built.
 
 Next step: the rest of the hands-on test in
 [doc/integration-design.md](doc/integration-design.md#test-plan). Write the integration
 only after that test passes.
+2026-11-26: the screen control was written before the rest of the test, see step 11 there.
+Still open there: `battery.plugged` without the charger (step 5), the door bell.
 
 ## Use case
 
@@ -72,3 +81,6 @@ All retry for up to a minute, because a tablet asleep for hours ignores the firs
 - [doc/integration-design.md](doc/integration-design.md): how home-controller should
   drive the tablet (state logic, on-wall detection, door bell override), battery care,
   risks, open questions and the test plan.
+- [home-controller/doc/photo-frame.md](../home-controller/doc/photo-frame.md): what
+  home-controller does with the tablet today: the page `/tablet`, the photo frame, the
+  screen control and its log lines.

@@ -78,12 +78,18 @@ Other notable directories:
   Aladin) by `downloadForecast.sh`, monthly archiving by `archiveForecast.sh`
   (both in `RaspberryPI/usr/local/bin/homeAutomation/` at the repo root), the
   cron entries, and the file formats.
-- `../tablet/` (repo root, outside this module) — the living-room wall tablet
-  (Galaxy Tab A, non-rooted Android 11) driven from this app through the
-  FreeKiosk REST API: screen on/off by presence and sleep, full-screen web
-  pages (photos, door bell, console), on-wall detection by connected power.
-  Nothing implemented yet; start with `tablet/README.md`, then the test plan in
-  `tablet/doc/integration-design.md`.
+- `doc/photo-frame.md` — the photo frame on the wall tablet and its screen
+  control: the nightly `photoFrame.py` run that resizes the daily set onto the
+  USB flash drive (the photo disks stay spun down by day), the shell page
+  `/tablet` (console in an iframe, photo frame, day view), the
+  `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
+  PIRs over FreeKiosk, quiet hours, the parked mode), the options and the log
+  lines. Design in `doc/todo/008-photo-frame.md`.
+- `../tablet/` (repo root, outside this module) — the wall tablet (Galaxy
+  Tab A, non-rooted Android 11) driven from this app through the FreeKiosk
+  REST API: device, FreeKiosk setup and API, test results, helper scripts.
+  Start with `tablet/README.md`; `tablet/doc/integration-design.md` holds the
+  test plan and the parts not built yet (door bell).
 - `out`, `*/out` — compiled outputs; treat as generated. Never edit or place
   source files here.
 

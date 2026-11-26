@@ -68,6 +68,10 @@ screen came on within a second, but `/api/screenshot` right after it answered 50
 controller parked ("another app in front after a wake"); the page's sign of life resumed it
 4 s later. Fixed: after a wake the controller waits up to 5 s for FreeKiosk in front (37
 tests); committed ("Wait for FreeKiosk in front after a wake"), not deployed.
+2026-11-26 (night, late): deployed; a screen found off after the restart was woken at
+23:40:27 without parking. ✅ step 8, the documentation: `doc/photo-frame.md`, the pointer in
+`CLAUDE.md`, `tablet/README.md`. ⏳ step 7 stays open only for the checks on the tablet:
+another app in front, off the charger, the quiet hours (see step 7).
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1020,8 +1024,20 @@ They decide between branches of the plan, and each takes minutes:
    deployed. Open: the options on the Pi, deploy, and on the tablet: the screen
    off after 10 minutes, a wake by a PIR, parking when another app is in front or the tablet is
    taken off the charger, resuming when FreeKiosk is started again.
-8. ⬜ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
+   2026-11-26 (night): options set on the Pi, deployed (`2985949`). ✅ checked in the Pi log:
+   screen off after 10 minutes (23:25:57), wake by `pirSch` (23:27:01), a screen found off
+   after a restart woken at the first presence without parking (23:40:27), resuming on a sign
+   of life of the page (23:11:05). ⬜ Open on the tablet: parking with another app in front
+   at the screen off and resuming when FreeKiosk is started again, parking off the charger
+   (the `battery.plugged` value without the charger is still unknown), the quiet hours after
+   01:00.
+8. ✅ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
    `tablet/README.md`.
+   2026-11-26: `doc/photo-frame.md` written (components, configuration, files, nightly run,
+   page and day view, screen control, REST, log lines, tests); `CLAUDE.md` points to it and
+   no longer says the tablet has nothing implemented; `tablet/README.md` and step 11 of
+   `tablet/doc/integration-design.md` updated. The place of the tablet ("living room" in
+   `tablet/README.md`) stays as it is until it is decided (see "Open points").
    2026-11-24 (owner): every installation step on the Pi goes to
    `../../../RaspberryPI/Install.md` (repo root), so the Pi can be rebuilt from it; the rule
    is also in `CLAUDE.md` ("Installation steps on the Pi"). Known so far:
