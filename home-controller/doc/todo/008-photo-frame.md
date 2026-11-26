@@ -51,6 +51,9 @@ view wraps around its ends, and a second tap hides the controls (step 6); commit
 tablet: gestures, day view, day batches on the Pi, and the screen off / on over FreeKiosk with
 `tablet/scripts/screen_off.py` and the new `screen_on.py` (no reload) all work. Next: step 7
 (screen control) and step 8 (documentation).
+2026-11-26: step 7 design refined with the owner: the controller parks when it cannot control
+the tablet and resumes on a sign of life of the tablet page ("Screen control" under
+"Implementation plan"). Nothing implemented yet.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -126,6 +129,7 @@ for the frame.
 | Files on the flash drive | everything under `/mnt/flash/photo-frame/`, the day cache in `/mnt/flash/photo-frame/cache` |
 | Caption | hidden; shown by a tap |
 | Tablet wake-up | works, also after two days; takes up to a minute in the worst case |
+| Tablet not controllable | two failed wakes, another app in front or off the charger: home-controller stops calling the tablet until the tablet page shows a sign of life (load, visible again, touch), from the tablet's address only (owner, 2026-11-26) |
 
 ## Design
 
@@ -344,6 +348,10 @@ Gestures:
 - Between 01:00 and 06:00 the screen is not woken.
 - A wake-up is retried for about a minute. An unreachable tablet is a normal state, not an
   error.
+- 2026-11-26 (owner): when home-controller cannot control the tablet, it stops calling it
+  and waits for a sign of life of the tablet page; see "Screen control" in "Implementation
+  plan". Reason: a tablet that is off for a week, or used as an ordinary tablet, must not
+  get a minute of retries after every PIR edge, nor a check every minute.
 - The rules of `integration-design.md` apply: act only while FreeKiosk is in front and the
   tablet is on the charger.
 - A screen that is off stops the slideshow through the page visibility (section "Page").
@@ -607,7 +615,7 @@ hardware). Details and deviations:
 | `GET /rest/photoframe/photo/<dayKey>/<id>.jpg` | the photo, cacheable for good (the id never changes its content) |
 | `POST /rest/photoframe/day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | asks for one batch: `both` around the photo on entering a day, otherwise beyond the given end of the ready range |
 | `GET /rest/photoframe/day?key=<dayKey>` | `day.json`, the ready lines and `running`; reads files only, starts nothing |
-| `POST /rest/photoframe/touch` | presence for the screen control |
+| `POST /rest/photoframe/touch` | presence for the screen control; 2026-11-26: also the sign of life of the tablet page, sent on load, on becoming visible and on touches (at most once in 30 s) |
 
 `dayKey` and `id` are checked against a fixed pattern before they are used in a path or as
 a process argument. JSON written by the script is passed through, not parsed.
@@ -771,6 +779,43 @@ deviations:
 - An unreachable tablet is logged once per change of state, at INFO.
 - Tests with a fake client and a `Clock`: delay, quiet hours, retry, not in front, not
   plugged. No test talks to the real tablet.
+
+2026-11-26, agreed with the owner: **the controller parks when it cannot control the tablet.**
+It replaces four gaps found in the rules above (a wake did not check the charger, "turned off
+by me" was never cleared, no rule for another app in front after a wake, a failed screen off
+was not repeated) and the retries after every PIR edge for a tablet that is away for days.
+
+- Two modes: **active** (the rules above) and **parked** (no call to the tablet at all, PIR
+  events and timeouts are ignored). Start-up is active.
+- Active → parked, when:
+  - a wake fails twice in a row; one wake is the whole minute of retries, because a tablet
+    asleep for hours ignored requests for 35–50 s (`tablet/doc/integration-design.md`, step 3),
+    so a single failed request says nothing;
+  - at the screen off, another app is in front (`/api/screenshot` 503 while `screen.on`);
+  - at the screen off or a wake, the tablet is off the charger (`battery.plugged` false;
+    `/api/status` answers also while the screen is off);
+  - after a wake, FreeKiosk is not in front.
+  Parking clears "turned off by me", so a tablet woken or used by hand is never woken again.
+- Parked → active on a **sign of life of the tablet page**: `POST /rest/photoframe/touch`
+  from the tablet's address (the host of `tablet.api.url`; requests from other devices are
+  presence only, see the known limitation of the day view). The page sends it:
+  - on load: hanging the tablet back on the wall means starting FreeKiosk, which loads
+    `/tablet`;
+  - on `visibilitychange` to visible: a wake by the power button does not reload the page;
+  - on touches, at most once in 30 s, as planned (change F).
+  The sign of life also counts as presence.
+- While active, the controller checks once a minute (presence timeout and a screen off that
+  did not get through); while parked it does nothing.
+- Log: one INFO line on parking with the reason, one on resuming; nothing in between.
+- Known gap, accepted: a tablet on the wall that drops off Wi-Fi while the screen is off (the
+  unexplained failure of 2026-11-17) stays dark until somebody presses the power button or
+  restarts FreeKiosk.
+- Not persisted: a restart of home-controller starts active; if the tablet is still not
+  controllable, the controller parks again at the next attempt. "Turned off by me" stays in
+  `StateMap`.
+- Tests add: two failed wakes park, one failed wake does not; parked makes no calls; another
+  app at the screen off parks; off the charger parks; a sign of life from the tablet's address
+  resumes, from another address it does not.
 
 ### Order of work
 
