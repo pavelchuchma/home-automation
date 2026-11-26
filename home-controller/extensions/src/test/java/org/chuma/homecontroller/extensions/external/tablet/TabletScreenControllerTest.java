@@ -187,10 +187,60 @@ public class TabletScreenControllerTest {
     public void testPresencePostponesScreenOff() {
         minutesWithoutPresence(8);
         presence();
+        Assert.assertEquals("the first presence reads the screen state", List.of("status"), tablet.calls);
+        tablet.calls.clear();
+        presence();
         minutesWithoutPresence(9);
         Assert.assertEquals("a presence while on calls nothing", List.of(), tablet.calls);
         minutesWithoutPresence(1);
         Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testScreenOffAtStartIsWokenAtFirstPresence() {
+        tablet.screenOn = false;
+        presence();
+        Assert.assertEquals(List.of("status", "status", "screenOn", "waitForScreen", "isInFront"), tablet.calls);
+        Assert.assertTrue(tablet.screenOn);
+        Assert.assertFalse(controller.isOffByMe());
+    }
+
+    @Test
+    public void testScreenOnAtStartIsReadOnce() {
+        presence();
+        presence();
+        Assert.assertEquals(List.of("status"), tablet.calls);
+        Assert.assertFalse(controller.isOffByMe());
+    }
+
+    @Test
+    public void testFirstPresenceInQuietHoursReadsNothing() {
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+        tablet.screenOn = false;
+        presence();
+        Assert.assertEquals(List.of(), tablet.calls);
+        clock.set(LocalDateTime.parse("2026-11-26T06:30:00"));
+        presence();
+        Assert.assertTrue(tablet.screenOn);
+    }
+
+    @Test
+    public void testFirstPresenceOffChargerParks() {
+        tablet.plugged = false;
+        presence();
+        Assert.assertTrue(controller.isParked());
+        Assert.assertEquals(List.of("status"), tablet.calls);
+    }
+
+    @Test
+    public void testFailedFirstPresenceCheckIsRepeated() {
+        tablet.screenOn = false;
+        tablet.reachable = false;
+        presence();
+        Assert.assertFalse(controller.isParked());
+        tablet.reachable = true;
+        presence();
+        Assert.assertTrue(tablet.screenOn);
     }
 
     @Test

@@ -59,6 +59,10 @@ the tablet and resumes on a sign of life of the tablet page ("Screen control" un
 `tablet.js`, three `tablet.*` options. 30 unit tests (fake tablet, local HTTP server); the client
 read the real tablet's status (read-only). Deviations under "Screen control" in "Implementation
 plan".
+2026-11-26 (night): deployed by the owner, the `tablet.*` options set on the Pi and
+home-controller restarted (log: `Tablet screen control started`). Changed after the owner's
+question: the first presence after start-up reads the screen state, so a screen already off is
+woken at once (35 tests); committed ("Wake a screen found off at the first presence after start-up"), not deployed.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -853,6 +857,13 @@ deviations:
 - Added: when the screen is already off at the time of the screen off (power button, or the
   screen went dark another way), the controller takes it over as turned off by itself, so the
   next presence wakes it.
+  2026-11-26 (night), owner, after the first deploy: that was not enough after a start-up with
+  the screen already off: it was taken over only after 10 minutes without presence, which may
+  not come in the evening. Now the first presence after start-up (outside the quiet hours)
+  reads `/api/status` once: screen off and on the charger → taken over and woken at once; off
+  the charger → parked; screen on → nothing more until the screen off. A failed read counts
+  like a failed wake. Not needed when "turned off by me" is in `StateMap` from before the
+  restart. 5 more tests (25 in `TabletScreenControllerTest`).
 - Log at INFO: start, screen off, screen on, screen found off, parked with the reason, resumed.
   A first failed attempt is DEBUG only.
 - The sign of life: `tablet.js` posts `/rest/photoframe/touch` on load, on `visibilitychange`

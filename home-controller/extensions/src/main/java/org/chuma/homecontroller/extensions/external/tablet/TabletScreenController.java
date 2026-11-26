@@ -62,6 +62,8 @@ public class TabletScreenController {
     // the fields below are used on the executor thread only
     private boolean parked;
     private int failures;
+    // false after start-up until the screen state is read or set here; a screen found off is then woken
+    private boolean screenStateKnown;
     private ScheduledExecutorService executor;
 
     /**
@@ -76,6 +78,7 @@ public class TabletScreenController {
         this.presenceActive = presenceActive;
         tabletAddresses = addresses(config.tabletHost());
         lastPresence = clock.instant();
+        screenStateKnown = isOffByMe();
     }
 
     public synchronized void start() {
@@ -155,10 +158,39 @@ public class TabletScreenController {
     }
 
     void handlePresence() {
-        if (parked || !isOffByMe() || isQuietHours(LocalTime.now(clock))) {
+        if (parked || isQuietHours(LocalTime.now(clock))) {
+            return;
+        }
+        if (!isOffByMe() && (screenStateKnown || !takeOverScreenFoundOff())) {
             return;
         }
         wake();
+    }
+
+    /**
+     * The first presence after start-up reads the screen state once: a screen that is off (turned off before the
+     * start, or by somebody else) is taken over and woken at once, not only after the delay without presence.
+     *
+     * @return true when the screen is off and is to be woken
+     */
+    private boolean takeOverScreenFoundOff() {
+        try {
+            Status status = api.status();
+            if (!status.plugged()) {
+                park("off the charger at the first presence");
+                return false;
+            }
+            if (status.screenOn()) {
+                screenStateKnown = true;
+                return false;
+            }
+            setOffByMe(true);
+            log.info("Tablet screen found off at the first presence after start-up, waking it");
+            return true;
+        } catch (TabletApiException e) {
+            failed("status check", e);
+            return false;
+        }
     }
 
     /** Every minute: the screen off after the delay without presence, also one that did not get through before. */
@@ -258,6 +290,7 @@ public class TabletScreenController {
     }
 
     private void setOffByMe(boolean value) {
+        screenStateKnown = true;
         if (value) {
             stateMap.setValue(OFF_BY_ME_KEY, 1);
         } else {
