@@ -50,6 +50,12 @@ public class TabletScreenControllerTest {
         }
 
         @Override
+        public boolean waitForInFront(Duration timeout) throws TabletApiException {
+            call("waitForInFront");
+            return screenOn && inFront;
+        }
+
+        @Override
         public void screenOff() throws TabletApiException {
             call("screenOff");
             screenOn = false;
@@ -200,7 +206,7 @@ public class TabletScreenControllerTest {
     public void testScreenOffAtStartIsWokenAtFirstPresence() {
         tablet.screenOn = false;
         presence();
-        Assert.assertEquals(List.of("status", "status", "screenOn", "waitForScreen", "isInFront"), tablet.calls);
+        Assert.assertEquals(List.of("status", "status", "screenOn", "waitForScreen", "waitForInFront"), tablet.calls);
         Assert.assertTrue(tablet.screenOn);
         Assert.assertFalse(controller.isOffByMe());
     }
@@ -257,7 +263,7 @@ public class TabletScreenControllerTest {
     public void testPresenceWakesScreenTurnedOffByController() {
         turnedOffByController();
         presence();
-        Assert.assertEquals(List.of("status", "screenOn", "waitForScreen", "isInFront"), tablet.calls);
+        Assert.assertEquals(List.of("status", "screenOn", "waitForScreen", "waitForInFront"), tablet.calls);
         Assert.assertTrue(tablet.screenOn);
         Assert.assertFalse(controller.isOffByMe());
     }
@@ -273,7 +279,7 @@ public class TabletScreenControllerTest {
         tablet.calls.clear();
         tablet.currentUrl = "http://pi/";
         presence();
-        Assert.assertEquals(List.of("status", "screenOn", "waitForScreen", "isInFront", "loadUrl " + PAGE), tablet.calls);
+        Assert.assertEquals(List.of("status", "screenOn", "waitForScreen", "waitForInFront", "loadUrl " + PAGE), tablet.calls);
     }
 
     @Test

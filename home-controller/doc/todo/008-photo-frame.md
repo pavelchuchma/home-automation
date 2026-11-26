@@ -63,6 +63,11 @@ plan".
 home-controller restarted (log: `Tablet screen control started`). Changed after the owner's
 question: the first presence after start-up reads the screen state, so a screen already off is
 woken at once (35 tests); committed ("Wake a screen found off at the first presence after start-up"), not deployed.
+2026-11-26 (night, later): deployed. First wake on the tablet at 23:11:00 by `pirSch`: the
+screen came on within a second, but `/api/screenshot` right after it answered 503, so the
+controller parked ("another app in front after a wake"); the page's sign of life resumed it
+4 s later. Fixed: after a wake the controller waits up to 5 s for FreeKiosk in front (37
+tests); committed ("Wait for FreeKiosk in front after a wake"), not deployed.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -851,6 +856,9 @@ deviations:
   tablet asleep for hours), parks when off the charger, then screen on, waits up to 5 s for
   `screen.on`, checks FreeKiosk in front and loads `tablet.page.url` only when another page is
   shown.
+  2026-11-26 (night): on the tablet `/api/screenshot` answered 503 about one second after the
+  screen on, with FreeKiosk in front. The check after a wake now polls it every 0.5 s for up to
+  5 s (`waitForInFront`) before parking; the check at the screen off stays a single call.
 - Changed: a failed screen off counts like a failed wake. Two failed attempts in a row, of
   either kind, park; otherwise a tablet that disappears with the screen on would be called
   every minute.

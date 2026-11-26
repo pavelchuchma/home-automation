@@ -80,6 +80,18 @@ public class FreeKioskClient implements TabletApi {
     }
 
     @Override
+    public boolean waitForInFront(Duration timeout) throws TabletApiException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (!isInFront()) {
+            if (System.nanoTime() >= deadline) {
+                return false;
+            }
+            pause(SCREEN_POLL_MS);
+        }
+        return true;
+    }
+
+    @Override
     public void loadUrl(String url) throws TabletApiException {
         JsonObject body = new JsonObject();
         body.addProperty("url", url);

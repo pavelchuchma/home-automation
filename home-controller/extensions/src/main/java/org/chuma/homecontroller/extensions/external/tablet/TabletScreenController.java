@@ -39,6 +39,8 @@ public class TabletScreenController {
 
     static final String OFF_BY_ME_KEY = "tablet.screenOffByMe";
     static final Duration SCREEN_STATE_TIMEOUT = Duration.ofSeconds(5);
+    // FreeKiosk reports itself in front only a moment after a screen on (seen 503 one second after it)
+    static final Duration IN_FRONT_AFTER_WAKE_TIMEOUT = Duration.ofSeconds(5);
     static final int FAILURES_TO_PARK = 2;
 
     /**
@@ -220,7 +222,7 @@ public class TabletScreenController {
             if (!api.waitForScreen(true, SCREEN_STATE_TIMEOUT)) {
                 throw new TabletApiException("the screen still reports off after screen on");
             }
-            if (!api.isInFront()) {
+            if (!api.waitForInFront(IN_FRONT_AFTER_WAKE_TIMEOUT)) {
                 park("another app in front after a wake");
                 return;
             }

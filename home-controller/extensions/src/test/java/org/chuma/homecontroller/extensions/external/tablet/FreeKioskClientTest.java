@@ -7,7 +7,9 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +29,8 @@ public class FreeKioskClientTest {
     }
 
     private final Map<String, Reply> replies = new HashMap<>();
+    // answered first, before the reply of the path
+    private final Map<String, Deque<Reply>> firstReplies = new HashMap<>();
     private final List<String> requests = new ArrayList<>();
     private HttpServer server;
     private FreeKioskClient client;
@@ -38,7 +42,10 @@ public class FreeKioskClientTest {
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath()
                     + " key=" + exchange.getRequestHeaders().getFirst("X-Api-Key") + (body.isEmpty() ? "" : " " + body));
-            Reply reply = replies.getOrDefault(exchange.getRequestURI().getPath(), new Reply(404, "{\"success\":false}"));
+            String path = exchange.getRequestURI().getPath();
+            Deque<Reply> first = firstReplies.get(path);
+            Reply reply = (first != null && !first.isEmpty()) ? first.poll()
+                    : replies.getOrDefault(path, new Reply(404, "{\"success\":false}"));
             byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(reply.code(), bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
@@ -112,6 +119,21 @@ public class FreeKioskClientTest {
         Assert.assertFalse(client.isInFront());
         replies.put("/api/screenshot", new Reply(401, "{}"));
         Assert.assertThrows(TabletApiException.class, () -> client.isInFront());
+    }
+
+    @Test
+    public void testWaitForInFrontRightAfterScreenOn() throws Exception {
+        firstReplies.put("/api/screenshot", new ArrayDeque<>(List.of(new Reply(503, "{}"), new Reply(503, "{}"))));
+        replies.put("/api/screenshot", new Reply(200, "PNG"));
+        Assert.assertTrue(client.waitForInFront(Duration.ofSeconds(5)));
+        Assert.assertEquals(3, requests.size());
+    }
+
+    @Test
+    public void testWaitForInFrontTimesOut() throws Exception {
+        replies.put("/api/screenshot", new Reply(503, "{}"));
+        Assert.assertFalse(client.waitForInFront(Duration.ofMillis(600)));
+        Assert.assertTrue("asked again before giving up", requests.size() >= 2);
     }
 
     @Test

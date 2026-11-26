@@ -27,6 +27,13 @@ public interface TabletApi {
      */
     boolean isInFront() throws TabletApiException;
 
+    /**
+     * Waits until the kiosk app is in front; right after a screen on it is not reported in front for a moment.
+     *
+     * @return false when it is not within the timeout
+     */
+    boolean waitForInFront(Duration timeout) throws TabletApiException;
+
     void loadUrl(String url) throws TabletApiException;
 
     /**
