@@ -604,8 +604,26 @@ and the previous set stays. To make the first set without waiting for 04:00,
 delete `/mnt/flash/photo-frame/current` (if there is one) and restart
 home-controller.
 
-Still to be added with the next implementation steps: the tablet address and
-key in `cfg/app.properties`.
+### Wall tablet screen control
+
+home-controller turns the tablet screen off 10 minutes after the last presence
+(PIRs `pirJid`, `pirObyv`, `pirSch`, or a touch on the tablet page) and on
+again at the next one, never between 01:00 and 06:00. It needs the FreeKiosk
+REST API of the tablet (`tablet/doc/freekiosk.md` at the repo root) in
+`/usr/local/bin/homeAutomation/cfg/app.properties`:
+
+```properties
+# FreeKiosk on the tablet; empty = no screen control
+tablet.api.url=http://<tablet-ip>:8080
+# X-Api-Key, empty while FreeKiosk has no key set
+tablet.api.key=
+# the page the tablet shows; loaded after a wake when another one is shown
+tablet.page.url=http://<pi-ip>/tablet
+```
+
+Restart home-controller afterwards. The log then says `Tablet screen control
+started`. The tablet needs a fixed address (DHCP reservation): a sign of life
+of the tablet page is recognised by it.
 
 ## Change log
 
@@ -616,6 +634,7 @@ key in `cfg/app.properties`.
 | 2026-11-24 | Merged the base installation from `home-controller/doc/rpi-installation.md` as §1–§7 (Java 21 and `fstab` updated to the state of the Pi); the existing §1–§8 renumbered to §8–§15; §16 photo frame: `apt install python3-pil`; GeoNames is downloaded by the script itself | One installation guide for the Pi; photo frame (todo 008) |
 | 2026-11-24 | §16: the folder config file `cfg/photo-frame-folders.txt`; home-controller starts the script at 04:00 | Photo frame (todo 008), step 3 |
 | 2026-11-25 | §5: recovery of a drive that dropped out; `External1T` (dead since 2026-11-03, `fsck -n` clean) and `External4T` (unplugged by hand) remounted that way | `backup_external.sh` had failed every night since 2026-11-04 with `Input/output error` |
+| 2026-11-26 | §16: `tablet.api.url`, `tablet.api.key`, `tablet.page.url` in `cfg/app.properties` | Photo frame (todo 008), step 7: screen control of the wall tablet |
 
 ## Open hardware issue
 

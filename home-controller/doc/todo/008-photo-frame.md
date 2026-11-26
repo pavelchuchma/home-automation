@@ -54,6 +54,11 @@ tablet: gestures, day view, day batches on the Pi, and the screen off / on over 
 2026-11-26: step 7 design refined with the owner: the controller parks when it cannot control
 the tablet and resumes on a sign of life of the tablet page ("Screen control" under
 "Implementation plan"). Nothing implemented yet.
+2026-11-26 (later): ⏳ step 7 coded and committed ("Turn the wall tablet screen off and on by presence"), not deployed, not tried on the tablet:
+`FreeKioskClient`, `TabletScreenController`, `POST /rest/photoframe/touch`, the sign of life in
+`tablet.js`, three `tablet.*` options. 30 unit tests (fake tablet, local HTTP server); the client
+read the real tablet's status (read-only). Deviations under "Screen control" in "Implementation
+plan".
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -817,6 +822,53 @@ was not repeated) and the retries after every PIR edge for a tablet that is away
   app at the screen off parks; off the charger parks; a sign of life from the tablet's address
   resumes, from another address it does not.
 
+2026-11-26, ⏳ coded (step 7), not deployed, not tried on the tablet. Files in
+`extensions/.../external/tablet/`: `TabletApi` (the calls, so the tests use a fake),
+`FreeKioskClient`, `TabletScreenController`; `PhotoFrameHandler` (`POST /touch`, 204),
+`PiConfigurator`, `tablet.js`, `default-app.properties`, `RaspberryPI/Install.md` §16. Details and
+deviations:
+
+- Options in `cfg/app.properties`: `tablet.api.url` (empty = no screen control, nothing is
+  created), `tablet.api.key`, and new `tablet.page.url`, the page loaded after a wake when
+  another one is shown (empty = not checked). The tablet host for the sign of life is the host
+  of `tablet.api.url`.
+- `FreeKioskClient`: `java.net.http.HttpClient` and Gson; 5 s per request, every call repeated
+  every 2 s while the tablet does not answer, up to 60 s; an HTTP error is not repeated. Screen
+  on and off are `GET /api/screen/on|off` as in the scripts, with `data.executed` checked;
+  `isInFront` is the status of `/api/screenshot` (200 / 503).
+- `battery.plugged` is a string on the real tablet (`"ac"`), not a boolean. Taken as plugged:
+  `ac`, `usb`, `wireless`, `dock` or `true`; anything else parks, which is the safe side. The
+  value with the charger unplugged is still not known (`integration-design.md` test plan,
+  step 5).
+- One thread for all tablet calls. A PIR edge (both edges of `pirJid`, `pirObyv`, `pirSch`;
+  `pirSch` keeps its light actions) only records the time and queues a wake; edges while a
+  wake runs are dropped. The minute tick also reads whether one of the three PIRs is active.
+- A wake reads `/api/status` first (it answers with the screen off, and its retries cover a
+  tablet asleep for hours), parks when off the charger, then screen on, waits up to 5 s for
+  `screen.on`, checks FreeKiosk in front and loads `tablet.page.url` only when another page is
+  shown.
+- Changed: a failed screen off counts like a failed wake. Two failed attempts in a row, of
+  either kind, park; otherwise a tablet that disappears with the screen on would be called
+  every minute.
+- Added: when the screen is already off at the time of the screen off (power button, or the
+  screen went dark another way), the controller takes it over as turned off by itself, so the
+  next presence wakes it.
+- Log at INFO: start, screen off, screen on, screen found off, parked with the reason, resumed.
+  A first failed attempt is DEBUG only.
+- The sign of life: `tablet.js` posts `/rest/photoframe/touch` on load, on `visibilitychange`
+  to visible and on a touch or key at most once in 30 s, in the frame and in the console. A
+  post from the tablet's address resumes a parked controller; from any address it is presence
+  (so `/tablet` open on a phone also wakes the wall tablet, see the known limitation of the day
+  view).
+- Tests: `TabletScreenControllerTest` (20: delay, presence, active PIR, wake and page load,
+  quiet hours and their bounds, one and two failed wakes, two failed screen offs, parked makes
+  no calls, another app, off the charger at off and at wake, not in front after a wake, screen
+  found off, sign of life from the tablet and from another address, restart);
+  `FreeKioskClientTest` (10, against a local HTTP server: status, `plugged` values, executed /
+  not executed, JSON body, 200 / 503, no retry on an HTTP error, unreachable). The client read
+  the real tablet once, read-only: `Status[plugged=true, screenOn=false, currentUrl=…/tablet]`,
+  in front `false` (screen off).
+
 ### Order of work
 
 Each step ends with something to look at. The numbers in brackets are the steps below.
@@ -943,8 +995,12 @@ They decide between branches of the plan, and each takes minutes:
    before (index walk 9 s against 4 s, uneven progress between the 50-photo lines); not
    investigated. `ionice -c3` yields to any other disk I/O, so another job at 04:00 is a
    possible cause.
-7. ⬜ Screen control from PIR sensors with the quiet hours (depends on the tablet
+7. ⏳ Screen control from PIR sensors with the quiet hours (depends on the tablet
    integration, `integration-design.md` test plan step 11).
+   2026-11-26: coded with unit tests (see "Screen control" in "Implementation plan"); committed, not
+   deployed. Open: the options on the Pi, deploy, and on the tablet: the screen
+   off after 10 minutes, a wake by a PIR, parking when another app is in front or the tablet is
+   taken off the charger, resuming when FreeKiosk is started again.
 8. ⬜ Documentation: `doc/photo-frame.md`, a pointer in `CLAUDE.md`, update of
    `tablet/README.md`.
    2026-11-24 (owner): every installation step on the Pi goes to
@@ -967,6 +1023,7 @@ They decide between branches of the plan, and each takes minutes:
    manual download.
    2026-11-24, evening: ✅ the folder config file `cfg/photo-frame-folders.txt` is in §16, with
    how to make the first set without waiting for 04:00. ⬜ the tablet settings (step 7).
+   2026-11-26: ✅ the tablet settings (`tablet.*` in `cfg/app.properties`) are in §16.
 
 Steps 1 to 6 can be tried in a desktop browser without the tablet, by opening the address
 of the shell page.

@@ -1,12 +1,16 @@
 package org.chuma.homecontroller.app.configurator;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -51,6 +55,7 @@ import org.chuma.homecontroller.base.node.Node;
 import org.chuma.homecontroller.base.node.OutputNodePin;
 import org.chuma.homecontroller.base.utils.OptionsSingleton;
 import org.chuma.homecontroller.controller.ActionBinding;
+import org.chuma.homecontroller.controller.PirStatus;
 import org.chuma.homecontroller.controller.action.Action;
 import org.chuma.homecontroller.controller.action.ContinuousValueSwitchOnActionWithTimer;
 import org.chuma.homecontroller.controller.action.GenericCodeAction;
@@ -102,6 +107,8 @@ import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameManager
 import org.chuma.homecontroller.extensions.external.robonect.RobonectMonitor;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectClient;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectEndpoint;
+import org.chuma.homecontroller.extensions.external.tablet.FreeKioskClient;
+import org.chuma.homecontroller.extensions.external.tablet.TabletScreenController;
 import org.chuma.homecontroller.extensions.external.watertank.WaterTankMonitor;
 import org.chuma.homecontroller.extensions.metrics.BoilerMetrics;
 import org.chuma.homecontroller.extensions.metrics.FuturaMetrics;
@@ -120,6 +127,8 @@ import org.chuma.hvaccontroller.device.HvacDevice;
 public class PiConfigurator extends AbstractConfigurator {
     private final HvacPacketClock hvacPacketClock = new HvacPacketClock();
     static Logger log = LoggerFactory.getLogger(PiConfigurator.class.getName());
+    // presence for the wall tablet screen: dining room, living room, staircase
+    private static final Set<String> TABLET_PRESENCE_SENSORS = Set.of("pirJid", "pirObyv", "pirSch");
 
     public PiConfigurator(NodeInfoRegistry nodeInfoRegistry, StateMap stateMap) {
         super(nodeInfoRegistry, stateMap);
@@ -731,6 +740,10 @@ public class PiConfigurator extends AbstractConfigurator {
                 obyvak13PwmActor, jidelna1PwmActor, jidelna2PwmActor, jidelna3PwmActor,
                 vchodHorePwmActor});
 
+        // wall tablet screen: on and off by presence near it
+        TabletScreenController tabletScreenController = createTabletScreenController();
+        Action tabletPresence = (tabletScreenController != null) ? tabletScreenController.getPresenceAction() : null;
+
         // PIRs
         GenericInputDevice pirA1Prizemi = new GenericInputDevice("pirA1Prizemi", pirNodeA, 1);
         setupPir(pirA1Prizemi.getIn1AndActivate(), "pirPrdDv", "Pradelna dvere", new ContinuousValueSwitchOnActionWithTimer(pradelna1PwmActor, 600, 0.8), new SwitchOffActionWithTimer(pradelna1PwmActor, 60));
@@ -739,7 +752,9 @@ public class PiConfigurator extends AbstractConfigurator {
                 new Action[]{new SwitchOnActionWithTimer(pisoarDole, 3)},
                 new Action[]{new SwitchOnActionWithTimer(pisoarDole, 7)});
         setupPir(pirA1Prizemi.getIn4AndActivate(), "pirVchH", "Vchod hore", new ContinuousValueSwitchOnActionWithTimer(vchodHorePwmActor, 600, 0.8, sunCondition), new SwitchOffActionWithTimer(vchodHorePwmActor, 60));
-        setupPir(pirA1Prizemi.getIn5AndActivate(), "pirSch", "Schodiste", new ContinuousValueSwitchOnActionWithTimer(schodyPwmActor, 600, 0.15, corridorDarkCondition), new SwitchOffActionWithTimer(schodyPwmActor, 30));
+        setupPir(pirA1Prizemi.getIn5AndActivate(), "pirSch", "Schodiste",
+                actions(new ContinuousValueSwitchOnActionWithTimer(schodyPwmActor, 600, 0.15, corridorDarkCondition), tabletPresence),
+                actions(new SwitchOffActionWithTimer(schodyPwmActor, 30), tabletPresence));
         setupMagneticSensor(pirA1Prizemi.getIn6AndActivate(), "pisH", "Pisoar Hore",
                 new Action[]{new SwitchOnActionWithTimer(pisoarHore, 2)},
                 new Action[]{new SwitchOnActionWithTimer(pisoarHore, 4)});
@@ -756,8 +771,8 @@ public class PiConfigurator extends AbstractConfigurator {
         setupPir(pirA2Patro.getIn4AndActivate(), "pirChMa", "Chodba nad Markem", (Action)null, null);
 
         GenericInputDevice pirA3Prizemi = new GenericInputDevice("pirA3Prizemi", pirNodeA, 3);
-        setupPir(pirA3Prizemi.getIn1AndActivate(), "pirJid", "Jidelna", (Action)null, null);
-        setupPir(pirA3Prizemi.getIn2AndActivate(), "pirObyv", "Obyvak", (Action)null, null);
+        setupPir(pirA3Prizemi.getIn1AndActivate(), "pirJid", "Jidelna", tabletPresence, tabletPresence);
+        setupPir(pirA3Prizemi.getIn2AndActivate(), "pirObyv", "Obyvak", tabletPresence, tabletPresence);
         setupPir(pirA3Prizemi.getIn3AndActivate(), "pirChD", "Chodba dole", new ContinuousValueSwitchOnActionWithTimer(chodbaDolePwmActor, 600, 1.0, sunCondition), new SwitchOffActionWithTimer(chodbaDolePwmActor, 15));
         setupPir(pirA3Prizemi.getIn4AndActivate(), "pirKoupD", "Koupelna dole", new ContinuousValueSwitchOnActionWithTimer(koupelnaDolePwmActor, 600, 0.5, sunCondition), new SwitchOffActionWithTimer(koupelnaDolePwmActor, 60));
         setupPir(pirA3Prizemi.getIn5AndActivate(), "pirSpa", "Spajza", new ContinuousValueSwitchOnActionWithTimer(spajzPwmActor, 600, 1.0), new SwitchOffActionWithTimer(spajzPwmActor, 20));
@@ -833,6 +848,9 @@ public class PiConfigurator extends AbstractConfigurator {
         PhotoFrameConfig photoFrameConfig = createPhotoFrameConfig();
         PhotoFrameManager photoFrameManager = new PhotoFrameManager(photoFrameConfig);
         photoFrameManager.start();
+        if (tabletScreenController != null) {
+            tabletScreenController.start();
+        }
 
         // Tank sensor reads distance from the top: full = 45 cm, empty = 45+170 cm. Readings are
         // pushed by the water-level-meter ESP every 5 minutes (see WaterTankHandler); the last
@@ -914,7 +932,7 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new NodeHandler(nodeInfoRegistry));
         handlers.add(new ServletActionHandler(servletActions));
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
-        handlers.add(new PhotoFrameHandler(photoFrameConfig.dir(), photoFrameManager));
+        handlers.add(new PhotoFrameHandler(photoFrameConfig.dir(), photoFrameManager, tabletScreenController));
         // shell page of the wall tablet: console and photo frame; not linked from the other pages
         handlers.add(new StaticPage("/tablet", "/tablet.html", null));
         handlers.addAll(deviceRestHandlers);
@@ -933,6 +951,31 @@ public class PiConfigurator extends AbstractConfigurator {
             log.error("Failed to init inverter client", e);
             return null;
         }
+    }
+
+    /**
+     * @return null when no tablet address is set (tablet.api.url)
+     */
+    private TabletScreenController createTabletScreenController() {
+        String apiUrl = OptionsSingleton.get("tablet.api.url");
+        if (apiUrl == null) {
+            log.info("Tablet screen control off: tablet.api.url not set");
+            return null;
+        }
+        FreeKioskClient client = new FreeKioskClient(apiUrl, OptionsSingleton.get("tablet.api.key"),
+                FreeKioskClient.DEFAULT_RETRY_DEADLINE);
+        TabletScreenController.Config config = new TabletScreenController.Config(
+                Duration.ofMinutes(10), LocalTime.of(1, 0), LocalTime.of(6, 0),
+                OptionsSingleton.get("tablet.page.url"), URI.create(apiUrl).getHost());
+        // evaluated when used, after the sensors are set up
+        return new TabletScreenController(client, config, stateMap, Clock.systemDefaultZone(),
+                () -> pirStatusList.stream()
+                        .filter(pir -> TABLET_PRESENCE_SENSORS.contains(pir.getId()))
+                        .anyMatch(PirStatus::isActive));
+    }
+
+    private static Action[] actions(Action... actions) {
+        return Arrays.stream(actions).filter(Objects::nonNull).toArray(Action[]::new);
     }
 
     private static PhotoFrameConfig createPhotoFrameConfig() {

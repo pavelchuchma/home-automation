@@ -18,11 +18,12 @@ import org.slf4j.LoggerFactory;
 
 import org.chuma.homecontroller.app.servlet.Handler;
 import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameManager;
+import org.chuma.homecontroller.extensions.external.tablet.TabletScreenController;
 
 /**
  * Serves the photo frame files written by photoFrame.py: the manifest of the current daily set, the resized photos
- * and the state of a day; passes the batch requests of the day view to {@link PhotoFrameManager}. The JSON is sent
- * as the script wrote it.
+ * and the state of a day; passes the batch requests of the day view to {@link PhotoFrameManager} and the signs of
+ * life of the tablet page to {@link TabletScreenController}. The JSON is sent as the script wrote it.
  */
 public class PhotoFrameHandler implements Handler {
     static Logger log = LoggerFactory.getLogger(PhotoFrameHandler.class.getName());
@@ -33,6 +34,7 @@ public class PhotoFrameHandler implements Handler {
             "/photo/(\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12})/([0-9a-f]{12})\\.jpg");
     static final String DAY = "/day";
     static final String PREPARE_DAY = "/day/prepare";
+    static final String TOUCH = "/touch";
     static final String JSON = "application/json;charset=utf-8";
     static final String NO_CACHE = "no-cache";
     // a photo id never changes its content
@@ -40,10 +42,15 @@ public class PhotoFrameHandler implements Handler {
 
     private final Path dir;
     private final PhotoFrameManager manager;
+    private final TabletScreenController screenController;
 
-    public PhotoFrameHandler(Path dir, PhotoFrameManager manager) {
+    /**
+     * @param screenController null when the tablet screen is not controlled
+     */
+    public PhotoFrameHandler(Path dir, PhotoFrameManager manager, TabletScreenController screenController) {
         this.dir = dir;
         this.manager = manager;
+        this.screenController = screenController;
     }
 
     @Override
@@ -56,6 +63,10 @@ public class PhotoFrameHandler implements Handler {
         String subPath = target.substring(PATH.length());
         if (PREPARE_DAY.equals(subPath)) {
             handlePrepareDay(request, response);
+            return;
+        }
+        if (TOUCH.equals(subPath)) {
+            handleTouch(request, response);
             return;
         }
         if (!"GET".equals(request.getMethod())) {
@@ -102,6 +113,18 @@ public class PhotoFrameHandler implements Handler {
         } catch (IllegalArgumentException e) {
             response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
             return;
+        }
+        response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
+    /** The tablet page loaded, became visible or was touched. */
+    private void handleTouch(Request request, HttpServletResponse response) throws IOException {
+        if (!"POST".equals(request.getMethod())) {
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        if (screenController != null) {
+            screenController.onPageSignal(request.getRemoteAddr());
         }
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
     }
