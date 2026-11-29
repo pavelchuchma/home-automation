@@ -72,6 +72,8 @@ tests); committed ("Wait for FreeKiosk in front after a wake"), not deployed.
 23:40:27 without parking. ✅ step 8, the documentation: `doc/photo-frame.md`, the pointer in
 `CLAUDE.md`, `tablet/README.md`. ⏳ step 7 stays open only for the checks on the tablet:
 another app in front, off the charger, the quiet hours (see step 7).
+2026-11-29: idea for the door camera hardware recorded (Raspberry Pi Zero 2 W with the HP
+Webcam HD 3300, MJPEG over Wi-Fi); see "Room for the door camera". Not part of this issue.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -388,6 +390,44 @@ Not built now. What this issue has to respect:
 - The camera needs a channel from the server to the page. `websocket.js` exists in the web
   resources; whether it fits is to be checked then. The photo frame does not need it.
 - The quiet hours will need an exception for the door bell.
+
+#### Idea: camera hardware and stream (2026-11-29)
+
+Not decided as a design; recorded from a discussion with the owner.
+
+- **Device:** a Raspberry Pi Zero 2 W with an older USB webcam, streaming to the tablet over
+  Wi-Fi. It is a separate Pi, not the home-automation Pi, so its setup does not go into
+  `RaspberryPI/Install.md`; where it is documented is to be decided when it is built.
+- **Stream:** MJPEG passed through as the camera sends it, served by `ustreamer` (or
+  `mjpg-streamer`), at 1280×720 and 10–15 fps. The Pi only forwards ready JPEG frames, so
+  the CPU is almost idle. The page shows it with a plain `<img src=".../stream">`: no WebRTC,
+  no HTTPS, latency of a few hundred ms. `ustreamer` also serves `/snapshot` for a still
+  picture at the ring. This answers the open question in
+  `tablet/doc/integration-design.md` ("a stream the tablet can show without WebRTC?").
+- **The limit is Wi-Fi, not CPU.** The Zero 2 W has 2.4 GHz 802.11n only, with a small
+  on-board antenna; expect 10–30 Mbit/s, less at the edge of the house. MJPEG 720p takes
+  about 4–8 Mbit/s at 10–15 fps and 10–20 Mbit/s at 30 fps. Every client gets its own copy
+  of the stream, so two viewers double it. H.264 (hardware encoder on the Zero) would need
+  5–10× less, but a browser needs WebRTC or HLS for it; keep that only as a fallback.
+- **Camera: HP Webcam HD 3300** (USB `03f0:e307`). Compared on the Mac on 2026-11-29 by its
+  UVC descriptors and a 720p snapshot:
+
+  | | HP Webcam HD 3300 | Creative Live! Cam Chat HD | Venus USB2.0 Camera |
+  |---|---|---|---|
+  | MJPEG | up to 1280×800, all modes at 30 fps | up to 1280×720 at 30 fps | none |
+  | Uncompressed (YUYV) | 720p at 10 fps | 720p at 10 fps | 640×480 at 30 fps |
+  | Picture (720p, evening room light) | sharper, less noise | noisy, about 1 fps | not tried |
+
+  Both the HP and the Creative: UVC 1.0, USB 2.0, 500 mA, fixed focus, auto exposure, auto
+  white balance, backlight compensation, power-line flicker filter, built-in microphone. The
+  Venus is ruled out: without MJPEG the Zero would have to encode, at a low resolution. The
+  Logitech C930e (MJPEG up to 1080p30) stays with the owner's Mac.
+- **Constraints:** no IR, so the entrance needs light at night; not weatherproof, so it sits
+  behind glass (lens against the glass, against reflections) or in a housing; a 5 V / 2.5 A
+  supply, as the camera is powered from the Pi; USB through an OTG adapter on the "USB" port.
+- **Audio** (door intercom) is not in the MJPEG stream and would need its own path.
+- **Check when built:** `v4l2-ctl --list-formats-ext` on the Zero, the Wi-Fi signal at the
+  door, and how the 2.4 GHz link copes with 720p at 15 fps.
 
 ## Implementation plan (2026-11-24)
 
