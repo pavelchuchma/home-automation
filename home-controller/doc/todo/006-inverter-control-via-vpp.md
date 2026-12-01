@@ -10,6 +10,14 @@ created: 2026-11-11
 
 # Drive the inverter's temporary battery modes through the VPP interface instead of EEPROM settings
 
+**Status (2026-12-01):** in progress, on the branch `sunCalculator`.
+
+- Done: steps 1 (night part of the experiment), 2, 3, 5 and 6, and the guards for deployments without
+  export. Force discharge through VPP has not run on the inverter yet.
+- Open: the day part of the experiment (needs PV), step 4 (negative buy price on mode 8), step 8 (high
+  tariff reserve on mode 7, added 2026-12-01) and step 7 (manual verification).
+- Details and dated notes are in "Current state" at the end.
+
 ## Summary
 
 `InverterManager` switches the inverter's behavior by rewriting stored settings: the work mode
@@ -55,6 +63,10 @@ today is most likely the export limit, which stays a stored setting (see Scope).
 | Export limit on negative sell price | `doPowerManagement` | 0x0042 | ★ | two per negative-sell window. The net sell price is negative whenever spot with VAT is below the sell fee (0.45 CZK/kWh), which is common on sunny days. Not measured; count the sign changes of `sell_price_net` in `home-inverter-manager`. |
 | PgridBias | `InverterHandler` | 0x008D | ★ | manual, rare |
 
+- 2026-12-01: the high tariff reserve row no longer holds. The reserve is in use at home and 0x0061 is
+  written four times a day since 2026-11-23 (two high tariff windows; measured in
+  `009-eeprom-write-guard.md`). It is the only regular inverter writer today, see step 8.
+
 ## Evidence from homeassistant-solax-modbus
 
 The integration drives Gen4 inverters through the same interface
@@ -98,6 +110,9 @@ modes 4, 7 and 8 ended on time.
   - 2026-11-13, decided by the owner: where the firmware has VPP, the turn-off through 0x001C is
     replaced in one go, with no option to switch back to it. Where it has no VPP, the turn-off stays,
     with fewer writes of 0x001C (see step 4).
+- **High tariff reserve → VPP mode 7** (Self-Consume – Charge Only), added 2026-12-01: outside the high
+  tariff hours the battery is held by mode 7 while the SoC is at or below `minimal.soc + reserve`, and
+  0x0061 stays at `minimal.soc` all day. See "High tariff reserve on mode 7" and step 8.
 
 The export during force discharge must not exceed `hardMaxExportPower`. Whether a VPP mode obeys
 `ExportControl_User_Limit` (0x0042) is not measured yet. If it does not, the manager limits the battery
@@ -133,6 +148,9 @@ for the rest of the duration, which at 5.9 kW and 180 s is up to about 0.3 kWh (
   in a loop of seconds, as the Home Assistant "Negative Injection Price" submode does. That belongs to the
   active management, not here, although this is probably the most frequent EEPROM writer today.
 - High tariff reserve, PgridBias: few writes.
+  - ❌ 2026-12-01, decided by the owner for the high tariff reserve: it moves to VPP mode 7 (step 8).
+    "Few writes" was true with the reserve at 0; with it in use 0x0061 is written four times a day.
+    PgridBias stays a stored setting.
 
 ## Design
 
@@ -258,6 +276,67 @@ is the failsafe: an app crash or a lost Modbus connection ends the mode within o
     restart as well, and the experiment test ends its own modes. Register 0x0100 now serves the status
     display only.
 
+### High tariff reserve on mode 7
+
+Added 2026-12-01. Not implemented; the numbers marked "proposed" are not decided.
+
+Today `applyMinBatterySoc` writes 0x0061 ★ at every edge of the high tariff times: `minimal.soc` in high
+tariff, `minimal.soc + reserve` outside it. The reserve is a cost optimization (keep the battery for the
+expensive hours), so it need not be exact and may be lost when the application is down (owner,
+2026-12-01). That makes it a fit for VPP mode 7, which runs like Self-Use but never discharges the
+battery: PV still charges it and the grid covers what PV does not (measured at night: battery 0 W, the
+house on the grid, ended by itself after the duration).
+
+Mode 7 is a ban on discharging, not a SoC floor, so the application watches the floor:
+
+- Every minute: the reserve wants the battery when the reserve is above 0, it is not high tariff and the
+  SoC is at or below the floor `minimal.soc + reserve`. Once held, it is kept until the SoC is 2 % above
+  the floor (proposed), the high tariff starts or the reserve is set to 0. Without the hysteresis the
+  mode would start and end around every 1 % step of the SoC.
+- While wanted, mode 7 is re-issued every minute with `DURATION_S`, as the other owners do. At a house
+  load of about 1 kW the SoC moves by a fraction of a percent per minute, so the one-minute check is
+  exact enough.
+- 0x0061 stays at `minimal.soc` in both tariffs: one write when this is deployed, then only when the
+  option changes.
+- Failsafe: when the application stops, the mode ends within `DURATION_S` and the battery discharges to
+  the stored `minimal.soc`. Only the reserve is lost.
+
+Code:
+
+- `SolaxInverterModbusClient.vppChargeOnly(int durationS)`: the three-register block `0007 <duration>
+  00A0` from 0x00A0 (FC 0x10), behind the firmware gate. The block builder is tested in
+  `SolaxVppBlockTest` against `0007 003C 00A0`, the block measured on the inverter.
+- `VppBatteryControl`: owner `RESERVE` and a hold method for mode 7. PV is not limited in mode 7, so it
+  counts as a mode that can export and is refused where export is not allowed.
+- Owner priority: `RESERVE` is the lowest. Any other owner takes the battery from it by sending its own
+  command, and the reserve is refused with "`<owner>` holds the battery" meanwhile. Step 4 needs an
+  order of owners anyway (negative price wins over force discharge), so it is built once for both.
+- `InverterManager`: a one-minute task with the decision in a pure static function, as
+  `shouldDischargeNow`. The path is chosen as for the negative price case: mode 7 where the firmware has
+  VPP and export is allowed; elsewhere `applyMinBatterySoc` writes 0x0061 at the tariff edges as today.
+- `getDesiredMinimalSoc()` stays the floor the manager wants (005 and the `desired_min_soc` metric use
+  it). On the mode 7 path the stored `min_soc` no longer follows it; `doc/metrics.md` and the dashboard
+  have to say so. `battery_owner` gets the value `RESERVE`.
+- Tests without hardware: the decision function (tariff, reserve 0, floor, hysteresis), the owner
+  priority, and the refusal where export is not allowed.
+
+To settle before or while implementing:
+
+- **Consumption of an inverter that does not sleep.** With the SoC at the stored min SoC and no PV the
+  inverter goes `Idle` today. In mode 7 it stays in `RemoteControl` and its own consumption comes from
+  the grid, up to 16 hours a day. Manual / Stop costs 71 W (005); mode 7 is not measured (experiment
+  row 11). If it is close to that, the fallback is a hybrid: mode 7 in the day window only and 0x0061
+  for the night, which is two stored writes a day instead of four.
+- **Mode 7 with PV running** is not measured: charging from the surplus, where the rest of the surplus
+  goes, and whether the export limit holds, also at 0 W during a negative sell price (experiment row 10).
+- **Taking the battery from a running mode 7:** whether a mode 8 command replaces it at once or mode 0
+  has to be sent first (experiment row 12).
+- **Export priority timer:** `applyBatteryMode` is skipped while an owner holds the battery, and the
+  reserve can hold it for hours. Mode 7 also charges the battery first, while FeedInPriority exports
+  first. The timer is off at home; decide which one wins before both are used together.
+- **RAM-only on trust**, see the open points: the reserve sends up to about 960 blocks a day, with the
+  same values.
+
 ### Metrics and status
 
 The mode the inverter itself reports (0x0100) is already there: `vpp_mode` in `home-inverter`, a
@@ -294,6 +373,9 @@ are in `doc/inverter/solax_vpp_protocol.md`, section "Verified on the home inver
 | 8 | Mode 4 through 0x00A0 | works |
 | 9 | For 005: register offsets of modes 5–7 | as in SolaX's tables (duration at 0xA1) |
 | 9 | For 005: a charge command while `Idle` | **open**, not needed for force discharge; `VPPExitIdleEn` (read 0x00B4 / write 0x00F4 ★) is disabled |
+| 10 | For step 8: mode 7 by day with PV: is the battery charged from the surplus, where does the rest go, does `ExportControl_User_Limit` hold, also at 0 W? | **open** (added 2026-12-01); needs PV |
+| 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid" |
+| 12 | For step 8 and step 4: a mode 8 command sent while mode 7 runs: replaced at once, or is mode 0 needed first? | **open** (added 2026-12-01) |
 
 The export limit row of step 6 says the manager need not limit the battery target itself; it does so
 anyway, as a second guard. Step 7 comes before the negative price case is implemented.
@@ -309,6 +391,9 @@ re-issued within 10 minutes and always ended with mode 0.
 
 - **RAM-only is taken on trust:** it comes from the Home Assistant documentation, SolaX's article does not
   mention EEPROM, and the device offers no way to check it.
+  - 2026-12-01: the reserve on mode 7 (step 8) raises the stake: up to about 960 blocks a day instead of
+    a few discharge slots. The re-issued blocks carry the same values, and ★ registers are written to
+    EEPROM on change, so even a wrong RAM claim would cost one change per start and end of a hold.
 - **Negative price completeness:** `IntervalPrice.price()` is spot with VAT plus `distributionFee`. Grid
   charging during negative prices is only a gain if every per-kWh charge is in `distributionFee`. Check
   the configured fee against an invoice before enabling mode 8 charging; the current turn-off relies on
@@ -393,6 +478,19 @@ re-issued within 10 minutes and always ended with mode 0.
      15-minute features, status and metrics, log lines, tests. Referenced from `CLAUDE.md`. The
      negative price case is described as it is today; the page needs an update with step 4.
 7. Manual verification by the owner on the real inverter.
+8. ⬜ High tariff reserve on VPP mode 7 instead of the 0x0061 writes (added 2026-12-01, design in "High
+   tariff reserve on mode 7"). Not started.
+   - ⬜ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
+     shares a PV day with step 7 of the experiment. Row 11 decides between mode 7 all day and the
+     hybrid (mode 7 by day, 0x0061 at night).
+   - ⬜ Client: `vppChargeOnly` with the block layout test.
+   - ⬜ `VppBatteryControl`: owner `RESERVE`, the mode 7 hold, the order of owners (shared with step 4).
+   - ⬜ `InverterManager`: the one-minute decision with hysteresis; 0x0061 kept at `minimal.soc` on the
+     mode 7 path and written at the tariff edges elsewhere (no VPP, or no export).
+   - ⬜ Tests without hardware, including the deployment without export.
+   - ⬜ `battery_owner = RESERVE` in the metrics, the dashboard and the dialog; `doc/inverter.md` and
+     `doc/metrics.md`.
+   - Step 7 (manual verification) covers this step too.
 
 ## Current state (2026-11-12)
 
@@ -434,6 +532,9 @@ Next:
 - 2026-11-13: step 6 done (`doc/inverter.md`); the work and manual mode getters no longer throw on
   an unknown code; 005 has the two findings of the experiment. Left: the day part of the experiment
   (step 7 there), then step 4, and step 7 of this plan.
+- 2026-12-01: scope extended by the owner with step 8, the high tariff reserve on VPP mode 7. The
+  reserve is in use at home now and writes 0x0061 four times a day (009). Nothing is implemented yet;
+  three rows (10–12) are added to the experiment.
 
 Loose ends:
 

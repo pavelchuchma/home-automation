@@ -97,6 +97,8 @@ What the numbers say:
   before. 4 a day is ~1460 a year and ~29 000 in 20 years on one ★ register — above the pessimistic
   10 000-cycle budget in `005-battery-grid-charge-planner.md` ("EEPROM budget", 1.4 a day), below the
   100 000 one. Worth a look on its own, independent of the guard.
+  - 2026-12-01: picked up as step 8 of `006-inverter-control-via-vpp.md`: the reserve is to be held by
+    VPP mode 7, with 0x0061 left at `minimal.soc`.
 - **Inverter on/off: `setInverterOn(true)` was written on 11-25 and 11-26 at 16:15** at a positive price
   because the inverter was in `Waiting` — on its own, the application had not turned it off. One cycle
   each, harmless, but it confirms that `Waiting` is not only the state of a switched-off inverter (see
