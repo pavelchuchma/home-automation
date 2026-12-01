@@ -217,6 +217,46 @@ The inverter's EEPROM endurance is not published. Typical figures give, for 20 y
 4000 writes per register in 20 years. Today's baseline is near zero: the existing code writes only on
 change and the high tariff reserve is 0.
 
+## UI mockup
+
+Added 2026-12-01. `005-mockup/index.html` is an interactive mockup of the Settings tab of the inverter
+dialog; open it in a browser straight from the repository. It loads the real `settingsSheet.css`,
+`settingsSheet.js` and `inverterItem.js` from `app/src/main/resources/servlet/content`, so it follows the
+dialog as it changes; only `005-mockup/mockup.js` is new (simulated prices and inverter state, the chart,
+a simplified planner). The panel in the top left corner sets the simulated time, SoC, whether tomorrow's
+prices are published and whether export is allowed; `?fc=1&now=20:10&soc=35&published=0` presets them.
+
+What it shows, as agreed with the owner:
+
+- **A price chart replaces the 24-hour timeline.** Same chart as in the floor heating dialog (current
+  hour to the end of the target day). Three lanes under the plot share its time axis: high tariff,
+  feed-in priority (pale while its timer is off, missing without export) and the battery plan (charge,
+  idle, battery supplies the house). Charge and discharge slots are also filled under the price line.
+- **The "Force charge" group** sits between "High tariff" and "Feed-in priority timer". Its switch is in
+  the group header and hides the fields, as in the other groups; the dialog keeps Save / Cancel, so the
+  plan is sent on Save. While the form differs from the saved state the plan is drawn pale and dashed.
+- Fields: target SoC (5 % steps), target time (15 min steps), then three tiles: charging time, kWh with
+  the SoC change, estimated cost. **No list of the plan blocks and no warning text** under the tiles;
+  this replaces the summary line proposed in "REST and UI" above.
+- Without published prices up to the target time the switch is disabled and the group hint says so.
+- The charge slots are the cheapest single slots, as in step 1 of the planner above.
+
+Proposed in the mockup and not decided yet:
+
+- **No high tariff reserve inside the window.** With `getDesiredMinimalSoc()` as the floor the battery
+  stopped supplying the house at the end of the high tariff although the evening prices were still far
+  above the charge price. The mockup uses the bare minimal SoC inside the window, because the battery is
+  recharged by the target time anyway.
+- **VPP instead of stored settings** for the slot states: `DISCHARGE` is the stored SelfUse with no mode
+  running, `HOLD` is mode 7, `CHARGE` is mode 8 with a negative battery power. No EEPROM write, no wake
+  lead, and the 180 s duration as failsafe. Open before it can be relied on: a command sent while the
+  inverter is `Idle` (SoC below the stored min SoC, the usual state when a charge is wanted), mode 7 by
+  day, charging at 4.8 kW and at SoC 100 %; the client sends only modes 8 and 0 today.
+- **The projected SoC line is an estimate** from three constants (10 kWh, 4.8 kW charge, 0.4 kW house
+  load) with no PV. The weather forecast is not used; it is not ready. The plan is recomputed from the
+  real SoC at every slot, so a wrong estimate changes the cost, not whether the target is reached. Ideas:
+  draw the line only for the idle and charge slots, and take the house load from the last hour.
+
 ## Worked example
 
 Activated at 20:00, SoC 30 %, target 80 % at 6:00, cheapest slots around 2:00:
