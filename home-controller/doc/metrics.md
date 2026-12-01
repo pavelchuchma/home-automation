@@ -5,7 +5,7 @@ water, mower) to the InfluxDB 2 instance of the Grafana stack
 (`~/work/HomeAutomation/grafana/`) once a minute. Grafana dashboards live in `grafana/` in
 this repo (`home-energy`, `home-climate`, `home-water`, `home-mower`; see
 `grafana/README.md` for the export/push workflow). Design notes and the reasoning behind what is and is not recorded are in
-`doc/todo/003-influxdb-metrics-grafana.md`.
+`doc/todo/_003-influxdb-metrics-grafana.md`.
 
 **Not recorded, on purpose:** motion and magnetic sensors, lights, louvers, air valves,
 garage door, PIC node health, the inverter export limit (a constant). See the scope section of todo 003 before adding anything.

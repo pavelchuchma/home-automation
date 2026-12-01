@@ -3,7 +3,7 @@
 How the floor heating relays are driven from heating ranges, how the morning
 pre-heating is planned from spot prices, where the state lives and how to read
 the floor heating lines in the app log. Design and reasoning in
-`doc/todo/004-floor-heating-planner.md`.
+`doc/todo/_004-floor-heating-planner.md`.
 
 ## Hardware chain
 

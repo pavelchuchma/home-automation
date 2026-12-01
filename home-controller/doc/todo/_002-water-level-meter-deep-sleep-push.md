@@ -120,7 +120,7 @@ issue.
 - Side benefit: removes the failure mode seen on 2026-08-19, where the sensor
   was unreachable for hours (`Water tank status FAIL`, `validSamples=0`) —
   with push + age-based staleness the server no longer depends on the sensor
-  being reachable on demand (see [001](001-boiler-turnon-no-retry.md) for the
+  being reachable on demand (see [001](_001-boiler-turnon-no-retry.md) for the
   wider network-outage context of that day).
 - The interactive status page at `http://<sensor-host>/` goes away; the
   current level is still visible in the home-controller UI (pump widget).

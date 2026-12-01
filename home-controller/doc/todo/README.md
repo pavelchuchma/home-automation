@@ -9,6 +9,10 @@ Each issue is one Markdown file.
 `NNN` is a zero-padded sequence number; take the next free one. The number
 never changes, even if the title is later reworded.
 
+A closed issue (`status: done` or `wontfix`) gets a `_` prefix, e.g.
+`_001-boiler-turnon-no-retry.md`, so it sorts after the open ones. Rename it
+with `git mv` when closing it and update every reference to the old name.
+
 ## File structure
 
 Each issue file starts with a YAML frontmatter block:
@@ -41,4 +45,5 @@ followed by these sections (omit those that do not apply):
 - English only (same as the rest of the repo).
 - No local secrets or private LAN IPs — use placeholders like
   `<boiler-ip>`, `192.168.x.x` (see repository hygiene in `CLAUDE.md`).
-- Closed issues stay in this folder with `status: done`; do not delete them.
+- Closed issues stay in this folder with `status: done` and the `_` prefix;
+  do not delete them.

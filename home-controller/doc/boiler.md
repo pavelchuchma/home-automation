@@ -2,7 +2,7 @@
 
 How the boiler is driven from the controller, how the Modbus gateway behaves,
 and how to read the boiler lines in the app log. Companion to
-`doc/todo/001-boiler-turnon-no-retry.md`, which tracks the reliability
+`doc/todo/_001-boiler-turnon-no-retry.md`, which tracks the reliability
 work.
 
 ## Hardware chain

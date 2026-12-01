@@ -58,7 +58,7 @@ Other notable directories:
   (off unless `influx.url` is set), the reporter and the two-rate `AbstractStateMonitor`,
   the measurement reference, and the list of things deliberately not recorded (sensors,
   lights, louvers, valves, garage). Design and reasoning in
-  `doc/todo/003-influxdb-metrics-grafana.md`.
+  `doc/todo/_003-influxdb-metrics-grafana.md`.
 - `doc/boiler.md` — the boiler heat pump: the ESP32 Modbus gateway (every
   write is a self-verifying key sequence, so repeating a rejected write is
   safe), the controller classes and `boiler.*` options, the write retry, and
@@ -68,7 +68,7 @@ Other notable directories:
   heating ranges (planned / manual), the morning pre-heating planner (cheapest
   15-minute slots before a target time with a later-is-better bonus), the
   `floorHeater.*` keys in `cfg/app-state.properties`, the REST handler, the
-  dialog and the INFO log lines. Design in `doc/todo/004-floor-heating-planner.md`.
+  dialog and the INFO log lines. Design in `doc/todo/_004-floor-heating-planner.md`.
 - `doc/nodes.md` — the PIC nodes on the CAN bus: firmware in `pic/node` at the
   repo root (node ID is compiled in), node 1 as the USB/CAN bridge, the UART
   framing and CAN mapping, the reboot/initialization lifecycle, connector pin

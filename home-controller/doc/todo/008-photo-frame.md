@@ -2,7 +2,7 @@
 id: 008
 title: Photo frame mode on the wall tablet
 type: enhancement
-status: open
+status: in-progress
 priority: medium
 component: app
 created: 2026-11-22
@@ -74,6 +74,8 @@ tests); committed ("Wait for FreeKiosk in front after a wake"), not deployed.
 another app in front, off the charger, the quiet hours (see step 7).
 2026-11-29: idea for the door camera hardware recorded (Raspberry Pi Zero 2 W with the HP
 Webcam HD 3300, MJPEG over Wi-Fi); see "Room for the door camera". Not part of this issue.
+2026-12-01: status set to `in-progress` (was still `open`). Steps 1–8 are implemented and
+deployed; the issue stays open for further extensions and tuning by the owner.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
