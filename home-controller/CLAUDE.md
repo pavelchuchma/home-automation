@@ -225,6 +225,13 @@ VPP mode:
   `192.168.x.x`/`<local-ip>`). Real host IPs and secrets belong in local,
   git-ignored config — never in git history.
 
+## Commit messages
+
+A commit that belongs to an issue in `doc/todo/` starts with the prefix `todo-NNN: `, where
+`NNN` is the issue number as in its file name, e.g.
+`todo-008: Wait for FreeKiosk in front after a wake`. This replaces the `(todo 008)` suffix
+used in older commits. A commit that belongs to no issue has no prefix.
+
 ## Installation steps on the Pi
 
 Every installation or configuration step done on the Raspberry Pi (`apt install`, mounts,
