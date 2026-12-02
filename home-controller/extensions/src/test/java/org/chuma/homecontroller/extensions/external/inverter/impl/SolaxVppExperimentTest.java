@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -64,9 +65,19 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
     private static final int SELF_CONSUMPTION_MAX_PV_W = 50;
     private static final int SELF_CONSUMPTION_MIN_SOC_MARGIN = 2;
     /**
-     * Edges of inverter.manager.high.tariff.times, where the application writes SelfUse_Discharge_MinSoC.
+     * Edges of inverter.manager.high.tariff.times on the Pi, where the application writes SelfUse_Discharge_MinSoC
+     * (measured in doc/todo/009-eeprom-write-guard.md).
      */
-    private static final LocalTime[] TARIFF_EDGES = {LocalTime.of(7, 0), LocalTime.of(22, 1)};
+    private static final LocalTime[] TARIFF_EDGES = {LocalTime.of(7, 0), LocalTime.of(11, 0), LocalTime.of(17, 0),
+            LocalTime.of(21, 0)};
+
+    private static final int WAKE_FLAG_ONLY_S = 30;
+    private static final int WAKE_MAX_S = 600;
+    private static final int WAKE_REISSUE_S = 60;
+    private static final int WAKE_DURATION_S = 180;
+    private static final int WAKE_HOLD_S = 60;
+    private static final int VPP_EXIT_IDLE_READ = 0x00B4;
+    private static final int VPP_EXIT_IDLE_WRITE = 0x00F4;
 
     private static final int VPP_BLOCK_ADDRESS = 0x00A0;
     private static final int NEXT_MOTION_EXIT = 0x00A0;
@@ -327,6 +338,96 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
     }
 
     /**
+     * Step 9, for todo 005: does a VPP charge command wake an Idle inverter with VPPExitIdleEn enabled? WRITES
+     * VPPExitIdleEn = 1 (0x00F4, stored in EEPROM), then sends mode 8 charging {@link #BATTERY_W} W, re-issued
+     * every minute with a short duration as the application would, for up to {@link #WAKE_MAX_S} s. Once the
+     * battery charges, it is held for {@link #WAKE_HOLD_S} s and ended with mode 0. The flag stays enabled when
+     * the inverter woke and is written back when it did not.
+     */
+    public void testStep9WakeFromIdleWithExitIdleEn() {
+        InverterState before = inverter.getState();
+        int pvW = before.getPv1Power() + before.getPv2Power();
+        if (before.getMode() != InverterState.Mode.Idle) {
+            fail("Run mode is " + before.getMode() + ", not Idle");
+        }
+        if (pvW > SELF_CONSUMPTION_MAX_PV_W) {
+            fail("PV produces " + pvW + " W, run the test at night");
+        }
+        if (before.getVppMode() != 0) {
+            fail("VPP mode " + before.getVppMode() + " runs, the application holds the battery");
+        }
+        failOnTariffEdge(WAKE_FLAG_ONLY_S + WAKE_MAX_S + WAKE_HOLD_S + 120);
+        int[] flag = read(false, VPP_EXIT_IDLE_READ, VPP_EXIT_IDLE_READ);
+        if (flag == null) {
+            fail("VPPExitIdleEn is not readable");
+        }
+        int flagBefore = flag[0];
+
+        boolean[] woke = {false};
+        try {
+            run(() -> {
+                if (flagBefore == 1) {
+                    log.info("VPPExitIdleEn is enabled already");
+                } else {
+                    writeExitIdleEn(1);
+                    Sample sample = observe(WAKE_FLAG_ONLY_S, 5);
+                    log.info("{} with the flag alone the run mode is {}", elapsed(), sample != null ? sample.runMode : "unknown");
+                }
+
+                long firstCommandMs = System.currentTimeMillis();
+                int[] chargingSamples = {0};
+                Sample charging = null;
+                for (int waitedS = 0; waitedS < WAKE_MAX_S && charging == null; waitedS += WAKE_REISSUE_S) {
+                    startPvBattery(PV_NO_LIMIT_W, -BATTERY_W, WAKE_DURATION_S);
+                    charging = observeUntil(WAKE_REISSUE_S, 5, sample -> {
+                        chargingSamples[0] = sample.batteryW >= BATTERY_W / 2 ? chargingSamples[0] + 1 : 0;
+                        return chargingSamples[0] >= 2;
+                    });
+                }
+                long waitedS = (System.currentTimeMillis() - firstCommandMs) / 1000;
+                if (charging == null) {
+                    log.warn("RESULT: the inverter did NOT wake from Idle in {} s with VPPExitIdleEn enabled", waitedS);
+                    return;
+                }
+                woke[0] = true;
+                log.info("RESULT: the inverter WOKE from Idle and charges {} W, {} s after the first command", charging.batteryW, waitedS);
+                observe(WAKE_HOLD_S, 5);
+            });
+        } finally {
+            if (woke[0]) {
+                log.info("VPPExitIdleEn stays enabled");
+            } else if (flagBefore != 1) {
+                writeExitIdleEn(flagBefore);
+            }
+        }
+    }
+
+    private void writeExitIdleEn(int value) {
+        log.info("{} WRITE VPPExitIdleEn = {}", elapsed(), value);
+        try {
+            noRangesClient().writeSingleRegisterValue(VPP_EXIT_IDLE_WRITE, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        Utils.sleep(2000);
+        int[] now = read(false, VPP_EXIT_IDLE_READ, VPP_EXIT_IDLE_READ);
+        if (now == null || now[0] != value) {
+            throw new IllegalStateException("VPPExitIdleEn reads " + hex(now) + " after writing " + value);
+        }
+        log.info("{} VPPExitIdleEn reads {}", elapsed(), now[0]);
+    }
+
+    private void failOnTariffEdge(int totalS) {
+        LocalTime now = LocalTime.now();
+        for (LocalTime edge : TARIFF_EDGES) {
+            long untilEdgeS = Duration.between(now, edge).getSeconds();
+            if (untilEdgeS >= 0 && untilEdgeS < totalS) {
+                fail("The test would run over the tariff edge " + edge + "; start it after it");
+            }
+        }
+    }
+
+    /**
      * Step 11, for step 8: the inverter's own consumption while held in mode 7 at night without PV. Logs a
      * baseline in the stored mode, then holds mode 7 for {@link #SELF_CONSUMPTION_HOLD_MINUTES} minutes,
      * re-issued every minute as the application would. Only samples taken while mode 7 runs count; the test
@@ -348,14 +449,7 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
         if (before.getVppMode() != 0) {
             fail("VPP mode " + before.getVppMode() + " runs, the application holds the battery");
         }
-        int totalS = SELF_CONSUMPTION_BASELINE_S + SELF_CONSUMPTION_SETTLE_S + SELF_CONSUMPTION_HOLD_MINUTES * 60 + 120;
-        LocalTime now = LocalTime.now();
-        for (LocalTime edge : TARIFF_EDGES) {
-            long untilEdgeS = Duration.between(now, edge).getSeconds();
-            if (untilEdgeS >= 0 && untilEdgeS < totalS) {
-                fail("The test would run over the tariff edge " + edge + "; start it after it");
-            }
-        }
+        failOnTariffEdge(SELF_CONSUMPTION_BASELINE_S + SELF_CONSUMPTION_SETTLE_S + SELF_CONSUMPTION_HOLD_MINUTES * 60 + 120);
 
         run(() -> {
             Mean baseline = observeMean(SELF_CONSUMPTION_BASELINE_S, 10);
@@ -569,20 +663,34 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
     }
 
     private Sample observe(int seconds, int intervalS, Consumer<Sample> onSample) {
-        Sample last = null;
+        Sample[] last = {null};
+        observeUntil(seconds, intervalS, sample -> {
+            last[0] = sample;
+            onSample.accept(sample);
+            return false;
+        });
+        return last[0];
+    }
+
+    /**
+     * Observes until {@code stop} holds for a sample, which is returned; null when the time ran out first.
+     */
+    private Sample observeUntil(int seconds, int intervalS, Predicate<Sample> stop) {
         long end = System.currentTimeMillis() + seconds * 1000L;
         while (System.currentTimeMillis() < end) {
             try {
-                last = sample();
-                log.info("{} {}", elapsed(), last);
-                trackVppMode(last);
-                onSample.accept(last);
+                Sample sample = sample();
+                log.info("{} {}", elapsed(), sample);
+                trackVppMode(sample);
+                if (stop.test(sample)) {
+                    return sample;
+                }
             } catch (RuntimeException e) {
                 log.warn("{} sample failed: {}", elapsed(), e.toString());
             }
             Utils.sleep(intervalS * 1000L);
         }
-        return last;
+        return null;
     }
 
     private void trackVppMode(Sample sample) {

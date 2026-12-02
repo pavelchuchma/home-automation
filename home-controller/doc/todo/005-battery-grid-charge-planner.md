@@ -68,6 +68,9 @@ two things that this design does not cover yet:
   Whether a VPP command sent while the inverter is `Idle` wakes it, with the flag enabled or not, is not
   measured. Until it is, the wake lead above (ManualMode=ForceCharge + SolarChargerUseMode=Manual, or a
   lowered min SoC) is the only measured way out of `Idle`.
+  - 2026-12-02: measured with the flag enabled (written once, stays 1): a mode 8 charge command
+    re-issued every minute wakes the inverter and it charges 329 s after the first command, the same
+    lead as the stored path but without its two 0x001F writes per block. See 006, experiment row 9.
 - **VPP modes 5–7 take three registers,** as in SolaX's tables: mode number at 0xA0, `ExecDuration` at
   0xA1, `NextMotion` at 0xA2. SolaX's own examples write the duration to 0xA3 and the next motion to 0xA4,
   which are the mode 4 offsets, and are wrong: mode 7 with 60 s at 0xA1 ended after about 75 s. Mode 7

@@ -18,6 +18,8 @@ created: 2026-11-11
   tariff reserve on mode 7, added 2026-12-01) and step 7 (manual verification).
 - 2026-12-02: `testStep11ChargeOnlySelfConsumption` for experiment row 11 is written; its first run
   was refused by its own start checks (inverter `Idle`), nothing was written. Row 11 is still open.
+- 2026-12-02: experiment row 9 done: with `VPPExitIdleEn` enabled (now stored as 1), a mode 8 charge
+  command wakes an `Idle` inverter; charging starts 329 s after the first command.
 - Details and dated notes are in "Current state" at the end.
 
 ## Summary
@@ -378,7 +380,7 @@ the real address and puts the invalid one back afterwards; it is not a typo to f
 | 7 | Mode 8 with `PvWTarget = 0` by day: PV off, battery charging from the grid, how fast PV goes down and comes back, what happens at SoC 100 % | **open**; needs PV |
 | 8 | Mode 4 through 0x00A0 | works |
 | 9 | For 005: register offsets of modes 5–7 | as in SolaX's tables (duration at 0xA1) |
-| 9 | For 005: a charge command while `Idle` | **open**, not needed for force discharge; `VPPExitIdleEn` (read 0x00B4 / write 0x00F4 ★) is disabled |
+| 9 | For 005: a charge command while `Idle` | **wakes it** with `VPPExitIdleEn` enabled (2026-12-02, `testStep9WakeFromIdleWithExitIdleEn`): `Idle` → `Waiting` 16 s → `Checking` 28 s (0x0100 = 8 already) → `RemoteControl` and charging 2 kW 329 s after the first command, re-issued every minute with 180 s. As long as the stored path (330 s). `VPPExitIdleEn` alone did not wake it in 30 s. Whether a command wakes it with the flag disabled is not measured |
 | 10 | For step 8: mode 7 by day with PV: is the battery charged from the surplus, where does the rest go, does `ExportControl_User_Limit` hold, also at 0 W? | **open** (added 2026-12-01); needs PV |
 | 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid". 2026-12-02: `testStep11ChargeOnlySelfConsumption` written (3 min baseline, then mode 7 for 15 min re-issued every minute with 180 s, only samples with 0x0100 = 7 and run mode `RemoteControl` count, `RESULT:` = −(AC + battery)). The run at 21:17 was refused: `Idle`, SoC 26 % below the stored min SoC 50 %. Seen meanwhile: in `Idle` the inverter reports AC 0 W and battery 0 W, so its consumption there shows only in the grid meter. Needs an evening in `Normal` with the SoC above min SoC, outside a tariff edge |
 | 12 | For step 8 and step 4: a mode 8 command sent while mode 7 runs: replaced at once, or is mode 0 needed first? | **open** (added 2026-12-01) |
@@ -405,7 +407,12 @@ re-issued within 10 minutes and always ended with mode 0.
   the configured fee against an invoice before enabling mode 8 charging; the current turn-off relies on
   the same assumption.
 - **Import limit:** mode 8 charging adds ~4.8 kW to the house load; check against the main breaker.
-- **Start from `Idle`:** decided not to wake the inverter, and not measured. The inverter sleeps only
+- **Start from `Idle`:** decided not to wake the inverter.
+  - 2026-12-02: measured (experiment row 9). With `VPPExitIdleEn` enabled a mode 8 charge command wakes
+    the inverter and charges after 329 s, with no stored write per block. The flag was written once
+    (0x00F4 ★) and stays enabled. The refusal of an `Idle` inverter in `VppBatteryControl` is unchanged;
+    waking is a decision for 005 / the owner.
+  - Original note: The inverter sleeps only
   when the SoC is below the stored min SoC, and force discharge wants the SoC above
   `forceDischargeMinimalSoc`, so both hold only with the stored min SoC above that floor: a min SoC set
   to 100 % by hand, or the `HOLD` state of 005, which is planned for cheap hours. Force discharge is
@@ -543,6 +550,11 @@ Next:
 - 2026-12-01: scope extended by the owner with step 8, the high tariff reserve on VPP mode 7. The
   reserve is in use at home now and writes 0x0061 four times a day (009). Nothing is implemented yet;
   three rows (10–12) are added to the experiment.
+- 2026-12-02 21:52–22:00: experiment row 9 run with `testStep9WakeFromIdleWithExitIdleEn`. Wrote
+  `VPPExitIdleEn = 1` (read back 1), then mode 8 charging 2 kW every minute: the inverter woke and
+  charged after 329 s, held ~70 s, mode 0, back in `Normal` with the battery at 0 W. SoC 26 → 27 %,
+  ~0.04 kWh from the grid. The flag stays enabled. `TARIFF_EDGES` in the test now holds the Pi's edges
+  (07:00, 11:00, 17:00, 21:00 from 009) instead of the local `7:00-22:01`.
 - 2026-12-02: the test for experiment row 11 is written and compiles. Its start checks refused the
   first run (inverter `Idle` at SoC 26 %, stored min SoC 50 %, which is not the `minimal.soc` of the
   local configuration). The running application cannot disturb it unnoticed: with force discharge off

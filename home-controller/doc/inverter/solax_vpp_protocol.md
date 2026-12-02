@@ -260,7 +260,13 @@ Findings:
   75 s. An earlier run with 120 s proved nothing, because the mode 4 command before it had left 120 at
   0xA3.
 - `VPPExitIdleEn` (holding 0x00B4) reads 0 (disabled).
+  - 2026-12-02: written to 1 through 0x00F4 ★ and left enabled.
+- **A VPP command wakes an `Idle` inverter with `VPPExitIdleEn` enabled** (2026-12-02, SoC 26 % below the
+  stored min SoC 50 %, no PV). Mode 8 charging 2 kW, 180 s, re-issued every 60 s: `Idle` → `Waiting`
+  after 16 s → `Checking` after 28 s, with 0x0100 already 8 → `RemoteControl` and the battery at
+  +2 kW after 329 s. The flag alone did not wake it in 30 s. Mode 0 then took it to `Normal` with the
+  battery at 0 W. With the flag disabled it is not measured.
 
 Not tested yet: mode 8 with PV running (`PvWTarget = 0`, PV not limited by a high target, the time PV
 takes to go down and to come back), whether the export limit also holds with PV running and at 0 W,
-charging at SoC 100 %, and a command sent while the inverter is `Idle`.
+charging at SoC 100 %, and a command sent to an `Idle` inverter with `VPPExitIdleEn` disabled.
