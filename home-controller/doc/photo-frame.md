@@ -58,6 +58,9 @@ Options in `cfg/app.properties` (defaults in `default-app.properties`):
 | `tablet.api.key` | `X-Api-Key`, empty while FreeKiosk has none |
 | `tablet.page.url` | the page the tablet shows (`http://<pi-ip>/tablet`), loaded after a wake when another one is shown; empty = not checked |
 
+The two tablet URLs must be http(s) URLs with a host. A malformed one is rejected when the option
+is saved; found at start-up, it is logged at ERROR and the screen control stays off.
+
 The folder config file has one absolute path per line; `!` in front excludes a folder,
 the longest matching path wins, `#` starts a comment, a folder that matches no line is
 not shown. Example in `Install.md` §16.
@@ -167,6 +170,10 @@ by the minute tick), or `POST /rest/photoframe/touch` from the page.
   wakes it.
 - Every call is repeated for up to 60 s while the tablet does not answer: a tablet asleep
   for hours ignores requests for most of a minute.
+- A screen turned on by hand in the quiet hours (power button) is not woken, so nothing would
+  clear "turned off by me" and it would stay on. A sign of life from the tablet's address in
+  the quiet hours, while that is set, therefore reads `/api/status` once: with the screen on the
+  flag is cleared and the 10 minutes apply again.
 
 **Parked mode**, no call to the tablet at all, entered when:
 
@@ -222,11 +229,13 @@ Tablet screen off after 10 min without presence
 Tablet screen on (presence)[, page loaded]
 Tablet screen found off at the first presence after start-up, waking it
 Tablet screen found off, it will be woken on presence
+Tablet screen turned on by hand in the quiet hours, off again after 10 min without presence
 Tablet screen control parked until the tablet page shows a sign of life: <reason>
 Tablet screen control resumed: sign of life of the tablet page
 ```
 
-`Tablet screen control off: tablet.api.url not set` means the option is empty. A first
+`Tablet screen control off: tablet.api.url not set` means the option is empty;
+`Tablet screen control off: <option>: Invalid URL …` (ERROR) a malformed tablet URL. A first
 failed attempt is DEBUG only; the second one parks with the reason. The PIR edges show up as
 `NodeListener … action:` DEBUG lines (`Schodiste` for `pirSch`), which helps to tell a
 missing presence from a failed wake.

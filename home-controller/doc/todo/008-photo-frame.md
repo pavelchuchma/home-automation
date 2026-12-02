@@ -76,6 +76,11 @@ another app in front, off the charger, the quiet hours (see step 7).
 Webcam HD 3300, MJPEG over Wi-Fi); see "Room for the door camera". Not part of this issue.
 2026-12-01: status set to `in-progress` (was still `open`). Steps 1–8 are implemented and
 deployed; the issue stays open for further extensions and tuning by the owner.
+2026-12-02: code review of the whole work, findings in `010-photo-frame-review-findings.md`. Two
+are fixed and committed (`4a25d7b`, `8634477`), not deployed: a screen turned on by hand in the quiet hours is turned
+off again after the delay, and a malformed `tablet.api.url` / `tablet.page.url` no longer stops the
+start-up and is rejected when saved (details under "Screen control" in "Implementation plan"). The
+other findings are open there.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -933,6 +938,21 @@ deviations:
   not executed, JSON body, 200 / 503, no retry on an HTTP error, unreachable). The client read
   the real tablet once, read-only: `Status[plugged=true, screenOn=false, currentUrl=…/tablet]`,
   in front `false` (screen off).
+
+2026-12-02, after the code review (`010-photo-frame-review-findings.md`, findings 1 and 2), not
+deployed, not tried on the tablet:
+
+- Gap in the rules above: a screen turned off by the controller and turned on by hand in the quiet
+  hours kept "turned off by me" (no wake clears it there), so it was never turned off again and
+  stayed on until the first presence after 06:00. Now a sign of life from the tablet's address in
+  the quiet hours, while the flag is set, reads `/api/status` once: screen on → the flag is cleared
+  and the 10 minutes apply; screen off → nothing; off the charger → parked. 3 more tests (28 in
+  `TabletScreenControllerTest`).
+- `tablet.api.url` and `tablet.page.url` must be http(s) URLs with a host
+  (`FreeKioskClient.parseUrl`). A malformed one at start-up logs an ERROR and leaves the screen
+  control off; before, `URI.create` threw inside `configure()` and the application did not start.
+  `UrlOptionValidator` rejects such a value when the option is saved. 2 more tests (14 in
+  `FreeKioskClientTest`).
 
 ### Order of work
 
