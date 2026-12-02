@@ -150,13 +150,40 @@ public class TabletScreenController {
     }
 
     void handlePageSignal(String remoteAddress) {
-        if (parked && tabletAddresses.contains(remoteAddress)) {
+        boolean fromTablet = tabletAddresses.contains(remoteAddress);
+        if (parked && fromTablet) {
             parked = false;
             failures = 0;
             log.info("Tablet screen control resumed: sign of life of the tablet page");
         }
         lastPresence = clock.instant();
+        if (fromTablet && !parked && isOffByMe() && isQuietHours(LocalTime.now(clock))) {
+            releaseScreenTurnedOnByHand();
+            return;
+        }
         handlePresence();
+    }
+
+    /**
+     * Somebody turned the screen on by hand in the quiet hours. No wake clears "turned off by me" then, so it is
+     * cleared here; otherwise the screen would stay on until the morning.
+     */
+    private void releaseScreenTurnedOnByHand() {
+        try {
+            Status status = api.status();
+            if (!status.plugged()) {
+                park("off the charger in the quiet hours");
+                return;
+            }
+            failures = 0;
+            if (status.screenOn()) {
+                setOffByMe(false);
+                log.info("Tablet screen turned on by hand in the quiet hours, off again after {} min without presence",
+                        config.offDelay().toMinutes());
+            }
+        } catch (TabletApiException e) {
+            failed("status check", e);
+        }
     }
 
     void handlePresence() {

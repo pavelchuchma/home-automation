@@ -432,6 +432,57 @@ public class TabletScreenControllerTest {
     }
 
     @Test
+    public void testScreenTurnedOnByHandInQuietHoursGoesOffAgain() {
+        clock.set(LocalDateTime.parse("2026-11-26T00:40:00"));
+        controller = newController();
+        turnedOffByController();
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+        tablet.screenOn = true;
+
+        controller.handlePageSignal("192.0.2.99");
+        Assert.assertEquals("another device changes nothing", List.of(), tablet.calls);
+        Assert.assertTrue(controller.isOffByMe());
+
+        controller.handlePageSignal(TABLET_IP);
+        Assert.assertEquals("read only, no wake", List.of("status"), tablet.calls);
+        Assert.assertFalse(controller.isOffByMe());
+        tablet.calls.clear();
+        minutesWithoutPresence(9);
+        Assert.assertEquals(List.of(), tablet.calls);
+        minutesWithoutPresence(1);
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+        Assert.assertTrue(controller.isOffByMe());
+    }
+
+    @Test
+    public void testPageSignalInQuietHoursWithScreenOffKeepsItTurnedOffByController() {
+        clock.set(LocalDateTime.parse("2026-11-26T00:40:00"));
+        controller = newController();
+        turnedOffByController();
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+
+        controller.handlePageSignal(TABLET_IP);
+        Assert.assertEquals(List.of("status"), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+        Assert.assertTrue("still woken after the quiet hours", controller.isOffByMe());
+    }
+
+    @Test
+    public void testOffChargerInQuietHoursParks() {
+        clock.set(LocalDateTime.parse("2026-11-26T00:40:00"));
+        controller = newController();
+        turnedOffByController();
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+        tablet.screenOn = true;
+        tablet.plugged = false;
+
+        controller.handlePageSignal(TABLET_IP);
+        Assert.assertTrue(controller.isParked());
+        Assert.assertFalse(controller.isOffByMe());
+    }
+
+    @Test
     public void testScreenOffSurvivesRestart() {
         turnedOffByController();
         controller = newController();
