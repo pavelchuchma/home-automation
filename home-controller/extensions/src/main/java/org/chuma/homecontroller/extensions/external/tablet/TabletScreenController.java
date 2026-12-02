@@ -211,6 +211,7 @@ public class TabletScreenController {
             }
             if (status.screenOn()) {
                 screenStateKnown = true;
+                failures = 0;
                 return false;
             }
             setOffByMe(true);

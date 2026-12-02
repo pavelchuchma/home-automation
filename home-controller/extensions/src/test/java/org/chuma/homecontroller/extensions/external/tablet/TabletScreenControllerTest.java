@@ -250,6 +250,21 @@ public class TabletScreenControllerTest {
     }
 
     @Test
+    public void testFailedFirstPresenceCheckDoesNotCountAfterASuccessfulOne() {
+        tablet.reachable = false;
+        presence();
+        tablet.reachable = true;
+        presence();
+        Assert.assertEquals(List.of("status", "status"), tablet.calls);
+
+        tablet.reachable = false;
+        minutesWithoutPresence(10);
+        Assert.assertFalse("the first failure in a row", controller.isParked());
+        minutesWithoutPresence(1);
+        Assert.assertTrue(controller.isParked());
+    }
+
+    @Test
     public void testActivePirKeepsScreenOn() {
         pirActive = true;
         minutesWithoutPresence(30);
