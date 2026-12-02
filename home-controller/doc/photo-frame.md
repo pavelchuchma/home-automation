@@ -137,7 +137,9 @@ see the frame.
 once; the page asks for a `both` batch (10 photos before and 10 after it) and polls
 `/rest/photoframe/day` once a second while the batch runs. When the viewer gets within 5
 photos of the end of the ready range, the next batch of 10 is asked for. The day is a ring:
-past the last photo comes the first one. Browsing is by hand only; after
+past the last photo comes the first one. An unreadable photo is stepped over, and so is one
+that a finished batch did not make (the file is gone since the night, the batch was stopped);
+that one is tried again at the next visit of the day. Browsing is by hand only; after
 `dayReturnSeconds` without a touch, or when the page is hidden, the page returns to the
 random slideshow.
 
@@ -146,7 +148,8 @@ random slideshow.
 (SIGTERM, at most one photo lost). The nightly run is never stopped, batches wait for it.
 
 Known limitation: the page is built for one tablet. `/tablet` on a second device works for
-the random slideshow, but two day views at once can stop each other's batches.
+the random slideshow, but two day views at once can stop each other's batches; the device
+that lost its batch steps over one photo.
 
 ## Screen control
 

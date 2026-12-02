@@ -11,8 +11,9 @@ created: 2026-12-02
 # Resolve the code review findings of the photo frame work
 
 **Status 2026-12-02:** findings 1 (`4a25d7b`), 2 (`8634477`) and 3 ("Show a folder name that is not
-UTF-8 instead of failing the run") are fixed and committed; none is deployed. Findings 4 to 13 are
-open; the owner goes through them later.
+UTF-8 instead of failing the run") are fixed and committed, and so are findings 4 and 6 ("Step over a photo of the day view that a
+batch did not make"); none is deployed. Findings 5
+and 7 to 13 are open; the owner goes through them later.
 
 ## Summary
 
@@ -89,7 +90,7 @@ bytes are not UTF-8 at all, e.g. Latin-2 from an old Windows disk.
   and fails there against the script before the fix with the `UnicodeEncodeError` above. Not run on
   the Pi.
 
-### 4. ⬜ A photo missing on the disk blocks the day view in one direction
+### 4. ✅ A photo missing on the disk blocks the day view in one direction
 
 A photo moved or deleted after the 04:00 index gets no line in `ready.jsonl`: a missing file is not
 marked as failed, on purpose (`is_lasting_failure`). In `photoFrame.js`, `_dayNeighbour` (line 424)
@@ -102,6 +103,28 @@ for again (the known limitation of two devices in `008-photo-frame.md`). Fix: af
 ended without settling its start photo, let the viewer step over that photo, or ask again a few
 times.
 
+2026-12-02, fixed in the page only (`photoFrame.js`); the script, `ready.jsonl` and the Java side are
+unchanged:
+
+- The page remembers the photo the running batch starts at. When the batch has ended and that photo
+  is neither ready nor failed, the page adds it to `day.skipped`. A skipped photo is stepped over
+  like a failed one, in the moves and in the refill. The set lives until the day view is left, so
+  the next visit tries the photo again (a disk that was only away for a moment).
+- A photo missing in the middle of a batch costs one more batch: the page asks from it, the script
+  does not find it again, and only then it is skipped.
+- It also covers a batch whose POST failed or whose script run died, and the two-device limitation:
+  the device whose batch was stopped steps over one photo instead of staying at the edge.
+- Known cost: with the whole photo disk away, one swipe walks through the day, one batch per photo,
+  with "Načítám…" until a photo is found, the day view is left or the return time passes. Before,
+  it failed at once.
+- Not done, the alternative in the script: a `missing` line in `ready.jsonl`. More exact, but a
+  format change, and no help for stopped or dead batches.
+- Checked without a browser: the day view code of the page run in Node against the real
+  `photoFrame.py` (fake DOM, `fetch` answered like `PhotoFrameHandler`), 30 photos `p0` to `p29`, entered at `p5`,
+  `p9` deleted after the index. Before the fix: `p6 p7 p8 p8 p8 p8` and "Fotku se nepodařilo načíst"; after:
+  `p6 p7 p8 p10 p11 p12`, `skipped: p9`. The harness is not in the repo. Not tried in a browser or on
+  the tablet.
+
 ### 5. ⬜ The screen control can park after a single failure
 
 `TabletScreenController.takeOverScreenFoundOff` (line 185) does not reset `failures` after a
@@ -109,13 +132,18 @@ successful status read with the screen on, unlike `wake` and `screenOff`. A fail
 start-up followed by a successful one leaves `failures = 1`; one failed screen off hours later then
 parks. Fix: `failures = 0` after every successful status read.
 
-### 6. ⬜ The day view gets stuck behind five or more broken photos in a row
+### 6. ✅ The day view gets stuck behind five or more broken photos in a row
 
 `_dayRefill` (`photoFrame.js` line 490) asks for a batch only when the first photo that is neither
 ready nor failed is within `dayRefillDistance` (5). `_dayMove` aims at the first photo that is not
 failed, which can be further away. Then no batch is asked for and the swipe ends in "Fotku se
 nepodařilo načíst". Fix: with a move pending, ask for the batch of the target photo whatever the
 distance.
+
+2026-12-02, fixed with finding 4: a move to a photo that is not ready asks for a `forward` or
+`backward` batch from that photo itself when no batch runs, instead of calling `_dayRefill`. Checked
+in the same harness with `p11` to `p15` of 30 broken: before `… p9 p10 p10 p10`, after
+`… p9 p10 p16 p17`.
 
 ### 7. ⬜ The tablet host name is resolved only at start-up
 

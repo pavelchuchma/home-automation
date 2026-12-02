@@ -815,6 +815,10 @@ deviations:
   work is lost and the daily set is never stopped. Possible fix if it ever matters: the page
   asks again, a few times per photo, when the day reports no batch running and the photo is
   still not ready.
+  2026-12-02: changed by findings 4 and 6 of `010-photo-frame-review-findings.md`. A photo that a
+  finished batch did not make (file gone, batch stopped or dropped) is stepped over until the day
+  view is left, and a move to a photo that is not ready asks for a batch from that photo. The
+  device whose batch was stopped no longer stays at the edge; it steps over one photo.
 - The caption adds the position, e.g. `25. 3. 2026 · Pleiku, Vietnam · Vietnam2026 · 62 / 79`.
 - The image element is chosen by a slot counter that the day view moves by one with every move
   (a step over a failed photo would otherwise give two neighbours the same element). The

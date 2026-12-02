@@ -281,6 +281,8 @@ class PhotoFrame {
             photos: null,           // day.json: id, time, folder in the order of the day
             ready: new Map([[photo.id, photo]]),
             failed: new Set(),
+            skipped: new Set(),     // not made by a finished batch, e.g. the file is gone; stepped over in this visit
+            batchStart: null,       // photo the running batch starts at
             index: null,            // position in photos, once known
             currentId: photo.id,
             entry: photo,
@@ -331,6 +333,7 @@ class PhotoFrame {
         }
         day.requested.add(request);
         day.running = true;
+        day.batchStart = fromId;
         const query = `key=${encodeURIComponent(day.key)}&from=${encodeURIComponent(fromId)}&dir=${direction}`;
         fetch(`${getBaseUrl()}/rest/photoframe/day/prepare?${query}`, {method: 'POST'})
             .then(response => {
@@ -374,9 +377,16 @@ class PhotoFrame {
                     day.failed.add(record.id);
                 } else {
                     day.ready.set(record.id, record);
+                    day.skipped.delete(record.id);
                 }
             }
             day.running = status.running;
+            if (!day.running && day.batchStart !== null) {
+                if (!day.ready.has(day.batchStart) && !day.failed.has(day.batchStart)) {
+                    day.skipped.add(day.batchStart);
+                }
+                day.batchStart = null;
+            }
         }
         // an unreachable server counts as still running, so the view keeps asking
         if (day.running || status === null) {
@@ -410,8 +420,13 @@ class PhotoFrame {
         this._dayRefill();
     }
 
+    /** Failed in the script, or skipped here: the day view steps over it. */
+    _isBroken(photo) {
+        return this.day.failed.has(photo.id) || this.day.skipped.has(photo.id);
+    }
+
     _isSettled(photo) {
-        return this.day.ready.has(photo.id) || this.day.failed.has(photo.id);
+        return this.day.ready.has(photo.id) || this._isBroken(photo);
     }
 
     /** The day as a ring: the photo after the last one is the first one. */
@@ -420,12 +435,12 @@ class PhotoFrame {
         return ((index % count) + count) % count;
     }
 
-    /** Index of the next photo in the direction, around the end, that is not known to be broken, or null. */
+    /** Index of the next photo in the direction, around the end, that is not broken, or null. */
     _dayNeighbour(delta) {
         const day = this.day;
         for (let distance = 1; distance < day.photos.length; distance++) {
             const i = this._dayRing(day.index + delta * distance);
-            if (!day.failed.has(day.photos[i].id)) {
+            if (!this._isBroken(day.photos[i])) {
                 return i;
             }
         }
@@ -447,7 +462,10 @@ class PhotoFrame {
         }
         if (!day.ready.has(day.photos[target].id)) {
             day.pending = delta;
-            this._dayRefill();
+            // the target can be further than the refill distance, behind a run of broken photos
+            if (!day.running) {
+                this._requestBatch(delta > 0 ? 'forward' : 'backward', day.photos[target].id);
+            }
             if (day.running) {
                 this._showLoading('Načítám…');
             } else {
