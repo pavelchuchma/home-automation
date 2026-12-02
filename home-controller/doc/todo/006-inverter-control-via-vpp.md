@@ -16,6 +16,8 @@ created: 2026-11-11
   export. Force discharge through VPP has not run on the inverter yet.
 - Open: the day part of the experiment (needs PV), step 4 (negative buy price on mode 8), step 8 (high
   tariff reserve on mode 7, added 2026-12-01) and step 7 (manual verification).
+- 2026-12-02: `testStep11ChargeOnlySelfConsumption` for experiment row 11 is written; its first run
+  was refused by its own start checks (inverter `Idle`), nothing was written. Row 11 is still open.
 - Details and dated notes are in "Current state" at the end.
 
 ## Summary
@@ -358,6 +360,10 @@ Run by the owner with `SolaxVppExperimentTest` (HW-touching, never run automatic
 per step. The night part was done on 2026-11-11 from SelfUse / `Normal` without PV; the measured values
 are in `doc/inverter/solax_vpp_protocol.md`, section "Verified on the home inverter".
 
+The local `cfg/app.properties` on the development machine holds an invalid `inverter.ip` on purpose, so
+that the application started from a debugger does not write to the inverter. For a run the owner sets
+the real address and puts the invalid one back afterwards; it is not a typo to fix.
+
 | Step | Question | Result |
 | --- | --- | --- |
 | 1 | Snapshot before any write | unlocked, `VPPExitIdleEn` disabled, status block 0x0100–0x0121 readable |
@@ -374,7 +380,7 @@ are in `doc/inverter/solax_vpp_protocol.md`, section "Verified on the home inver
 | 9 | For 005: register offsets of modes 5–7 | as in SolaX's tables (duration at 0xA1) |
 | 9 | For 005: a charge command while `Idle` | **open**, not needed for force discharge; `VPPExitIdleEn` (read 0x00B4 / write 0x00F4 ★) is disabled |
 | 10 | For step 8: mode 7 by day with PV: is the battery charged from the surplus, where does the rest go, does `ExportControl_User_Limit` hold, also at 0 W? | **open** (added 2026-12-01); needs PV |
-| 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid" |
+| 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid". 2026-12-02: `testStep11ChargeOnlySelfConsumption` written (3 min baseline, then mode 7 for 15 min re-issued every minute with 180 s, only samples with 0x0100 = 7 and run mode `RemoteControl` count, `RESULT:` = −(AC + battery)). The run at 21:17 was refused: `Idle`, SoC 26 % below the stored min SoC 50 %. Seen meanwhile: in `Idle` the inverter reports AC 0 W and battery 0 W, so its consumption there shows only in the grid meter. Needs an evening in `Normal` with the SoC above min SoC, outside a tariff edge |
 | 12 | For step 8 and step 4: a mode 8 command sent while mode 7 runs: replaced at once, or is mode 0 needed first? | **open** (added 2026-12-01) |
 
 The export limit row of step 6 says the manager need not limit the battery target itself; it does so
@@ -480,9 +486,11 @@ re-issued within 10 minutes and always ended with mode 0.
 7. Manual verification by the owner on the real inverter.
 8. ⬜ High tariff reserve on VPP mode 7 instead of the 0x0061 writes (added 2026-12-01, design in "High
    tariff reserve on mode 7"). Not started.
-   - ⬜ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
+   - ⏳ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
      shares a PV day with step 7 of the experiment. Row 11 decides between mode 7 all day and the
      hybrid (mode 7 by day, 0x0061 at night).
+     - 2026-12-02: row 11 written (`testStep11ChargeOnlySelfConsumption`, samples now log `ac` and
+       `eps`); not measured yet, see the row. Rows 10 and 12 have no method.
    - ⬜ Client: `vppChargeOnly` with the block layout test.
    - ⬜ `VppBatteryControl`: owner `RESERVE`, the mode 7 hold, the order of owners (shared with step 4).
    - ⬜ `InverterManager`: the one-minute decision with hysteresis; 0x0061 kept at `minimal.soc` on the
@@ -535,6 +543,11 @@ Next:
 - 2026-12-01: scope extended by the owner with step 8, the high tariff reserve on VPP mode 7. The
   reserve is in use at home now and writes 0x0061 four times a day (009). Nothing is implemented yet;
   three rows (10–12) are added to the experiment.
+- 2026-12-02: the test for experiment row 11 is written and compiles. Its start checks refused the
+  first run (inverter `Idle` at SoC 26 %, stored min SoC 50 %, which is not the `minimal.soc` of the
+  local configuration). The running application cannot disturb it unnoticed: with force discharge off
+  and reserve 0 nothing in it sends a VPP command, and the test fails as soon as mode 7 stops running
+  (e.g. the negative price turn-off at a quarter of an hour).
 
 Loose ends:
 

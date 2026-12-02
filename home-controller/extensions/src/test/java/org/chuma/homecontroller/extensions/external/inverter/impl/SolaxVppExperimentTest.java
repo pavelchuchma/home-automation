@@ -1,5 +1,6 @@
 package org.chuma.homecontroller.extensions.external.inverter.impl;
 
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.function.Consumer;
@@ -52,6 +53,20 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
      * The application rewrites the export limit at every quarter of an hour; the test needs this long without it.
      */
     private static final int EXPORT_TEST_QUIET_S = 360;
+
+    private static final int SELF_CONSUMPTION_BASELINE_S = 180;
+    private static final int SELF_CONSUMPTION_SETTLE_S = 60;
+    private static final int SELF_CONSUMPTION_HOLD_MINUTES = 15;
+    /**
+     * Duration sent with every re-issue, as {@code VppBatteryControl.DURATION_S}.
+     */
+    private static final int SELF_CONSUMPTION_DURATION_S = 180;
+    private static final int SELF_CONSUMPTION_MAX_PV_W = 50;
+    private static final int SELF_CONSUMPTION_MIN_SOC_MARGIN = 2;
+    /**
+     * Edges of inverter.manager.high.tariff.times, where the application writes SelfUse_Discharge_MinSoC.
+     */
+    private static final LocalTime[] TARIFF_EDGES = {LocalTime.of(7, 0), LocalTime.of(22, 1)};
 
     private static final int VPP_BLOCK_ADDRESS = 0x00A0;
     private static final int NEXT_MOTION_EXIT = 0x00A0;
@@ -312,6 +327,84 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
     }
 
     /**
+     * Step 11, for step 8: the inverter's own consumption while held in mode 7 at night without PV. Logs a
+     * baseline in the stored mode, then holds mode 7 for {@link #SELF_CONSUMPTION_HOLD_MINUTES} minutes,
+     * re-issued every minute as the application would. Only samples taken while mode 7 runs count; the test
+     * fails as soon as it stops running, e.g. when the application writes to the inverter meanwhile.
+     */
+    public void testStep11ChargeOnlySelfConsumption() {
+        InverterState before = inverter.getState();
+        int pvW = before.getPv1Power() + before.getPv2Power();
+        if (before.getMode() != InverterState.Mode.Normal) {
+            fail("Run mode is " + before.getMode() + ", not Normal");
+        }
+        if (pvW > SELF_CONSUMPTION_MAX_PV_W) {
+            fail("PV produces " + pvW + " W, run the test at night");
+        }
+        if (before.getBatterySoc() < before.getSelfUseMinimalSoc() + SELF_CONSUMPTION_MIN_SOC_MARGIN) {
+            fail("SoC " + before.getBatterySoc() + " % is too close to min SoC " + before.getSelfUseMinimalSoc()
+                    + " %, the inverter would go Idle");
+        }
+        if (before.getVppMode() != 0) {
+            fail("VPP mode " + before.getVppMode() + " runs, the application holds the battery");
+        }
+        int totalS = SELF_CONSUMPTION_BASELINE_S + SELF_CONSUMPTION_SETTLE_S + SELF_CONSUMPTION_HOLD_MINUTES * 60 + 120;
+        LocalTime now = LocalTime.now();
+        for (LocalTime edge : TARIFF_EDGES) {
+            long untilEdgeS = Duration.between(now, edge).getSeconds();
+            if (untilEdgeS >= 0 && untilEdgeS < totalS) {
+                fail("The test would run over the tariff edge " + edge + "; start it after it");
+            }
+        }
+
+        run(() -> {
+            Mean baseline = observeMean(SELF_CONSUMPTION_BASELINE_S, 10);
+            log.info("{} baseline in {}: {}", elapsed(), before.getBatteryMode(), baseline);
+
+            startChargeOnly();
+            observe(SELF_CONSUMPTION_SETTLE_S, 5);
+            Sums held = new Sums();
+            for (int minute = 0; minute < SELF_CONSUMPTION_HOLD_MINUTES; minute++) {
+                Sample[] lost = {null};
+                observe(55, 5, sample -> {
+                    if (sample.vppMode == 7 && sample.runMode.equals(InverterState.Mode.RemoteControl.name())) {
+                        held.add(sample);
+                    } else if (lost[0] == null) {
+                        lost[0] = sample;
+                    }
+                });
+                if (lost[0] != null) {
+                    log.warn("RESULT: invalid. Mode 7 stopped running after {} min: {}", minute, lost[0]);
+                    fail("Mode 7 stopped running: " + lost[0]);
+                }
+                if (minute < SELF_CONSUMPTION_HOLD_MINUTES - 1) {
+                    startChargeOnly();
+                }
+            }
+
+            if (held.count == 0) {
+                fail("No sample read while mode 7 ran");
+            }
+            Mean mean = held.mean();
+            int ownW = -(mean.gridW + mean.batteryW);
+            log.info("{} mode 7 for {} min ({} samples): {}", elapsed(), SELF_CONSUMPTION_HOLD_MINUTES, held.count, mean);
+            log.info("RESULT: the inverter's own consumption in mode 7 is about {} W (AC {} W, battery {} W);"
+                    + " baseline in {}: {}", ownW, mean.gridW, mean.batteryW, before.getBatteryMode(), baseline);
+            if (Math.abs(mean.epsW) > 10) {
+                log.warn("EPS output carries {} W, it may be part of the AC power", mean.epsW);
+            }
+            if (Math.abs(mean.batteryW) > 30) {
+                log.warn("The battery is not at 0 W in mode 7 ({} W), compare it with step 9", mean.batteryW);
+            }
+        });
+    }
+
+    private void startChargeOnly() {
+        start("mode 7 charge only, " + SELF_CONSUMPTION_DURATION_S + " s", 7, null,
+                new int[]{7, SELF_CONSUMPTION_DURATION_S, NEXT_MOTION_EXIT});
+    }
+
+    /**
      * Ends a VPP mode left running. Only once step 2 has shown that the firmware runs the VPP blocks, see
      * {@link #VPP_PROVEN_BY_OWNER}.
      */
@@ -467,16 +560,12 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
      * Observes and returns the mean feed-in and battery power of the samples.
      */
     private Mean observeMean(int seconds, int intervalS) {
-        long[] sums = new long[3];
-        observe(seconds, intervalS, sample -> {
-            sums[0] += sample.feedInW;
-            sums[1] += sample.batteryW;
-            sums[2]++;
-        });
-        if (sums[2] == 0) {
+        Sums sums = new Sums();
+        observe(seconds, intervalS, sums::add);
+        if (sums.count == 0) {
             throw new IllegalStateException("No sample read in " + seconds + " s");
         }
-        return new Mean((int)(sums[0] / sums[2]), (int)(sums[1] / sums[2]));
+        return sums.mean();
     }
 
     private Sample observe(int seconds, int intervalS, Consumer<Sample> onSample) {
@@ -533,7 +622,7 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
                 full ? vpp[0x1A] : -1,
                 full ? vpp[0x1E] : -1,
                 state.getBatteryPower(), state.getPv1Power() + state.getPv2Power(), state.getFeedInPower(),
-                state.getBatterySoc());
+                state.getGridPower(), state.getEpsPower(), state.getBatterySoc());
     }
 
     /**
@@ -604,14 +693,36 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
         return res.toString().trim();
     }
 
+    private static final class Sums {
+        private long feedInW;
+        private long batteryW;
+        private long gridW;
+        private long epsW;
+        private int count;
+
+        void add(Sample sample) {
+            feedInW += sample.feedInW;
+            batteryW += sample.batteryW;
+            gridW += sample.gridW;
+            epsW += sample.epsW;
+            count++;
+        }
+
+        Mean mean() {
+            return new Mean((int)(feedInW / count), (int)(batteryW / count), (int)(gridW / count),
+                    (int)(epsW / count));
+        }
+    }
+
     /**
      * @param feedInW  positive exports
      * @param batteryW positive charges
+     * @param gridW    inverter AC output, positive to the house
      */
-    private record Mean(int feedInW, int batteryW) {
+    private record Mean(int feedInW, int batteryW, int gridW, int epsW) {
         @Override
         public String toString() {
-            return String.format("mean feedIn=%dW bat=%dW", feedInW, batteryW);
+            return String.format("mean feedIn=%dW bat=%dW ac=%dW eps=%dW", feedInW, batteryW, gridW, epsW);
         }
     }
 
@@ -623,16 +734,18 @@ public class SolaxVppExperimentTest extends AbstractSolaxInverterTestBase {
      * @param vppTimeoutS   input 0x011E RemoteCtrlTimeOut
      * @param batteryW      positive charges
      * @param feedInW       positive exports
+     * @param gridW         inverter AC output, positive to the house
      */
     private record Sample(String runMode, InverterState.BatteryMode batteryMode,
                           InverterState.ManualMode manualMode, int vppMode, int vppFinished, int vppBatteryW,
-                          int vppDurationS, int vppTimeoutS, int batteryW, int pvW, int feedInW, int soc) {
+                          int vppDurationS, int vppTimeoutS, int batteryW, int pvW, int feedInW, int gridW,
+                          int epsW, int soc) {
         @Override
         public String toString() {
             return String.format("run=%s work=%s/%s vpp=%d finished=%d vppBat=%dW vppDur=%ds vppTimeout=%ds"
-                            + " | bat=%dW pv=%dW feedIn=%dW soc=%d%%",
+                            + " | bat=%dW pv=%dW feedIn=%dW ac=%dW eps=%dW soc=%d%%",
                     runMode, batteryMode, manualMode, vppMode, vppFinished, vppBatteryW, vppDurationS, vppTimeoutS,
-                    batteryW, pvW, feedInW, soc);
+                    batteryW, pvW, feedInW, gridW, epsW, soc);
         }
     }
 }
