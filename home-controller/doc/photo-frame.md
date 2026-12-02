@@ -85,6 +85,8 @@ console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
 - Day key: `2026-03-24` for a photo with a date in the file name (a photo taken before
   04:00 belongs to the day before), `f-<12 hex>` for a folder of photos without a date.
   Photo id: 12 hex of the hash of the source path. No source path reaches the page.
+- A folder name goes to the page as it is, in any script. Bytes of a name that are not UTF-8
+  (e.g. Latin-2 from an old disk) show as `�` in the caption and as `\udc..` in the log.
 - A photo counts as ready when its file and its `ready.jsonl` line both exist. An
   unreadable photo gets a `failed` line and is not tried again while its day is cached.
 - vfat has no symlinks, so the switch to a new set is the `current` file, written last.

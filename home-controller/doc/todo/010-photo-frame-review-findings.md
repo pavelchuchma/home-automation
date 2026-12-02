@@ -10,7 +10,8 @@ created: 2026-12-02
 
 # Resolve the code review findings of the photo frame work
 
-**Status 2026-12-02:** findings 1 (`4a25d7b`) and 2 (`8634477`) are fixed and committed, not deployed. Findings 3 to 13 are
+**Status 2026-12-02:** findings 1 (`4a25d7b`), 2 (`8634477`) and 3 ("Show a folder name that is not
+UTF-8 instead of failing the run") are fixed and committed; none is deployed. Findings 4 to 13 are
 open; the owner goes through them later.
 
 ## Summary
@@ -60,7 +61,7 @@ and the controller never parks, because the exception is not a `TabletApiExcepti
   the stack trace, as for every rejected option there.
 - Tests: `testParseUrl` and `testUrlOptionValidator` in `FreeKioskClientTest` (14 now).
 
-### 3. ⬜ A folder name that is not valid UTF-8 fails the nightly set and the day view
+### 3. ✅ A folder name that is not valid UTF-8 fails the nightly set and the day view
 
 `photoFrame.py` reads such names with `surrogateescape` for the index and the ids, but writes the
 folder name into the manifest (line 702) and into `day.json` (line 753) as strict UTF-8, and prints
@@ -71,6 +72,22 @@ folder; `prepare-day` of a day in it always fails.
 Whether the photo tree has such names is not checked; the first full run passed, but its manifest
 holds only the folders drawn that night. Fix: turn the name into text with `errors='replace'` before
 it is written or logged.
+
+2026-12-02, fixed (owner: the tree has no such name today, but the hole is not to stay). Unicode
+names were never the problem, any valid UTF-8 name passes as it is; the fault is only a name whose
+bytes are not UTF-8 at all, e.g. Latin-2 from an old Windows disk.
+
+- `display_text` / `folder_name`: such bytes become U+FFFD in the folder name of the manifest and of
+  `day.json` ("Dovolen� 2004"). The index, the day keys and the photo ids still use the raw path, so
+  nothing in the cache changes.
+- `configure_output`: the script prints with `backslashreplace`, so every log line with such a path
+  passes (`cannot resize /p/Dovolen\udce1/x.jpg`), not only the one of line 562.
+- The folder config file is read with `surrogateescape`, so it can name such a folder too.
+- Not done: guessing the encoding (cp1250) to show the real name. Renaming the folder is simpler.
+- Tests: 6 more, 49 in `test_photo_frame.py`. The one with a real folder of that name is skipped on
+  the Mac (APFS refuses the name); it passes in a Linux container with Python 3.11 and Pillow 9.4.0,
+  and fails there against the script before the fix with the `UnicodeEncodeError` above. Not run on
+  the Pi.
 
 ### 4. ⬜ A photo missing on the disk blocks the day view in one direction
 

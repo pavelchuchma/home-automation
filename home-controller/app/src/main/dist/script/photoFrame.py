@@ -74,6 +74,16 @@ def log_stdout(message: str) -> None:
     print(message, flush=True)
 
 
+def display_text(text: str) -> str:
+    """A file name as text for the page: its bytes that are not UTF-8 become U+FFFD."""
+    return text.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
+
+
+def folder_name(path: str) -> str:
+    """Name of the folder of a photo, for the caption."""
+    return display_text(os.path.basename(os.path.dirname(path)))
+
+
 class PhotoFrameError(Exception):
     pass
 
@@ -113,7 +123,7 @@ class FolderRules:
 
     @staticmethod
     def read(path: str, log: Log = log_stdout) -> FolderRules:
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding='utf-8', errors='surrogateescape') as f:
             return FolderRules.parse(f, log)
 
     @staticmethod
@@ -699,7 +709,7 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
             'id': record['id'],
             'day': photo.day_key,
             'time': photo.time or record.get('taken'),
-            'folder': os.path.basename(os.path.dirname(photo.path)),
+            'folder': folder_name(photo.path),
             'location': record.get('location'),
             'w': record['w'],
             'h': record['h'],
@@ -749,8 +759,8 @@ def write_day_list(path: str, day_key: str, photos: List[Photo]) -> None:
     """Writes day.json when it differs, e.g. after the phone import added photos to the day."""
     data = {
         'key': day_key,
-        'photos': [{'id': photo_id(p.path), 'time': p.time or None,
-                    'folder': os.path.basename(os.path.dirname(p.path))} for p in photos],
+        'photos': [{'id': photo_id(p.path), 'time': p.time or None, 'folder': folder_name(p.path)}
+                   for p in photos],
     }
     try:
         with open(path, encoding='utf-8') as f:
@@ -883,7 +893,13 @@ def on_sigterm(_signal, _frame) -> None:
     raise Stopped()
 
 
+def configure_output() -> None:
+    """A path with bytes that are not UTF-8 is printed with escapes instead of failing the run."""
+    sys.stdout.reconfigure(errors='backslashreplace')
+
+
 if __name__ == '__main__':
+    configure_output()
     # home-controller stops a batch of a day nobody looks at any more
     signal.signal(signal.SIGTERM, on_sigterm)
     sys.exit(main())

@@ -23,6 +23,10 @@ except ImportError:
     Image = None
 
 DAY_END = datetime.time(4, 0)
+SCRIPT_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'main', 'dist', 'script')
+# a folder name in Latin-2, as os.walk returns it, and the same name as the page gets it
+RAW_NAME = os.fsdecode(b'Dovolen\xe1 2004')
+SHOWN_NAME = 'Dovolen\ufffd 2004'
 
 
 def touch(path, content=b''):
@@ -113,6 +117,39 @@ class NameTest(unittest.TestCase):
         self.assertEqual('', undated.time)
         self.assertRegex(pf.photo_id('/p/trip/DSC1.JPG'), r'^[0-9a-f]{12}$')
         self.assertEqual(pf.photo_id('/p/trip/DSC1.JPG'), pf.photo_id('/p/trip/DSC1.JPG'))
+
+
+class DisplayTextTest(unittest.TestCase):
+    def test_unicode_stays(self):
+        for name in ('Dovolená 2004', 'Huyện Bảo Lâm', '写真 📷'):
+            self.assertEqual(name, pf.display_text(name))
+
+    def test_bytes_that_are_not_utf8_are_replaced(self):
+        self.assertEqual(SHOWN_NAME, pf.display_text(RAW_NAME))
+        self.assertEqual(SHOWN_NAME, pf.folder_name(f'/photos/{RAW_NAME}/DSC1.JPG'))
+
+    def test_day_list_of_such_a_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'day.json')
+            photo = pf.make_photo(f'/photos/{RAW_NAME}/2026-03-01 10.00.00.jpg', DAY_END)
+            pf.write_day_list(path, photo.day_key, [photo])
+            with open(path, encoding='utf-8') as f:
+                self.assertEqual([SHOWN_NAME], [p['folder'] for p in json.load(f)['photos']])
+
+    def test_folder_config_with_such_a_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = os.path.join(tmp, 'folders')
+            with open(config, 'wb') as f:
+                f.write(b'/photos/Dovolen\xe1 2004\n')
+            self.assertTrue(pf.FolderRules.read(config, silent).is_included(f'/photos/{RAW_NAME}/x'))
+
+    def test_log_line_with_such_a_path(self):
+        code = ('import os, sys; sys.path.insert(0, sys.argv[1]); import photoFrame as pf; '
+                "pf.configure_output(); pf.log_stdout('cannot resize ' + os.fsdecode(b'/p/Dovolen\\xe1/x.jpg'))")
+        result = subprocess.run([sys.executable, '-c', code, SCRIPT_DIR], capture_output=True,
+                                env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(b'cannot resize /p/Dovolen\\udce1/x.jpg\n', result.stdout)
 
 
 class DrawTest(unittest.TestCase):
@@ -404,6 +441,30 @@ class PrepareDaySetTest(unittest.TestCase):
         with open(os.path.join(self.frame, 'current')) as f:
             self.assertEqual('sets/2026-11-25.json\n', f.read())
         self.assertEqual(['2026-11-25.json'], os.listdir(os.path.join(self.frame, 'sets')))
+
+    def test_folder_name_that_is_not_utf8(self):
+        folder = os.path.join(self.photos, RAW_NAME)
+        try:
+            save_photo(os.path.join(folder, '2026-03-09 10.00.00.jpg'), (64, 48))
+        except OSError as e:
+            self.skipTest(f'this file system refuses such a name: {e}')
+        touch(os.path.join(folder, '2026-03-09 11.00.00.jpg'), b'broken')
+        messages = []
+        code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0',
+                        'prepare-day-set', '--folders', self.config, '--count', '100',
+                        '--geonames-url', self.geonames_url], messages.append)
+        self.assertEqual(0, code, messages)
+        with open(os.path.join(self.frame, 'current')) as f:
+            manifest_path = os.path.join(self.frame, f.read().strip())
+        with open(manifest_path, encoding='utf-8') as f:
+            entry = next(p for p in json.load(f)['photos'] if p['day'] == '2026-03-09')
+        self.assertEqual(SHOWN_NAME, entry['folder'])
+
+        code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0',
+                        'prepare-day', '--day-key', '2026-03-09', '--from', entry['id']], messages.append)
+        self.assertEqual(0, code, messages)
+        with open(os.path.join(self.frame, 'cache', '2026-03-09', 'day.json'), encoding='utf-8') as f:
+            self.assertEqual([SHOWN_NAME] * 2, [p['folder'] for p in json.load(f)['photos']])
 
     def test_command_line(self):
         messages = []
