@@ -10,10 +10,16 @@ created: 2026-12-02
 
 # Resolve the code review findings of the photo frame work
 
-**Status 2026-12-02:** findings 1 (`4a25d7b`), 2 (`8634477`) and 3 ("Show a folder name that is not
-UTF-8 instead of failing the run") are fixed and committed, and so are findings 4 and 6 ("Step over a photo of the day view that a
-batch did not make"); none is deployed. Findings 5
-and 7 to 13 are open; the owner goes through them later.
+**Status 2026-12-02:** findings 1 to 6 are fixed, none is deployed. Findings 7 to 13 are open; the
+owner goes through them later.
+
+| Finding | Commit |
+| --- | --- |
+| 1 | `4a25d7b` |
+| 2 | `8634477` |
+| 3 | `242679d` |
+| 4, 6 | `dbfc1f2` |
+| 5 | `cf0b60d` |
 
 ## Summary
 
@@ -125,12 +131,16 @@ unchanged:
   `p6 p7 p8 p10 p11 p12`, `skipped: p9`. The harness is not in the repo. Not tried in a browser or on
   the tablet.
 
-### 5. ⬜ The screen control can park after a single failure
+### 5. ✅ The screen control can park after a single failure
 
 `TabletScreenController.takeOverScreenFoundOff` (line 185) does not reset `failures` after a
 successful status read with the screen on, unlike `wake` and `screenOff`. A failed first read after
 start-up followed by a successful one leaves `failures = 1`; one failed screen off hours later then
 parks. Fix: `failures = 0` after every successful status read.
+
+2026-12-02, fixed: `failures = 0` in the screen-on branch of `takeOverScreenFoundOff`. The
+screen-off branch goes on into `wake`, which resets the count itself. One more test (29 in
+`TabletScreenControllerTest`); it fails without the fix.
 
 ### 6. ✅ The day view gets stuck behind five or more broken photos in a row
 
