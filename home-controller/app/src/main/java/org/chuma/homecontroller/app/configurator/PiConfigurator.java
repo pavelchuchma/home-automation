@@ -1,7 +1,6 @@
 package org.chuma.homecontroller.app.configurator;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -109,6 +108,7 @@ import org.chuma.homecontroller.extensions.external.robonect.client.RobonectClie
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectEndpoint;
 import org.chuma.homecontroller.extensions.external.tablet.FreeKioskClient;
 import org.chuma.homecontroller.extensions.external.tablet.TabletScreenController;
+import org.chuma.homecontroller.extensions.external.tablet.UrlOptionValidator;
 import org.chuma.homecontroller.extensions.external.watertank.WaterTankMonitor;
 import org.chuma.homecontroller.extensions.metrics.BoilerMetrics;
 import org.chuma.homecontroller.extensions.metrics.FuturaMetrics;
@@ -129,6 +129,8 @@ public class PiConfigurator extends AbstractConfigurator {
     static Logger log = LoggerFactory.getLogger(PiConfigurator.class.getName());
     // presence for the wall tablet screen: dining room, living room, staircase
     private static final Set<String> TABLET_PRESENCE_SENSORS = Set.of("pirJid", "pirObyv", "pirSch");
+    private static final String TABLET_API_URL = "tablet.api.url";
+    private static final String TABLET_PAGE_URL = "tablet.page.url";
 
     public PiConfigurator(NodeInfoRegistry nodeInfoRegistry, StateMap stateMap) {
         super(nodeInfoRegistry, stateMap);
@@ -957,16 +959,28 @@ public class PiConfigurator extends AbstractConfigurator {
      * @return null when no tablet address is set (tablet.api.url)
      */
     private TabletScreenController createTabletScreenController() {
-        String apiUrl = OptionsSingleton.get("tablet.api.url");
+        // the URLs are read at start-up only; a malformed one is rejected already when it is saved
+        OptionsSingleton.getInstance().addListener(new UrlOptionValidator(TABLET_API_URL, TABLET_PAGE_URL));
+        String apiUrl = OptionsSingleton.get(TABLET_API_URL);
         if (apiUrl == null) {
-            log.info("Tablet screen control off: tablet.api.url not set");
+            log.info("Tablet screen control off: {} not set", TABLET_API_URL);
+            return null;
+        }
+        String pageUrl = OptionsSingleton.get(TABLET_PAGE_URL);
+        String tabletHost;
+        try {
+            tabletHost = UrlOptionValidator.check(TABLET_API_URL, apiUrl).getHost();
+            if (pageUrl != null) {
+                UrlOptionValidator.check(TABLET_PAGE_URL, pageUrl);
+            }
+        } catch (IllegalArgumentException e) {
+            log.error("Tablet screen control off: {}", e.getMessage());
             return null;
         }
         FreeKioskClient client = new FreeKioskClient(apiUrl, OptionsSingleton.get("tablet.api.key"),
                 FreeKioskClient.DEFAULT_RETRY_DEADLINE);
         TabletScreenController.Config config = new TabletScreenController.Config(
-                Duration.ofMinutes(10), LocalTime.of(1, 0), LocalTime.of(6, 0),
-                OptionsSingleton.get("tablet.page.url"), URI.create(apiUrl).getHost());
+                Duration.ofMinutes(10), LocalTime.of(1, 0), LocalTime.of(6, 0), pageUrl, tabletHost);
         // evaluated when used, after the sensors are set up
         return new TabletScreenController(client, config, stateMap, Clock.systemDefaultZone(),
                 () -> pirStatusList.stream()

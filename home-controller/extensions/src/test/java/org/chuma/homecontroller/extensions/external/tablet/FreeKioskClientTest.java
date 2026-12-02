@@ -150,6 +150,30 @@ public class FreeKioskClientTest {
     }
 
     @Test
+    public void testParseUrl() {
+        Assert.assertEquals("tablet", FreeKioskClient.parseUrl("http://tablet:8080").getHost());
+        Assert.assertEquals("192.0.2.10", FreeKioskClient.parseUrl(" https://192.0.2.10:8080/ ").getHost());
+        for (String url : List.of("192.0.2.10:8080", "tablet:8080", "tablet", "ftp://tablet", "http://", "http://ta blet:8080")) {
+            IllegalArgumentException e = Assert.assertThrows(url, IllegalArgumentException.class,
+                    () -> FreeKioskClient.parseUrl(url));
+            Assert.assertTrue(e.getMessage(), e.getMessage().contains(url));
+        }
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> new FreeKioskClient("192.0.2.10:8080", null, Duration.ZERO));
+    }
+
+    @Test
+    public void testUrlOptionValidator() {
+        UrlOptionValidator validator = new UrlOptionValidator("tablet.api.url");
+        validator.optionChanged("tablet.api.url", "http://tablet:8080");
+        validator.optionChanged("tablet.api.url", "");
+        validator.optionChanged("another.option", "192.0.2.10:8080");
+        IllegalArgumentException e = Assert.assertThrows(IllegalArgumentException.class,
+                () -> validator.optionChanged("tablet.api.url", "192.0.2.10:8080"));
+        Assert.assertEquals("tablet.api.url: Invalid URL '192.0.2.10:8080', expected http://host:port", e.getMessage());
+    }
+
+    @Test
     public void testUnreachableTabletFailsAfterDeadline() throws IOException {
         int closedPort;
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {

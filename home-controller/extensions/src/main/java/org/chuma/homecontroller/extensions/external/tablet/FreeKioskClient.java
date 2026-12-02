@@ -2,6 +2,7 @@ package org.chuma.homecontroller.extensions.external.tablet;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -41,10 +42,26 @@ public class FreeKioskClient implements TabletApi {
      * @param apiKey the X-Api-Key value, null when FreeKiosk has none set
      */
     public FreeKioskClient(String apiUrl, String apiKey, Duration retryDeadline) {
-        this.baseUrl = apiUrl.replaceAll("/+$", "");
+        this.baseUrl = parseUrl(apiUrl).toString().replaceAll("/+$", "");
         this.apiKey = apiKey;
         this.retryDeadline = retryDeadline;
         httpClient = HttpClient.newBuilder().connectTimeout(REQUEST_TIMEOUT).build();
+    }
+
+    /**
+     * @throws IllegalArgumentException when the text is not an http(s) URL with a host
+     */
+    public static URI parseUrl(String url) {
+        try {
+            URI uri = new URI(url.trim());
+            String scheme = uri.getScheme();
+            if (uri.getHost() != null && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return uri;
+            }
+        } catch (URISyntaxException e) {
+            // reported below
+        }
+        throw new IllegalArgumentException("Invalid URL '" + url + "', expected http://host:port");
     }
 
     @Override
