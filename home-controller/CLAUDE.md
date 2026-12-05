@@ -169,6 +169,34 @@ Use instead:
   strategy; in your plan, limit yourself to "user verifies manually" and do not
   suggest how to reset the clock.
 
+## Deploy
+
+Deploy only when the owner asks for it: the script restarts the application that runs the house.
+
+1. Build the distribution, from `home-controller/`:
+
+   ```shell
+   ./gradlew clean build testClasses -x test
+   ```
+
+   Use exactly this command. `-x test` leaves the tests out, so no test touches a real device.
+   The result is `app/build/distributions/home-controller-0.1.0.tar`.
+2. Run the script of the target from `script/`:
+
+   | Script | Target |
+   | --- | --- |
+   | `deploy-pi.sh` | the owner's house, configuration `chuma` (`PiConfigurator`); host `pi` over VPN or `pi.local` on the LAN |
+   | `deploy-pi-petr.sh` | `pi-petr`, configuration `petr` (`PiPeConfigurator`); over WireGuard |
+   | `deploy-pioa.sh` | `pioa` (`doc/rpi-oa-installation.md`); over WireGuard |
+
+   The script copies the tar and `runJar-debug.sh` to `/usr/local/bin/homeAutomation/` on the Pi,
+   and `finish-deploy.sh` unpacks it there and restarts the `homeAutomation` service. The `.bat`
+   files are the Windows variants.
+3. Check the start on the Pi: the `java` process runs and `out/app.log`, which starts anew with
+   every start of the application, holds no `ERROR` line of a kind that the log before the deploy
+   (`out/app-<date>-<n>.log.gz`) did not have. `Read failed` with a `SerialPortTimeoutException` is
+   common on `pi-petr` and comes from the serial line, not from the deploy.
+
 ## Coding conventions
 
 - Follow the existing style of the module you are editing. Mirror import order,

@@ -21,7 +21,8 @@
    sudo mkdir /usr/local/bin/homeAutomation/
    sudo chown pi /usr/local/bin/homeAutomation/
    ```
-6. Deploy app by running `home-controller/script/deploy-pi.sh`
+6. Deploy app: build it by `./gradlew clean build testClasses -x test` in `home-controller/`, then run
+   `home-controller/script/deploy-pi.sh` (other targets and details: section "Deploy" in `CLAUDE.md`)
    * running console: http://pi.local/
    * app logs: `/usr/local/bin/homeAutomation/out/`
 
