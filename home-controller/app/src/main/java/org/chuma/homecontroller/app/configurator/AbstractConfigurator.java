@@ -1,7 +1,9 @@
 package org.chuma.homecontroller.app.configurator;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
@@ -20,6 +22,7 @@ import org.chuma.homecontroller.controller.ActionBinding;
 import org.chuma.homecontroller.controller.PirStatus;
 import org.chuma.homecontroller.controller.action.Action;
 import org.chuma.homecontroller.controller.action.LouversActionGroup;
+import org.chuma.homecontroller.controller.action.LouversPressGuard;
 import org.chuma.homecontroller.controller.action.PwmActionGroup;
 import org.chuma.homecontroller.controller.action.SwitchOffAction;
 import org.chuma.homecontroller.controller.actor.ActorListener;
@@ -45,6 +48,7 @@ public abstract class AbstractConfigurator {
     final protected List<PirStatus> pirStatusList = new ArrayList<>();
     final protected List<IOnOffActor> onOffActors = new ArrayList<>();
     final protected List<LouversController> louversControllers = new ArrayList<>();
+    private final Map<LouversController, LouversPressGuard> louversPressGuards = new HashMap<>();
     final protected List<LddActor> lddActors = new ArrayList<>();
     final protected StateMap stateMap;
     Servlet servlet;
@@ -100,7 +104,8 @@ public abstract class AbstractConfigurator {
         Action[] downButtonDownAction = new Action[louversControllers.length];
         Action[] downButtonUpAction = new Action[louversControllers.length];
         for (int i = 0; i < louversControllers.length; i++) {
-            LouversActionGroup group = new LouversActionGroup(louversControllers[i], wallSwitch.getGreenLedIndicator(SwitchIndicator.Mode.SIGNAL_ANY_ON));
+            LouversPressGuard pressGuard = louversPressGuards.computeIfAbsent(louversControllers[i], c -> new LouversPressGuard());
+            LouversActionGroup group = new LouversActionGroup(louversControllers[i], wallSwitch.getGreenLedIndicator(SwitchIndicator.Mode.SIGNAL_ANY_ON), pressGuard);
             upButtonDownAction[i] = group.getUpButtonDownAction();
             upButtonUpAction[i] = group.getUpButtonUpAction();
             downButtonDownAction[i] = group.getDownButtonDownAction();

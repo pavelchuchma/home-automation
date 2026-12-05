@@ -5,6 +5,26 @@ keeps an estimate of the position from the time the relays were on; the whole wa
 `downPositionMs` given to `addLouversController` in the configurator. A new command to a louver
 always replaces the one in progress.
 
+## Wall switch
+
+`configureLouvers` binds one side of a wall switch to louvers through a `LouversActionGroup`.
+A command is given when the button is released, by how long it was down:
+
+| Button | Down for | Command |
+| --- | --- | --- |
+| upper | up to 5 s | up; stop if the louvers move up |
+| bottom | up to 0.5 s | down and closed (`blind`); stop if the louvers move down |
+| bottom | 0.5 s to 5 s | down with open slats (`outshine(0)`) |
+| any | over 5 s | none |
+
+Buttons held together act as one press. All action groups of one louvers controller share a
+`LouversPressGuard`: the first released button gives the command, and a button that was already
+down at that moment gives none. Without it, two sides of a switch mapped to the same louvers
+started the movement and stopped it at once.
+
+The upper and bottom button of one side pressed together switch the tuning mode on for 5 s:
+the louvers then move only while a button is down.
+
 ## Louver groups with a common bottom edge
 
 `LouversGroupController` drives several louvers as one. It is meant for windows under a sloped

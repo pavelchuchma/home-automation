@@ -26,9 +26,14 @@ public class LouversActionGroup {
     transient boolean downButtonIsDown;
 
     private final SecondaryMode tuningMode;
+    private final LouversPressGuard pressGuard;
 
-    public LouversActionGroup(LouversController louversController, ActorListener secondaryModeIndicator) {
+    /**
+     * @param pressGuard one instance for all groups of the louvers controller
+     */
+    public LouversActionGroup(LouversController louversController, ActorListener secondaryModeIndicator, LouversPressGuard pressGuard) {
         this.louversController = louversController;
+        this.pressGuard = pressGuard;
         upPressed = new UpPressed();
         upReleased = new UpReleased();
         downPressed = new DownPressed();
@@ -122,7 +127,7 @@ public class LouversActionGroup {
         protected void performImpl(int timeSinceLastAction) {
             if (tuningMode.isActiveAndTouch()) {
                 louversController.stop();
-            } else {
+            } else if (pressGuard.tryCommand(timeSinceLastAction)) {
                 if (louversController.getActivity() == Activity.movingUp) {
                     louversController.stop();
                 } else {
@@ -157,7 +162,7 @@ public class LouversActionGroup {
         protected void performImpl(int timeSinceLastAction) {
             if (tuningMode.isActiveAndTouch()) {
                 louversController.stop();
-            } else {
+            } else if (pressGuard.tryCommand(timeSinceLastAction)) {
                 if (timeSinceLastAction > LOUVERS_SHADOW_HOLD_TIME) {
                     louversController.outshine(0);
                 } else {
