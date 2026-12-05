@@ -69,6 +69,10 @@ Other notable directories:
   15-minute slots before a target time with a later-is-better bonus), the
   `floorHeater.*` keys in `cfg/app-state.properties`, the REST handler, the
   dialog and the INFO log lines. Design in `doc/todo/_004-floor-heating-planner.md`.
+- `doc/louvers.md` — louvers: position estimated from relay time, and louver
+  groups with a common bottom edge (`LouversGroupController`): the start delay
+  rule on the way down, how a delayed start is cancelled, and how a group shows
+  on the `/louvers` page.
 - `doc/nodes.md` — the PIC nodes on the CAN bus: firmware in `pic/node` at the
   repo root (node ID is compiled in), node 1 as the USB/CAN bridge, the UART
   framing and CAN mapping, the reboot/initialization lifecycle, connector pin

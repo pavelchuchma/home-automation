@@ -29,6 +29,7 @@ import org.chuma.homecontroller.controller.actor.OnOffActor;
 import org.chuma.homecontroller.controller.actor.PwmActor;
 import org.chuma.homecontroller.controller.controller.LouversController;
 import org.chuma.homecontroller.controller.controller.LouversControllerImpl;
+import org.chuma.homecontroller.controller.controller.LouversGroupController;
 import org.chuma.homecontroller.controller.device.LddBoardDevice;
 import org.chuma.homecontroller.controller.device.SwitchIndicator;
 import org.chuma.homecontroller.controller.device.WallSwitch;
@@ -162,6 +163,15 @@ public abstract class AbstractConfigurator {
         LouversController controller = new LouversControllerImpl(id, name, relayUp, relayDown, downPositionMs, getLouversMaxOffsetMs(), stateMap);
         louversControllers.add(controller);
         return controller;
+    }
+
+    /**
+     * Adds louvers driven as one, see {@link LouversGroupController}. The members stay controllable on their own.
+     */
+    protected LouversController addLouversGroup(String id, String name, LouversController... members) {
+        LouversController group = new LouversGroupController(id, name, members);
+        louversControllers.add(group);
+        return group;
     }
 
     private void setupSensor(NodePin pirPin, String id, String name, Action[] activateActions, Action[] deactivateActions, boolean logicalOneIsActivate) {

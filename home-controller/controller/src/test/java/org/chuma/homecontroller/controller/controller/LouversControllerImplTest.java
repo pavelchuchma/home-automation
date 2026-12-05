@@ -163,6 +163,75 @@ public class LouversControllerImplTest extends AbstractControllerTest {
     }
 
     @Test
+    public void testDelayedDown() {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.up();
+        actions.clear();
+        assertEquals(louversLength, lc.getRemainingDownMs());
+
+        long start = System.currentTimeMillis();
+        lc.blind(300);
+        long duration = System.currentTimeMillis() - start;
+        assertEquals("duration", 300 + louversLength, duration, 30d);
+
+        Iterator<ActionItem> iterator = actions.iterator();
+        assertEquals(new ActionItem(upActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "off", louversLength, 15), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals(0, lc.getRemainingDownMs());
+    }
+
+    @Test
+    public void testDelayedDownCancelledByStop() throws Exception {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.up();
+        actions.clear();
+
+        final ScheduledFuture<?> future = scheduler.schedule(lc::stop, 150, TimeUnit.MILLISECONDS);
+        long start = System.currentTimeMillis();
+        lc.blind(400);
+        long duration = System.currentTimeMillis() - start;
+        Assert.assertNull(future.get());
+        assertEquals("duration", 150, duration, 30d);
+
+        // nothing may start after the cancelled delay
+        Thread.sleep(400);
+        for (ActionItem action : actions) {
+            assertEquals(action.toString(), "off", action.actionName);
+        }
+        assertEquals(0, lc.louversPosition.getPosition());
+    }
+
+    @Test
+    public void testDelayedDownStopsMovementUp() throws Exception {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.blind();
+        actions.clear();
+
+        // going up for 200 ms, then stopped for 300 ms and back down
+        final ScheduledFuture<?> future = scheduler.schedule(() -> lc.blind(300), 200, TimeUnit.MILLISECONDS);
+        long start = System.currentTimeMillis();
+        lc.up();
+        Assert.assertNull(future.get());
+        long duration = System.currentTimeMillis() - start;
+        assertEquals("duration", 200 + 300 + 200, duration, 40d);
+
+        Iterator<ActionItem> iterator = actions.iterator();
+        // up()
+        assertEquals(new ActionItem(downActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(upActor, "on", 0), iterator.next());
+        // blind(300) stops it at once
+        assertEquals(new ActionItem(upActor, "off", 200, 20), iterator.next());
+        // and goes down after the delay
+        assertEquals(new ActionItem(upActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "off", 200, 20), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals(louversLength, lc.louversPosition.getPosition());
+    }
+
+    @Test
     public void testDownAndUp() throws Exception {
         LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
         lc.up();

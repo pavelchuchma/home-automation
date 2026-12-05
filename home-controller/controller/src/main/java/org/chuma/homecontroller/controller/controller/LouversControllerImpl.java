@@ -79,18 +79,31 @@ public class LouversControllerImpl implements LouversController {
     }
 
     @Override
+    public synchronized int getRemainingDownMs() {
+        int positionMs = louversPosition.getPosition();
+        int maxPositionMs = louversPosition.position.maxPositionMs;
+        return (positionMs >= 0) ? maxPositionMs - positionMs : maxPositionMs;
+    }
+
+    @Override
     public void up() {
         log.debug("'{}': Up", name);
         setPosition(0, 0);
     }
 
-    /**
-     * @param position value from interval <0;1>, where 0 stands for up and 1 for down
-     * @param offset   value from interval <0;1>, where 0 stands for open and 1 for closed
-     */
     void setPosition(double position, double offset) {
+        setPosition(position, offset, 0);
+    }
+
+    /**
+     * @param position     value from interval <0;1>, where 0 stands for up and 1 for down
+     * @param offset       value from interval <0;1>, where 0 stands for open and 1 for closed
+     * @param startDelayMs time to stay stopped before the movement starts
+     */
+    void setPosition(double position, double offset, int startDelayMs) {
         Validate.inclusiveBetween(0d, 1d, position);
         Validate.inclusiveBetween(0d, 1d, offset);
+        Validate.isTrue(startDelayMs >= 0, "Negative start delay: %d", startDelayMs);
 
         int desiredPositionMs = (int)(position * louversPosition.position.maxPositionMs);
         int desiredOffsetMs = (int)(offset * louversPosition.offset.maxPositionMs);
@@ -100,6 +113,9 @@ public class LouversControllerImpl implements LouversController {
             synchronized (this) {
                 actionData = aData;
                 notifyAll();
+                if (startDelayMs > 0) {
+                    waitForStart(startDelayMs, aData);
+                }
                 int currentPositionMs = louversPosition.getPosition();
                 int currentOffsetMs = louversPosition.getOffset();
 
@@ -200,6 +216,32 @@ public class LouversControllerImpl implements LouversController {
         }
     }
 
+    /**
+     * Stops the louvers and waits; a command coming meanwhile ends the wait by an exception.
+     */
+    private void waitForStart(int delayMs, Object aData) throws ExternalModificationException {
+        log.debug("{} waiting {} ms before start", name, delayMs);
+        louversPosition.stop();
+        for (IOnOffActor actor : new IOnOffActor[]{upActor, downActor}) {
+            if (actor.isOn() && !actor.switchOff(aData)) {
+                throw new RuntimeException("Failed to stop actor '" + actor.getId() + "'");
+            }
+        }
+        long deadline = System.currentTimeMillis() + delayMs;
+        long remainingMs;
+        while ((remainingMs = deadline - System.currentTimeMillis()) > 0) {
+            try {
+                this.wait(remainingMs);
+            } catch (InterruptedException e) {
+                throw new ExternalModificationException();
+            }
+            if (actionData != aData) {
+                log.debug("Modified by another thread, exiting");
+                throw new ExternalModificationException();
+            }
+        }
+    }
+
     private void wait(IOnOffActor actor, Object aData, int ms) throws ExternalModificationException {
         try {
             this.wait(ms);
@@ -213,15 +255,25 @@ public class LouversControllerImpl implements LouversController {
     }
 
     @Override
-    public synchronized void blind() {
-        log.debug("'{}': Blind", name);
-        setPosition(1, 1);
+    public void blind() {
+        blind(0);
     }
 
     @Override
-    public synchronized void outshine(double offset) {
-        log.debug("'{}': Outshine {}", name, offset);
-        setPosition(1, offset);
+    public synchronized void blind(int startDelayMs) {
+        log.debug("'{}': Blind, delay {} ms", name, startDelayMs);
+        setPosition(1, 1, startDelayMs);
+    }
+
+    @Override
+    public void outshine(double offset) {
+        outshine(offset, 0);
+    }
+
+    @Override
+    public synchronized void outshine(double offset, int startDelayMs) {
+        log.debug("'{}': Outshine {}, delay {} ms", name, offset, startDelayMs);
+        setPosition(1, offset, startDelayMs);
     }
 
     @Override

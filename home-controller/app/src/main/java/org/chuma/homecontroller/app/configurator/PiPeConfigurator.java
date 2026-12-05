@@ -91,6 +91,7 @@ public class PiPeConfigurator extends AbstractConfigurator {
         LouversController zObyvak5 = addLouversController("lvObyvak5", "Obyvák5", releBoard3.getRelay(12), releBoard3.getRelay(11), 37_000);
         LouversController zObyvak6 = addLouversController("lvObyvak6", "Obyvák6", releBoard2.getRelay(5), releBoard2.getRelay(6), 48_000);
         LouversController zObyvak7 = addLouversController("lvObyvak7", "Obyvák7", releBoard2.getRelay(1), releBoard2.getRelay(2), 59_000);
+        LouversController zObyvakHore = addLouversGroup("lvObyvakHore", "ObyvakHore", zObyvak4, zObyvak5, zObyvak6, zObyvak7);
         LouversController zObyvak8 = addLouversController("lvObyvak8", "Obyvák8", releBoard1.getRelay(3), releBoard1.getRelay(4), 57_000);
         LouversController zSchodiste = addLouversController("lvSchodiste", "Schodiště", releBoard2.getRelay(13), releBoard2.getRelay(14), 45_000);
         LouversController zZpajz = addLouversController("lvSpajz", "Špajz", releBoard3.getRelay(4), releBoard3.getRelay(3), 45_000);
@@ -179,13 +180,13 @@ public class PiPeConfigurator extends AbstractConfigurator {
         configureLouvers(krbSw1, WallSwitch.Side.LEFT, zSchodiste);
         configureLouvers(krbSw1, WallSwitch.Side.RIGHT, zObyvak8);
         configureLouvers(krbSw2, WallSwitch.Side.LEFT, zObyvak2, zObyvak3);
-        configureLouvers(krbSw2, WallSwitch.Side.RIGHT, zObyvak4, zObyvak5, zObyvak6, zObyvak7);
+        configureLouvers(krbSw2, WallSwitch.Side.RIGHT, zObyvakHore);
         configureLouvers(krbSw3, WallSwitch.Side.LEFT, zObyvak1);
         configureLouvers(krbSw3, WallSwitch.Side.RIGHT, zKuchyn, zObyvak1, zObyvak2, zObyvak3, zObyvak8, zSchodiste);
 
         configureLouvers(kuchynSw1, WallSwitch.Side.LEFT, zObyvak1);
         configureLouvers(kuchynSw1, WallSwitch.Side.RIGHT, zKuchyn);
-        configureLouvers(kuchynSw2, WallSwitch.Side.LEFT, zObyvak4, zObyvak5, zObyvak6, zObyvak7);
+        configureLouvers(kuchynSw2, WallSwitch.Side.LEFT, zObyvakHore);
         configureLouvers(kuchynSw2, WallSwitch.Side.RIGHT, zKuchyn, zObyvak1, zObyvak2, zObyvak3, zObyvak8, zSchodiste);
         configureLouvers(kuchynSw3, WallSwitch.Side.RIGHT, zZpajz);
 

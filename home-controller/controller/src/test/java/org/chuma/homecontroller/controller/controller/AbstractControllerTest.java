@@ -1,13 +1,14 @@
 package org.chuma.homecontroller.controller.controller;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 import org.chuma.homecontroller.controller.actor.IOnOffActor;
 
 public class AbstractControllerTest {
-    List<ActionItem> actions = new ArrayList<>();
+    List<ActionItem> actions = Collections.synchronizedList(new ArrayList<>());
 
     static class ActionItem {
         IOnOffActor actor;

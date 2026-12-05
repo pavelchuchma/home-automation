@@ -4,7 +4,7 @@ window.onload = function () {
     try {
         status = new Status('/rest/louvers/status', 750, function () {
             drawItems();
-        }, getLouversComponents(), getBaseUrl());
+        }, getLouversComponents(), getBaseUrl(), id => new LouversItem(id));
         status.startRefresh();
     } catch (e) {
         printException(e);
