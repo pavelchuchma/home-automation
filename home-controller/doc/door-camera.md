@@ -3,7 +3,7 @@
 Two identical USB webcams on a separate Raspberry Pi Zero 2 W stream MJPEG over wired
 Ethernet, through a USB hub with built-in Ethernet; Wi-Fi stays connected as a fallback. The
 plan is to show them on the wall tablet when the door bell rings or the PIR at the entrance fires. That is
-not built yet; for the design see "Room for the door camera" in
+not built yet; for the design see "Door camera view" in
 [todo/008-photo-frame.md](todo/008-photo-frame.md). This document describes the device,
 how it is set up, and how to check it.
 

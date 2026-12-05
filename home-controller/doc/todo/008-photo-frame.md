@@ -85,6 +85,12 @@ other findings are open there.
 64-bit, `ustreamer` as a systemd service streaming the HP Webcam HD 3300 at 720p. Description,
 installation and the first measurements are in `doc/door-camera.md`. The page side (camera view
 on the tablet) is not built. Still part of "Room for the door camera", not of this issue.
+2026-12-05: the camera view on the tablet designed with the owner (ring or entrance PIR shows the
+camera, Home and door opener buttons over the video, mute by the vestibule PIRs); see "Door
+camera view". Nothing implemented.
+2026-12-05 (later): the two open points decided (the PIR does not wake the screen in the quiet
+hours; after a wake the times of the view run from its end) and the implementation planned in
+six steps, see "Implementation plan (2026-12-05)" there. Next: step 1, `DoorCameraController`.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -391,6 +397,9 @@ Gestures:
   dark; the page would then need a signal from home-controller. Not built now.
 
 ### Room for the door camera
+
+2026-12-05: designed in "Door camera view (design, 2026-12-05)" below; that section is the
+current one. The text here is the earlier sketch.
 
 Not built now. What this issue has to respect:
 
@@ -1148,6 +1157,305 @@ They decide between branches of the plan, and each takes minutes:
 
 Steps 1 to 6 can be tried in a desktop browser without the tablet, by opening the address
 of the shell page.
+
+## Door camera view (design, 2026-12-05)
+
+Status 2026-12-05: design agreed with the owner in a discussion, nothing implemented. Next:
+step 1 of "Implementation plan (2026-12-05)" below. The camera Pi runs
+(`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
+for the door camera". Class and file names are proposals. One camera for now (port 8080).
+
+### Decisions (owner, 2026-12-05)
+
+- The camera shows on the tablet when somebody rings the door bell or the PIR in front of the
+  upper entrance (`pirVchH`, "Vchod hore") sees movement. Both also wake a screen that is off.
+- It ends 60 s after the last ring, or 30 s after the end of the movement, whichever is later.
+  Then the tablet goes back to what it showed before: the console, or the photo frame on the
+  same photo with the photo timer started again.
+- The camera interrupts every view, also a console somebody is using. The quick way back is the
+  Home button.
+- Buttons lie over the video: **Home** and **Bzučák** (door opener, the `openDoor` action of
+  `/nodes`), one tap, no confirmation, far from each other.
+- Home goes to the console (as in the photo frame) and mutes the entrance PIR for 3 minutes.
+  A ring during that time shows the camera again.
+- Activity of the vestibule PIRs `pirZadHVch` ("Zadveri hore vchod") or `pirZadHCh` ("Zadveri
+  hore chodba") mutes the entrance PIR for 3 minutes: somebody who leaves the house walks
+  through the vestibule first and does not wake the tablet.
+- A view held by the PIR alone lasts at most 3 minutes; the PIR shows the camera again only
+  after 1 minute without movement. A ring has no limit.
+- A camera button for a view on demand comes to the photo frame buttons only. Later (not now):
+  buttons for the photo frame and the camera in the console with the floor plan.
+- No sound on the tablet at a ring for now; the bell in the living room rings through its relay.
+
+### Behaviour
+
+`DoorCameraController` on the server decides whether the camera shows; the page only follows.
+The view is on while one of these holds:
+
+| Part | Starts | Ends |
+| --- | --- | --- |
+| ring | any button of `zvonekLevySw` / `zvonekPravySw` | 60 s after the last ring |
+| movement | activation of `pirVchH`, unless muted or blocked by the limit | 30 s after the deactivation; at once when the PIR gets muted; 3 minutes after its start (limit) |
+| door opener | Bzučák pressed in the camera view | 30 s after the press, to see the visitor enter |
+
+- **Mute** of the entrance PIR: until 3 minutes after the last edge (activation or deactivation)
+  of `pirZadHVch` / `pirZadHCh`, or after Home. While muted, the PIR neither starts nor holds a
+  view. It does not touch the ring part.
+- **Limit:** after a movement view ran into its 3 minutes, the PIR starts a view again only when
+  it was inactive for 60 s.
+- **Home** ends the whole view (ring part included) and mutes the PIR.
+- Known and accepted: somebody coming home is seen by the entrance PIR first, so the camera
+  shows for the few seconds until a vestibule PIR mutes it.
+
+### Screen
+
+- A ring wakes a screen that home-controller turned off, also in the quiet hours (01:00 to
+  06:00). The PIR wakes it outside the quiet hours only (owner, 2026-12-05). In the quiet hours
+  the PIR still shows the camera on a screen that is on.
+- A door event is not presence. When the view ends and nobody was present since the wake (PIR
+  of the tablet, touch), the screen is turned off again at once, not after 10 minutes.
+- The page reports a sign of life when it becomes visible, and that counts as presence today.
+  After a wake for the door it must not: `POST /rest/photoframe/touch` gets a reason (`load`,
+  `visible`, `touch`), and `visible` during a door view is not presence.
+- A parked controller (tablet off the charger, another app in front) calls nothing, as for
+  presence. The decision of 2026-11-16 holds: home-controller never takes a tablet used by hand.
+  Proposed again on 2026-12-05, the owner did not object. A page that is visible anyway still
+  shows the camera, as the page gets the event by itself.
+- A tablet asleep for hours ignores requests for most of a minute, so the 60 s of a ring could
+  pass before the screen is on. So when a wake was needed, the times of the view run from the
+  end of the wake (owner, 2026-12-05).
+
+### Server
+
+- `DoorCameraController` (`extensions/.../external/tablet/`): own thread and clock, like
+  `TabletScreenController`; the sensor actions only queue events. Inputs: `ring()`,
+  `entranceMotion(active)`, `vestibuleActivity()`, `home()`, `doorOpened()`. Output: a listener
+  with the state `{show, reason}`, called on every change; the end is timed here, never by the
+  page. The times are constants of `PiConfigurator.createDoorCameraController()`.
+- `TabletScreenController`: `doorViewStarted(alsoInQuietHours, wakeFinished)` and
+  `doorViewEnded()`.
+- Channel to the page: a WebSocket at `/web-socket/tablet` (`DoorCameraWebSocketHandler`; the
+  infrastructure and `websocket.js` with its reconnect exist, used by the simulation so far).
+  The state goes to every connected page on a change and to a page right after it connects.
+  The message carries the stream address.
+- `DoorCameraHandler` at `/rest/doorcamera`: `POST /home`, `POST /open` (runs the door opener
+  action and extends the view), `GET` the state for debugging.
+- Option `doorCamera.streamUrl` in `cfg/app.properties`: `http://<camera-ip>:8080/stream`. An
+  IP address, as the tablet does not resolve `.local` names. Empty = no door camera at all.
+  Checked like the tablet URLs (`UrlOptionValidator`). The stream goes from the camera Pi to the
+  tablet directly, not through home-controller.
+- Only `PiConfigurator` has it. Wiring: the controller's actions are added to the bell bindings,
+  to both edges of `pirVchH` and to both edges of the two vestibule PIRs.
+- Log at INFO: `Door camera shown (ring | movement)`, `Door camera hidden after N s (timeout |
+  home | muted | limit)`; the mute itself at DEBUG, as the vestibule PIRs fire all day.
+
+### Page
+
+- `tablet.js` becomes the view manager: the camera is a third layer above the console and the
+  photo frame (`doorCamera.js`, `doorCamera.css`, `<div id="doorCamera">` in `tablet.html`).
+- Show: the idle timer stops, the console is hidden (so it does not poll), the frame is paused
+  with a new `pause()` that stops its timers but keeps the position and the day view (`hide()`
+  leaves the day view). Hide: `resume()` renders the same photo and starts the photo timer (or
+  the day return timer) from zero; a console comes back with the idle timer from zero.
+- The stream is an `<img>` created at show and removed from the document at hide, so the
+  30 to 45 Mbit/s flow only while the camera is seen. On `error`: "Kamera nedostupná" and a new
+  try every 2 s; the buttons work meanwhile.
+- The buttons stay visible all the time: Home bottom left, Bzučák bottom right; Bzučák is lit
+  for the 5 s of the relay. Home: `POST /rest/doorcamera/home`, then the console.
+- The page asks for the state again when it becomes visible (a message over the socket). When
+  the socket is closed for more than 10 s, a camera view is hidden, so a stopped home-controller
+  does not leave the camera on.
+- 📷 among the photo frame buttons: a view on demand, local to the page, closed after 60 s
+  without a touch (back to the frame) or by Home. A view asked for by the server takes it over.
+
+### Implementation plan (2026-12-05)
+
+Written against the code as of commit `fe31358`. Nothing is implemented yet. Each step is one
+commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
+and is ticked off here with a dated line when done. None of the tests below touches the tablet,
+the camera or another device; read a test before running it all the same (see `CLAUDE.md`).
+
+#### What the code gives
+
+- `Action` is `perform(int)` plus `getActor()`; `GenericCodeAction` wraps a lambda.
+  `ActionBinding(pin, Action[] onLow, Action[] onHigh)`; a button press is the low edge.
+- The bell: `zvonekAction` (`SwitchOnActionWithTimer(obyvakZasLZvonek, 5)`) bound to the four
+  buttons of `zvonekLevySw` and of `zvonekPravySw` (`PiConfigurator`, "zadveri venku"). The door
+  opener: `bzucakAction` (`SwitchOnActionWithTimer(bzucakDvere, 5)`), also the servlet action
+  `openDoor`.
+- `setupPir(pin, id, name, Action[] activate, Action[] deactivate)`; the `actions(...)` helper of
+  `PiConfigurator` drops nulls. `pirVchH`, `pirZadHVch` and `pirZadHCh` have light actions today.
+- `TabletScreenController` is created after the bell bindings (it only needs `pirStatusList`
+  lazily), so its creation can move up. Its work runs on one thread; `parked` and
+  `screenStateKnown` are fields of that thread, "turned off by me" is in the `StateMap`.
+  `tick()` every minute turns the screen off; `onPageSignal()` counts every sign of life as
+  presence.
+- `TabletScreenControllerTest` has a `FakeTablet`, a `MemoryStateMap` and a `MutableClock`, and
+  calls the package-private `handle…()` / `tick()` methods directly, without the executor.
+- WebSocket: `Servlet` takes a list of `WebSocketHandler` and serves them under `/web-socket`;
+  `PiConfigurator` passes an empty list today. Pattern in `SimulationWebSocketHandler`: a set of
+  adapters, `AbstractWebSocketAdapter.sendText()`, `onWebSocketText()` for messages from the
+  page. Page side: `SimpleWebSocket` in `websocket.js` (reconnect after 1 s, no open / close
+  hook), URL `"ws://" + host + "/web-socket/<path>"` as in `simulation.js`.
+- `PhotoFrameHandler` is a plain `Handler` with sub-paths and a static, testable core; its
+  `POST /touch` calls `onPageSignal(remoteAddr)`. `tablet.js` sends it on load, on visible and on
+  a touch (at most once in 30 s).
+- `PhotoFrame.hide()` leaves the day view and stops the timers; `_isRunning()` is
+  `shown && !document.hidden`; `_restartPhotoTimer()` starts the 30 s from zero.
+- Options: `default-app.properties` holds the defaults, `UrlOptionValidator` checks URL options
+  at start-up and when saved.
+
+#### Step 1: `DoorCameraController` ⬜
+
+`extensions/.../external/tablet/DoorCameraController.java`, test `DoorCameraControllerTest`.
+
+- `record Config(Duration ringTime, Duration motionTail, Duration openTime, Duration mute,
+  Duration motionLimit, Duration motionQuiet)`: 60 s, 30 s, 30 s, 3 min, 3 min, 60 s.
+- Collaborators, both interfaces declared in the class so the test fakes them:
+  - `Screen`: `boolean doorViewStarted(boolean alsoInQuietHours, Runnable wakeFinished)` (true =
+    a wake was started and `wakeFinished` will be called) and `void doorViewEnded()`. Null = no
+    screen control.
+  - `Listener`: `void changed(State state)` with `record State(boolean show, Reason reason)`,
+    `Reason` = `RING`, `MOVEMENT`, `DOOR_OPENER`.
+- Public inputs, each only queues the work on the controller's own thread ("DoorCameraController",
+  a single-thread scheduled executor, as in `TabletScreenController`): `ring()`,
+  `entranceMotion(boolean active)`, `vestibuleActivity()`, `home()`, `doorOpened()`, plus
+  `getState()` and action getters for the bindings (`getRingAction()`,
+  `getEntranceMotionAction(boolean active)`, `getVestibuleAction()`).
+- The logic is in package-private `handle…()` methods and `evaluate()`, called by the test
+  directly with a `MutableClock`:
+  - state: `ringUntil`, `openUntil`, `motionStart` (null = no movement view), `pirActive`,
+    `pirInactiveSince`, `mutedUntil`, `limitHit`, `waking`, `shown`, `shownSince`;
+  - `evaluate()`: the ring part is on until `ringUntil`, the door opener part until `openUntil`,
+    the movement part while `motionStart` is set, the PIR is not muted, the limit is not reached
+    and the PIR is active or went inactive less than `motionTail` ago. It ends a finished
+    movement part (and sets `limitHit` when the limit ended it), calls the listener and the
+    screen on a change, logs, and returns the next moment to evaluate; the executor schedules it;
+  - `handleEntranceMotion(true)`: starts a movement part only on this edge, when not muted and,
+    after a limit, when the PIR was inactive for `motionQuiet` before it. A PIR still active
+    when a mute runs out starts nothing;
+  - `handleVestibule()` and `handleHome()` set `mutedUntil`; Home also clears every part;
+  - the wake: `handleRing()` asks the screen with `alsoInQuietHours = true`, a new movement part
+    with `false`. While `waking`, no part ends. `handleWakeFinished()` restarts the times from
+    now: `ringUntil`, `openUntil`, `motionStart`, and the 30 s after a movement that ended during
+    the wake.
+- Tests: a ring shows for 60 s; a second ring extends; movement holds and ends 30 s after the
+  deactivation; ring and movement, the later end wins; a vestibule edge ends a movement view at
+  once but not a ring view; a muted PIR starts nothing, an activation after the mute does; Home
+  ends everything and mutes, a ring right after it shows again; the limit ends a view after
+  3 min and the PIR shows again only after 60 s inactive; the door opener adds 30 s; a wake
+  freezes the times and they restart at its end; the screen gets `doorViewStarted` /
+  `doorViewEnded` in pairs; the listener gets no duplicate states.
+- Run: `./gradlew :extensions:test --tests "*DoorCameraControllerTest*"`.
+
+#### Step 2: screen control ⬜
+
+`TabletScreenController` implements `DoorCameraController.Screen`; tests added to
+`TabletScreenControllerTest`.
+
+- `doorViewStarted(alsoInQuietHours, wakeFinished)`: marks a door view as running and returns
+  true, with a wake queued, when the controller is not parked, the quiet hours allow it and the
+  screen is "turned off by me" or its state is not known yet (after a start-up; the wake then
+  reads the state and ends at once when the screen is on). `parked` becomes `volatile`. A second
+  call while the wake runs queues nothing and returns true. The wake is the existing `wake()`
+  with its own log line (`Tablet screen on (door)`); it remembers that it really turned the
+  screen on, and when. `wakeFinished` runs when the wake ends, whatever its result.
+- `doorViewEnded()`: when this view turned the screen on and no presence came after that, turn
+  the screen off now (the existing `screenOff()`, log `Tablet screen off after the door view`).
+- While a door view runs, `tick()` does not turn the screen off, and a page signal that is not
+  a touch is not presence. `onPageSignal(remoteAddress, boolean touch)`; resuming a parked
+  controller works as before for every signal from the tablet.
+- `PhotoFrameHandler`: `POST /touch?reason=load|visible|touch`; a missing reason means `touch`
+  (a page still cached). `tablet.js`: `reportSignOfLife(reason)`.
+- A door event never sets `lastPresence`.
+- Tests: a ring wakes a screen turned off here, also in the quiet hours; movement does not in
+  the quiet hours; a parked controller makes no call and returns false; the screen is turned off
+  again at the end of the view; not when a PIR of the tablet or a touch came meanwhile; a
+  `visible` signal during the view does not prevent it; no screen off by `tick()` during the
+  view; a screen that was on is left on. `PhotoFrameHandlerTest`: the reason parameter.
+- Run: `./gradlew :extensions:test --tests "*TabletScreenControllerTest*"` and
+  `./gradlew :app:test --tests "*PhotoFrameHandlerTest*"`.
+
+#### Step 3: channel, REST, wiring ⬜
+
+- Option `doorCamera.streamUrl=` with a comment in `default-app.properties`, checked by
+  `UrlOptionValidator` like the tablet URLs. Empty: no controller, no handlers.
+- `app/.../servlet/ws/DoorCameraWebSocketHandler` at `/tablet` (so `/web-socket/tablet`):
+  implements `DoorCameraController.Listener`; sends
+  `{"show": true, "reason": "ring", "streamUrl": "…"}` to every connected page on a change, to a
+  page when it connects, and as the answer to the text message `state`.
+- `app/.../servlet/rest/DoorCameraHandler` at `/rest/doorcamera`: `POST /home` →
+  `controller.home()`; `POST /open` → the door opener action and `controller.doorOpened()`;
+  `GET` → the state as JSON; other methods 405. Test `DoorCameraHandlerTest` with a fake
+  controller and action.
+- `PiConfigurator`:
+  - move `createTabletScreenController()` above the bell bindings and add
+    `createDoorCameraController(tabletScreenController)` (null when the option is empty);
+  - the bell bindings get `actions(zvonekAction, ringAction)` as the low-edge actions;
+  - `pirVchH`: the entrance actions added to both edges; `pirZadHVch`, `pirZadHCh`: the
+    vestibule action added to both edges;
+  - `wsHandlers.add(...)`, `handlers.add(new DoorCameraHandler(...))`, `start()` beside the
+    photo frame manager.
+- Check: the build, the handler test, and on the Mac the state over `GET /rest/doorcamera`.
+
+#### Step 4: page ⬜
+
+- `websocket.js`: optional `onopen()` / `onclose()` hooks on `SimpleWebSocket` (the simulation
+  page is not affected).
+- `tablet.html`: `<div id="doorCamera" hidden>` with a message paragraph and the buttons Home
+  (bottom left) and Bzučák (bottom right); 📷 (`data-action="camera"`) among the photo frame
+  buttons; the scripts `websocket.js` and `doorCamera.js`, the style `doorCamera.css`.
+- `doorCamera.js`, class `DoorCamera(root, callbacks)`: `show(streamUrl)` creates the `<img>`,
+  `hide()` removes it from the document; on `error` the message "Kamera nedostupná" and a new
+  `<img>` after 2 s; the buttons call `POST /rest/doorcamera/home` and `/open` (Bzučák lit for
+  5 s) and the callbacks.
+- `photoFrame.js`: `pause()` stops the photo, manifest and day timers without leaving the day
+  view; `resume()` renders, starts the photo timer or the day return timer from zero and polls
+  a day batch that was running; `_isRunning()` and `_onKey()` respect the pause; a new `onCamera`
+  callback for 📷.
+- `tablet.js` as the view manager: it remembers the view under the camera (console or frame).
+  Camera on: stop the idle timer, hide the console, `pause()` the frame, show the camera. Camera
+  off: `resume()` the frame or show the console and restart the idle timer. Home in the camera
+  always ends in the console. It owns the socket: a `show` state opens the camera, a state
+  without `show` closes one opened by the server; `state` is sent when the page becomes visible;
+  the camera is closed when the socket stays closed for 10 s. The view on demand is local:
+  closed after 60 s without a touch (`cameraSeconds` in `getPhotoFrameConfig()`), taken over by
+  a `show` from the server.
+- Touches on the camera layer count as activity (sign of life with the reason `touch`).
+- Check in headless Chrome on the Mac as in steps 5 and 6 of the photo frame (1920 × 1200, over
+  the DevTools protocol): a view from the console and back; from the frame and back on the same
+  photo with the timer from zero; from the day view and back into it; Home; 📷 and its timeout;
+  a stream address that does not answer. The server side is driven by `POST` requests of a
+  small test hook or by a fake WebSocket server; no bell or PIR is needed for it.
+
+#### Step 5: documentation ⬜
+
+- `doc/door-camera.md`: a section for the tablet side (behaviour, option, REST, WebSocket, log
+  lines, tests), and the opening paragraph no longer says "not built yet".
+- `doc/photo-frame.md`: the page (third layer, 📷), the screen control (door view, reason of the
+  sign of life), the REST table.
+- `CLAUDE.md`: the entries for `doc/photo-frame.md` and `doc/door-camera.md`.
+- `../RaspberryPI/Install.md` §16: `doorCamera.streamUrl` in `cfg/app.properties`, and a line in
+  the change table at its end.
+- `../tablet/doc/integration-design.md`: the door bell rows and the answered open questions.
+
+#### Step 6: deploy and checks on the tablet ⬜
+
+Deploy only on the owner's request (`CLAUDE.md`, "Deploy"). Before it: a fixed address for the
+camera Pi's Ethernet interface and `doorCamera.streamUrl` set on the Pi. Then the list "To check
+on the tablet" below, and by hand: a ring with the screen on, a ring with the screen off, a ring
+in the quiet hours, movement, leaving the house through the vestibule (no camera), coming home,
+Home, Bzučák.
+
+### To check on the tablet
+
+- ⬜ The WebSocket after a screen off: does it stay connected, or reconnect within about a second
+  after the wake?
+- ⬜ Removing the `<img>` really ends the stream (`clients` in `/state` of the camera back to 0).
+- ⬜ How long `pirVchH` stays active and how often it fires without a person (wind, sun, cats);
+  from the log with `script/sensor_events.py`. It decides how often the camera shows.
+- ⬜ Delay of the picture at 30 fps ("slightly behind" on 2026-12-05); try 15 fps on the camera.
+- ⬜ A fixed address for the camera Pi's Ethernet interface (reservation on the router).
 
 ## Open points
 
