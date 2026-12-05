@@ -43,6 +43,19 @@
         <appender-ref ref="applicationLog"/>
     </logger>
 
+    <!-- louvers commands from wall switches and from the web, with the position estimates -->
+    <logger name="org.chuma.homecontroller.controller.action.LouversActionGroup" level="DEBUG" additivity="false">
+        <appender-ref ref="applicationLog"/>
+    </logger>
+
+    <logger name="org.chuma.homecontroller.controller.controller.LouversControllerImpl" level="DEBUG" additivity="false">
+        <appender-ref ref="applicationLog"/>
+    </logger>
+
+    <logger name="org.chuma.homecontroller.controller.controller.LouversGroupController" level="DEBUG" additivity="false">
+        <appender-ref ref="applicationLog"/>
+    </logger>
+
     <logger name="org.chuma.homecontroller.base.packet.PacketSerializer" level="DEBUG" additivity="false">
         <appender-ref ref="applicationLog"/>
     </logger>
