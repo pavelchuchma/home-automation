@@ -89,6 +89,14 @@ Other notable directories:
   `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
   PIRs over FreeKiosk, quiet hours, the parked mode), the options and the log
   lines. Design in `doc/todo/008-photo-frame.md`.
+- `doc/door-camera.md` — the door cameras: a separate Raspberry Pi Zero 2 W
+  with two HP Webcam HD 3300, each streaming MJPEG with its own `ustreamer`
+  (ports 8080 and 8081) over a USB hub with built-in Ethernet, Wi-Fi as
+  fallback (endpoints `/stream`, `/snapshot`, `/state`), its full installation
+  (OS, locale, packages, network, templated systemd unit with cameras told
+  apart by hub port), measured frame rate and bandwidth (Wi-Fi vs. Ethernet,
+  one and two cameras), and troubleshooting. Its hostname is private and
+  written as `<camera-host>`.
 - `../tablet/` (repo root, outside this module) — the wall tablet (Galaxy
   Tab A, non-rooted Android 11) driven from this app through the FreeKiosk
   REST API: device, FreeKiosk setup and API, test results, helper scripts.

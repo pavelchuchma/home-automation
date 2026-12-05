@@ -81,6 +81,10 @@ are fixed and committed (`4a25d7b`, `8634477`), not deployed: a screen turned on
 off again after the delay, and a malformed `tablet.api.url` / `tablet.page.url` no longer stops the
 start-up and is rejected when saved (details under "Screen control" in "Implementation plan"). The
 other findings are open there.
+2026-12-02 (evening): the door camera Pi is set up: Raspberry Pi Zero 2 W, Raspberry Pi OS Lite
+64-bit, `ustreamer` as a systemd service streaming the HP Webcam HD 3300 at 720p. Description,
+installation and the first measurements are in `doc/door-camera.md`. The page side (camera view
+on the tablet) is not built. Still part of "Room for the door camera", not of this issue.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -405,6 +409,7 @@ Not decided as a design; recorded from a discussion with the owner.
 - **Device:** a Raspberry Pi Zero 2 W with an older USB webcam, streaming to the tablet over
   Wi-Fi. It is a separate Pi, not the home-automation Pi, so its setup does not go into
   `RaspberryPI/Install.md`; where it is documented is to be decided when it is built.
+  2026-12-02: built; documented in `doc/door-camera.md`.
 - **Stream:** MJPEG passed through as the camera sends it, served by `ustreamer` (or
   `mjpg-streamer`), at 1280×720 and 10–15 fps. The Pi only forwards ready JPEG frames, so
   the CPU is almost idle. The page shows it with a plain `<img src=".../stream">`: no WebRTC,
@@ -416,6 +421,17 @@ Not decided as a design; recorded from a discussion with the owner.
   about 4–8 Mbit/s at 10–15 fps and 10–20 Mbit/s at 30 fps. Every client gets its own copy
   of the stream, so two viewers double it. H.264 (hardware encoder on the Zero) would need
   5–10× less, but a browser needs WebRTC or HLS for it; keep that only as a fallback.
+  2026-12-05: confirmed, Pi → Mac only 9.2 Mbit/s over Wi-Fi. A USB hub with built-in
+  Ethernet gives 136 Mbit/s in the same place; the camera now streams over the cable, Wi-Fi
+  stays as a fallback. Details in `doc/door-camera.md`.
+  2026-12-05 (later): a second identical camera added on the same Pi, on its own port (8081).
+  Both run at 1280×800 and 30 fps at once in room light, 32–44 Mbit/s each; the 10–20 Mbit/s
+  estimate above was too low for 30 fps.
+  2026-12-05: a camera stream plays smoothly in the tablet's ordinary browser (outside
+  FreeKiosk so far), so the tablet's connectivity to the camera Pi is verified.
+  2026-12-05 (later): also inside FreeKiosk, as an `<img>` over plain HTTP in `/tablet`. One
+  stream: 30 fps, usable. Two at once: about 1 s lag, the tablet's Wi-Fi (86 Mbit/s link) is
+  the limit. `.local` names do not resolve on the tablet, so the camera needs a fixed IP.
 - **Camera: HP Webcam HD 3300** (USB `03f0:e307`). Compared on the Mac on 2026-11-29 by its
   UVC descriptors and a 720p snapshot:
 
@@ -435,6 +451,10 @@ Not decided as a design; recorded from a discussion with the owner.
 - **Audio** (door intercom) is not in the MJPEG stream and would need its own path.
 - **Check when built:** `v4l2-ctl --list-formats-ext` on the Zero, the Wi-Fi signal at the
   door, and how the 2.4 GHz link copes with 720p at 15 fps.
+  2026-12-02: formats checked on the Zero (MJPEG 720p/800p at 30 fps, as on the Mac). At a
+  desk in the evening, 720p at a requested 15 fps gave about 8 fps (auto exposure in the
+  dark) and 3.6 Mbit/s per client. Signal at the door and daylight still open. Details in
+  `doc/door-camera.md`.
 
 ## Implementation plan (2026-11-24)
 

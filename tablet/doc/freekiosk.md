@@ -184,7 +184,11 @@ Another app was opened on the tablet, then each call was tried in turn. Every on
   and auto-start settings matter.
 - `executed: true` means only that the command was accepted, not that it had an effect.
 - `POST /api/js` takes `{"code": "<javascript>"}`. Its result is not returned, and a
-  `location.hash` change made that way does not show in `webview.currentUrl`.
+  `location.hash` change made that way does not show in `webview.currentUrl`. To get values
+  back, let the code load an image from a URL whose query carries them, and log the
+  requests on a small HTTP server (used for the door camera test, 2026-12-05).
+- `/api/screenshot` returns a blank page while the WebView shows a raw MJPEG URL, but shows
+  the picture when an HTML page holds the stream in an `<img>` (2026-12-05).
 
 ### Settings PIN rejected (2026-11-16)
 

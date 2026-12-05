@@ -135,6 +135,12 @@ Because the charger stays connected, "plugged in" remains usable as the on-wall 
 - Where do the tablet address and the API key live in the local config (git-ignored, see
   the repository hygiene rules in `home-controller/CLAUDE.md`)?
 - Does the door camera offer a stream the tablet can show without WebRTC?
+  2026-12-05: yes. The camera Pi serves MJPEG (`ustreamer`), and the tablet's ordinary browser
+  shows it smoothly. Also checked inside FreeKiosk: an `<img>` with the stream over plain
+  HTTP in the page `/tablet` works. One stream runs at 30 fps and is usable; two at once
+  exceed the tablet's Wi-Fi and lag about 1 s. The tablet does not resolve `.local` names,
+  so the camera needs a fixed IP address. Details in `home-controller/doc/door-camera.md`
+  ("Checked on the wall tablet").
 - Which volume does the door bell use?
 
 ## Test plan
