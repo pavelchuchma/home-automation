@@ -13,8 +13,9 @@ created: 2026-12-05
 **Status 2026-12-05:** open, waiting for data. The cause is not known. The owner's hypothesis (both
 sides of the switch pressed together) is ruled out as the cause of this symptom. The user promised
 to report the exact time when it happens again; then the log decides (see "Next steps").
-The louvers DEBUG log is enabled in `logback.xml` but not deployed yet; an incident before the next
-deployment has to be read from the button and relay lines only.
+The louvers DEBUG log and the press guard run on `pi-petr` since 2026-12-05 14:56 (commits `c24d179`,
+`a3ba1bf`); the DEBUG lines were seen in the log right after the start. An incident before that
+time has to be read from the button and relay lines only.
 
 ## Summary
 
@@ -134,6 +135,7 @@ What the result means:
   `LouversGroupController` at DEBUG. The file is packed in the application jar and shared by all
   deployments, so it is on everywhere, from the next deployment on. It adds about a dozen lines
   per command.
+- 2026-12-05 14:56: deployed to `pi-petr`. Not deployed to the other targets.
 - A command shows as `'KoupelnaDole': Blind, delay 0 ms` (`Outshine 0.0`, `Up`, `Stop`), followed by
   the position estimates (`Before move: desiredPos ..., currentPos ..., diff ...`), the relay times
   (`switching on actor ... for <n> ms`) and, when a later command replaced it, `Modified by another
