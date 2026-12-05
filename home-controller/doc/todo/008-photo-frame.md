@@ -91,6 +91,9 @@ camera view". Nothing implemented.
 2026-12-05 (later): the two open points decided (the PIR does not wake the screen in the quiet
 hours; after a wake the times of the view run from its end) and the implementation planned in
 six steps, see "Implementation plan (2026-12-05)" there. Next: step 1, `DoorCameraController`.
+2026-12-05 (evening): ✅ step 1 of the camera plan: `DoorCameraController` with 26 unit tests,
+committed ("Add DoorCameraController"), wired to nothing yet and not deployed. Deviations under
+step 1 there. Next: step 2, the screen control.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1161,7 +1164,9 @@ of the shell page.
 ## Door camera view (design, 2026-12-05)
 
 Status 2026-12-05: design agreed with the owner in a discussion, nothing implemented. Next:
-step 1 of "Implementation plan (2026-12-05)" below. The camera Pi runs
+step 1 of "Implementation plan (2026-12-05)" below.
+Status 2026-12-05 (evening): ✅ step 1 (`DoorCameraController`, not wired yet). Steps 2 to 6 are
+open; next: step 2, the screen control. The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
 
@@ -1270,7 +1275,8 @@ The view is on while one of these holds:
 
 ### Implementation plan (2026-12-05)
 
-Written against the code as of commit `fe31358`. Nothing is implemented yet. Each step is one
+Written against the code as of commit `fe31358`. Step 1 is done (2026-12-05), the rest is
+open. Each step is one
 commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
 and is ticked off here with a dated line when done. None of the tests below touches the tablet,
 the camera or another device; read a test before running it all the same (see `CLAUDE.md`).
@@ -1305,7 +1311,29 @@ the camera or another device; read a test before running it all the same (see `C
 - Options: `default-app.properties` holds the defaults, `UrlOptionValidator` checks URL options
   at start-up and when saved.
 
-#### Step 1: `DoorCameraController` ⬜
+#### Step 1: `DoorCameraController` ✅
+
+2026-12-05: done and committed ("Add DoorCameraController"); nothing uses the class yet. 26 tests
+pass (`DoorCameraControllerTest`), one of them with the real thread and clock and times of
+100 to 200 ms; the others call the `handle…()` methods and `evaluate()` with the `MutableClock`
+of `TabletScreenControllerTest`. Different from the text below:
+
+- The listener is set by `setListener()`, not in the constructor: the WebSocket handler of
+  step 3 is created after the controller. The constructor is `(Config, Screen, Clock)`.
+- `State.reason` is the part that holds the view now, a ring before movement before the door
+  opener. So the listener also gets a change of the reason while the view stays on (e.g. `RING`
+  then `DOOR_OPENER`); two equal states never follow each other.
+- "While `waking`, no part ends" holds for the ends by time. A mute (vestibule) and Home end
+  the movement part during a wake too.
+- New: a wake that reports no end counts as finished after 5 minutes (`WAKE_TIMEOUT`, with a
+  warning in the log), so a view cannot stay on for ever.
+- The screen is asked at every ring and at every new movement part, but not while a wake runs
+  and not for the door opener. `doorViewEnded()` comes once, at the end of a view in which the
+  screen was asked.
+- The door opener alone starts a view too (Bzučák pressed in a view on demand).
+- After the limit, an activation counts only when the PIR was inactive before it; every other
+  activation call is taken as an edge, so a lost deactivation does not block the PIR.
+- A failure of the listener or of the screen is logged and does not stop the timing.
 
 `extensions/.../external/tablet/DoorCameraController.java`, test `DoorCameraControllerTest`.
 
