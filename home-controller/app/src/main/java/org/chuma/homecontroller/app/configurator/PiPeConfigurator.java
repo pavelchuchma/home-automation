@@ -86,11 +86,11 @@ public class PiPeConfigurator extends AbstractConfigurator {
         LouversController zKuchyn = addLouversController("lvKuchyn", "Kuchyň", releBoard2.getRelay(10), releBoard2.getRelay(9), 57_000);
         LouversController zObyvak1 = addLouversController("lvObyvak1", "Obyvák1", releBoard2.getRelay(16), releBoard2.getRelay(15), 46_500);
         LouversController zObyvak2 = addLouversController("lvObyvak2", "Obyvák2", releBoard1.getRelay(1), releBoard1.getRelay(2), 61_000);
-        LouversController zObyvak7 = addLouversController("lvObyvak3", "Obyvák3", releBoard2.getRelay(3), releBoard2.getRelay(4), 61_000);
+        LouversController zObyvak3 = addLouversController("lvObyvak3", "Obyvák3", releBoard2.getRelay(3), releBoard2.getRelay(4), 61_000);
         LouversController zObyvak4 = addLouversController("lvObyvak4", "Obyvák4", releBoard3.getRelay(14), releBoard3.getRelay(13), 25_000);
         LouversController zObyvak5 = addLouversController("lvObyvak5", "Obyvák5", releBoard3.getRelay(12), releBoard3.getRelay(11), 37_000);
         LouversController zObyvak6 = addLouversController("lvObyvak6", "Obyvák6", releBoard2.getRelay(5), releBoard2.getRelay(6), 48_000);
-        LouversController zObyvak3 = addLouversController("lvObyvak7", "Obyvák7", releBoard2.getRelay(1), releBoard2.getRelay(2), 59_000);
+        LouversController zObyvak7 = addLouversController("lvObyvak7", "Obyvák7", releBoard2.getRelay(1), releBoard2.getRelay(2), 59_000);
         LouversController zObyvak8 = addLouversController("lvObyvak8", "Obyvák8", releBoard1.getRelay(3), releBoard1.getRelay(4), 57_000);
         LouversController zSchodiste = addLouversController("lvSchodiste", "Schodiště", releBoard2.getRelay(13), releBoard2.getRelay(14), 45_000);
         LouversController zZpajz = addLouversController("lvSpajz", "Špajz", releBoard3.getRelay(4), releBoard3.getRelay(3), 45_000);
@@ -148,14 +148,20 @@ public class PiPeConfigurator extends AbstractConfigurator {
         WallSwitch dvorekSw = new WallSwitch("dvorekSw", loznice, 2);
         WallSwitch pracovnaSw = new WallSwitch("pracovnaSw", pracovna, 1);
         WallSwitch koupelnaDoleSw = new WallSwitch("koupelnaDoleSw", koupelnaDole, 1);
+        WallSwitch krbSw1 = new WallSwitch("krbSw1", krb, 1);
+        WallSwitch krbSw2 = new WallSwitch("krbSw2", krb, 2);
+        WallSwitch krbSw3 = new WallSwitch("krbSw3", krb, 3);
+        WallSwitch kuchynSw1 = new WallSwitch("kuchynSw1", kuchyn, 1);
+        WallSwitch kuchynSw2 = new WallSwitch("kuchynSw2", kuchyn, 2);
+        WallSwitch kuchynSw3 = new WallSwitch("kuchynSw3", kuchyn, 3);
 
 
         configureLouvers(jujuSw, WallSwitch.Side.LEFT, zJuju);
         configureLouvers(jujuSw, WallSwitch.Side.RIGHT, zJuju);
         configureLouvers(dadaSw, WallSwitch.Side.LEFT, zDada);
         configureLouvers(dadaSw, WallSwitch.Side.RIGHT, zDada);
-        configureLouvers(matesSw, WallSwitch.Side.LEFT, zMates1);
-        configureLouvers(matesSw, WallSwitch.Side.RIGHT, zMates2);
+        configureLouvers(matesSw, WallSwitch.Side.LEFT, zMates2);
+        configureLouvers(matesSw, WallSwitch.Side.RIGHT, zMates1);
         configureLouvers(koupelnaHoreSw, WallSwitch.Side.LEFT, zKoupelnaHore);
         configureLouvers(koupelnaHoreSw, WallSwitch.Side.RIGHT, zKoupelnaHore);
         configureLouvers(ochozSw1, WallSwitch.Side.LEFT, zOchoz);
@@ -169,6 +175,19 @@ public class PiPeConfigurator extends AbstractConfigurator {
         configureLouvers(pracovnaSw, WallSwitch.Side.RIGHT, zPracovnaDvere);
         configureLouvers(koupelnaDoleSw, WallSwitch.Side.LEFT, zKoupelnaDole);
         configureLouvers(koupelnaDoleSw, WallSwitch.Side.RIGHT, zKoupelnaDole);
+
+        configureLouvers(krbSw1, WallSwitch.Side.LEFT, zSchodiste);
+        configureLouvers(krbSw1, WallSwitch.Side.RIGHT, zObyvak8);
+        configureLouvers(krbSw2, WallSwitch.Side.LEFT, zObyvak2, zObyvak3);
+        configureLouvers(krbSw2, WallSwitch.Side.RIGHT, zObyvak4, zObyvak5, zObyvak6, zObyvak7);
+        configureLouvers(krbSw3, WallSwitch.Side.LEFT, zObyvak1);
+        configureLouvers(krbSw3, WallSwitch.Side.RIGHT, zKuchyn, zObyvak1, zObyvak2, zObyvak3, zObyvak8, zSchodiste);
+
+        configureLouvers(kuchynSw1, WallSwitch.Side.LEFT, zObyvak1);
+        configureLouvers(kuchynSw1, WallSwitch.Side.RIGHT, zKuchyn);
+        configureLouvers(kuchynSw2, WallSwitch.Side.LEFT, zObyvak4, zObyvak5, zObyvak6, zObyvak7);
+        configureLouvers(kuchynSw2, WallSwitch.Side.RIGHT, zKuchyn, zObyvak1, zObyvak2, zObyvak3, zObyvak8, zSchodiste);
+        configureLouvers(kuchynSw3, WallSwitch.Side.RIGHT, zZpajz);
 
         List<WebSocketHandler> wsHandlers = new ArrayList<>();
         // page handlers
