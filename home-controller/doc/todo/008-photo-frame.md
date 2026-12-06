@@ -107,6 +107,10 @@ Pi now, nothing changes. The page does not use the channel yet. Next: step 4, th
 `tablet.js` as the view manager, `pause()` / `resume()` of the photo frame, the 📷 button);
 committed ("Show the door camera on the tablet page"), not deployed, not tried on the tablet.
 35 checks pass in headless Chrome on the Mac. Next: step 5, the documentation.
+2026-12-06 (afternoon, later): two changes after the owner's remarks, committed ("Keep asking
+for a door camera, door icon on the opener"): the page asks again every 30 s while
+home-controller has no door camera, so one turned on later needs no reload; Bzučák is a round
+button with a door icon. 37 checks pass in headless Chrome.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1522,6 +1526,14 @@ Different from the text below:
   stream. Without a door camera on the server there is no 📷 button and no reconnecting every
   second. A door camera turned on later shows after a reload of the page (the nightly reload for
   the new set does it too). A request that fails is repeated after 10 s.
+  ❌ 2026-12-06 (later), the reload is not needed any more: while home-controller has no door
+  camera, or the request fails, the page asks again every 30 s (checked: found 25 s after a
+  restart with the option set, then a ring shows the camera). This is only about the option
+  `doorCamera.streamUrl`. An outage of the camera itself, or of home-controller, was never
+  touched by it: the stream is tried again every 2 s during a view and anew with every view,
+  and the socket reconnects every second.
+  Left as it is: a door camera turned off later (option cleared, restart) leaves the page trying
+  the socket every second until its next reload.
 - 📷 is hidden until the stream address is known (class `has-camera` on the frame).
 - The message "Kamera nedostupná" lies under the picture and is also hidden on `load`, so it
   cannot stay over a stream that plays even if the WebView fires no `load` for MJPEG.
@@ -1530,6 +1542,7 @@ Different from the text below:
 - `DoorCamera(root, {onHome})`: the only callback. Home sends `POST /home` in a view on demand
   too, so it also mutes the entrance PIR there.
 - Bzučák is a wide button with the word, not an icon, as one tap opens the door.
+  ❌ 2026-12-06 (later, owner): a door icon (🚪) on a round button like Home, bottom right.
 - `pause()` also hides the caption and the buttons of the frame; the day poll does nothing while
   paused and is started again by `resume()` when a batch was running.
 - `SimpleWebSocket` got `isOpen()` beside the two hooks; `onclose()` is called after every

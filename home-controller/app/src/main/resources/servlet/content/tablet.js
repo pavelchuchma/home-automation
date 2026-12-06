@@ -17,7 +17,8 @@ const SIGN_OF_LIFE_URL = '/rest/photoframe/touch';
 const TOUCH_REPORT_MS = 30 * 1000;
 const DOOR_CAMERA_URL = '/rest/doorcamera';
 const DOOR_CAMERA_SOCKET_PATH = '/web-socket/tablet';
-const DOOR_CAMERA_PROBE_RETRY_MS = 10 * 1000;
+// how often the page asks for a door camera while home-controller has none
+const DOOR_CAMERA_PROBE_MS = 30 * 1000;
 // a camera shown by home-controller is closed when the connection to it is lost for this long
 const SOCKET_LOST_MS = 10 * 1000;
 
@@ -145,23 +146,23 @@ window.onload = function () {
         cameraDemandTimer = setTimeout(() => closeCamera(false), config.cameraSeconds * 1000);
     }
 
-    /** Asks whether home-controller has a door camera; only then the socket is opened. */
+    /**
+     * Opens the socket once home-controller has a door camera (the stream address is set there), and asks again
+     * later while it has none. Whether the camera itself answers plays no role here.
+     */
     async function connectDoorCamera() {
-        let response;
-        try {
-            response = await fetch(DOOR_CAMERA_URL, {cache: 'no-cache'});
-        } catch (e) {
-            setTimeout(connectDoorCamera, DOOR_CAMERA_PROBE_RETRY_MS);
-            return;
-        }
         let state = null;
         try {
-            // without a door camera the request ends in the default page
-            state = await response.json();
+            // without a door camera the request is redirected to the default page
+            const response = await fetch(DOOR_CAMERA_URL, {cache: 'no-cache', redirect: 'manual'});
+            if (response.ok) {
+                state = await response.json();
+            }
         } catch (e) {
+            console.warn('Tablet: door camera request failed', e);
         }
         if (state === null || !state.streamUrl) {
-            console.info('Tablet: no door camera');
+            setTimeout(connectDoorCamera, DOOR_CAMERA_PROBE_MS);
             return;
         }
         cameraSocket = new SimpleWebSocket('ws://' + location.host + DOOR_CAMERA_SOCKET_PATH);
