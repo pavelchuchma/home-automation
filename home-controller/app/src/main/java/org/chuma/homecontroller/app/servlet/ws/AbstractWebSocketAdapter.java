@@ -1,5 +1,7 @@
 package org.chuma.homecontroller.app.servlet.ws;
 
+import java.nio.ByteBuffer;
+
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.WebSocketAdapter;
 import org.slf4j.Logger;
@@ -35,6 +37,20 @@ public class AbstractWebSocketAdapter extends WebSocketAdapter {
                 session.getRemote().sendString(message);
             } catch (Exception e) {
                 log.warn("Failed to sent websocket message", e);
+            }
+        }
+    }
+
+    /**
+     * Send ping to client. The client answers it by itself, which keeps a silent connection from being closed
+     * as idle.
+     */
+    public synchronized void sendPing() {
+        if (session != null && session.isOpen()) {
+            try {
+                session.getRemote().sendPing(ByteBuffer.allocate(0));
+            } catch (Exception e) {
+                log.warn("Failed to sent websocket ping", e);
             }
         }
     }

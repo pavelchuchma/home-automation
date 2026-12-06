@@ -5,12 +5,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -153,12 +155,34 @@ public class DoorCameraHandlerTest {
         socket.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
     }
 
+    /** A page that hears nothing for minutes is pinged, so the server does not close its connection as idle. */
+    @Test
+    public void silentPageIsPinged() throws Exception {
+        startServer(Duration.ofMillis(100));
+        CountDownLatch pings = new CountDownLatch(3);
+        WebSocket socket = HttpClient.newHttpClient().newWebSocketBuilder()
+                .buildAsync(URI.create("ws://" + address + "/web-socket/tablet"), new WebSocket.Listener() {
+                    @Override
+                    public CompletionStage<?> onPing(WebSocket webSocket, ByteBuffer message) {
+                        pings.countDown();
+                        webSocket.request(1);
+                        return null;
+                    }
+                }).get(5, TimeUnit.SECONDS);
+        Assert.assertTrue("pinged again and again", pings.await(5, TimeUnit.SECONDS));
+        socket.sendClose(WebSocket.NORMAL_CLOSURE, "").get(5, TimeUnit.SECONDS);
+    }
+
     private void startServer() throws Exception {
+        startServer(Duration.ofMinutes(1));
+    }
+
+    private void startServer(Duration pingPeriod) throws Exception {
         controller = new DoorCameraController(CONFIG, null, Clock.systemDefaultZone());
         controller.start();
         List<Handler> handlers = List.of(
                 new DoorCameraHandler(controller, new GenericCodeAction(t -> calls.add("open")), STREAM_URL));
-        List<WebSocketHandler> wsHandlers = List.of(new DoorCameraWebSocketHandler(controller, STREAM_URL));
+        List<WebSocketHandler> wsHandlers = List.of(new DoorCameraWebSocketHandler(controller, STREAM_URL, pingPeriod));
         server = Servlet.createServer(new Servlet(handlers, "/", wsHandlers), 0);
         server.start();
         address = "localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort();

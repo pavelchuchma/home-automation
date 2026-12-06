@@ -287,6 +287,10 @@ connected page on a change, to a page when it connects, and as the answer to the
 movement before the door opener), `null` when hidden. `streamUrl` is always there. A page can
 get the same state twice.
 
+The handler pings every connected page each 60 s. Jetty closes a web socket without traffic
+after 5 minutes, and the state changes only with a ring or movement; without the ping the page
+would lose the connection and reconnect all day.
+
 ### Components
 
 | Part | Where | What it does |
