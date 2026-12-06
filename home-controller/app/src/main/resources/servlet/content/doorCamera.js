@@ -43,6 +43,11 @@ class DoorCamera {
         this._removeImage();
     }
 
+    /** Tells home-controller that Home ended its view; it mutes the entrance PIR there. */
+    reportHome() {
+        DoorCamera._post('/home');
+    }
+
     _connect() {
         clearTimeout(this.retryTimer);
         this._removeImage();
@@ -76,7 +81,6 @@ class DoorCamera {
     }
 
     _onHome() {
-        DoorCamera._post('/home');
         this.callbacks.onHome();
     }
 

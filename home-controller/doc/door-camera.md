@@ -204,6 +204,7 @@ The view is on while one of its parts holds:
 - **Limit:** after a movement view ran into its 3 minutes, the PIR starts a view again only
   when it was inactive for 60 s before the activation.
 - **Home** ends the whole view and mutes the PIR; a ring right after it shows the camera again.
+  Home in a view on demand (📷) only closes that view and mutes nothing.
 - Accepted: somebody coming home is seen by the entrance PIR first, so the camera shows for
   the few seconds until a vestibule PIR mutes it.
 - The times are constants in `PiConfigurator.createDoorCameraController()`.
@@ -262,7 +263,7 @@ tablet directly, not through home-controller.
 | Request | Answer |
 | --- | --- |
 | `GET` | the state, as in the web socket message |
-| `POST /home` | ends the view and mutes the entrance PIR, 204 |
+| `POST /home` | ends the view and mutes the entrance PIR, 204; the page sends it only for a view shown by home-controller |
 | `POST /open` | runs the door opener and holds the view for 30 s, 204 |
 
 Other methods answer 405, other paths 404.

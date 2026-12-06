@@ -41,7 +41,7 @@ window.onload = function () {
     consoleFrame = document.getElementById('console');
     photoFrame = new PhotoFrame(document.getElementById('photoFrame'), config, showConsole, reloadForNewSet,
         () => openCamera('demand'));
-    doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: () => closeCamera(true)});
+    doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: onCameraHome});
 
     ACTIVITY_EVENTS.forEach(type => document.addEventListener(type, onActivity, {passive: true}));
     // the first console document is already loaded here (window.onload waits for the iframe), and the document
@@ -139,6 +139,14 @@ window.onload = function () {
         } else {
             showConsole();
         }
+    }
+
+    /** Home of the camera view. A view on demand is local to the page, so home-controller hears only of its own. */
+    function onCameraHome() {
+        if (cameraView === 'server') {
+            doorCamera.reportHome();
+        }
+        closeCamera(true);
     }
 
     function restartCameraDemandTimer() {
