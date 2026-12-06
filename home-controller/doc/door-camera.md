@@ -235,7 +235,8 @@ The view is on while one of its parts holds:
   2 s; the buttons work meanwhile.
 - Buttons over the video: Home (⌂, bottom left) goes to the console; the door opener (🚪,
   bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no confirmation, and stays
-  green for those 5 s.
+  green for those 5 s. Both ignore taps for the first second after the view appears and are
+  dimmed meanwhile, so a tap aimed at the console or the frame below opens no door.
 - 📷 among the photo frame buttons opens the view on demand. It is local to the page: closed
   after 60 s without a touch (`cameraSeconds` in `getPhotoFrameConfig()`), back to the frame.
   A view of home-controller takes it over and then ends it.

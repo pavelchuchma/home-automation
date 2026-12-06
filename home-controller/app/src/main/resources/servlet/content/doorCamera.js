@@ -9,6 +9,8 @@ class DoorCamera {
     static RETRY_MS = 2000;
     // the relay of the door opener stays on this long
     static OPEN_LIT_MS = 5000;
+    // the buttons do not act this long after the view appeared, so a tap aimed at the view below opens no door
+    static ARM_MS = 1000;
 
     /**
      * @param root element of the view
@@ -21,7 +23,9 @@ class DoorCamera {
         this.openButton = root.querySelector('button[data-action="open"]');
         this.streamUrl = null;
         this.image = null;
+        this.armed = false;
         this.retryTimer = null;
+        this.armTimer = null;
         this.litTimer = null;
 
         root.querySelector('button[data-action="home"]').addEventListener('click', () => this._onHome());
@@ -32,12 +36,14 @@ class DoorCamera {
         this.streamUrl = streamUrl;
         this.root.hidden = false;
         this._showMessage(null);
+        this._arm();
         this._connect();
     }
 
     hide() {
         this.root.hidden = true;
         clearTimeout(this.retryTimer);
+        clearTimeout(this.armTimer);
         clearTimeout(this.litTimer);
         this.openButton.classList.remove('lit');
         this._removeImage();
@@ -46,6 +52,16 @@ class DoorCamera {
     /** Tells home-controller that Home ended its view; it mutes the entrance PIR there. */
     reportHome() {
         DoorCamera._post('/home');
+    }
+
+    _arm() {
+        this.armed = false;
+        this.root.classList.add('unarmed');
+        clearTimeout(this.armTimer);
+        this.armTimer = setTimeout(() => {
+            this.armed = true;
+            this.root.classList.remove('unarmed');
+        }, DoorCamera.ARM_MS);
     }
 
     _connect() {
@@ -81,10 +97,15 @@ class DoorCamera {
     }
 
     _onHome() {
-        this.callbacks.onHome();
+        if (this.armed) {
+            this.callbacks.onHome();
+        }
     }
 
     _onOpen() {
+        if (!this.armed) {
+            return;
+        }
         DoorCamera._post('/open');
         this.openButton.classList.add('lit');
         clearTimeout(this.litTimer);

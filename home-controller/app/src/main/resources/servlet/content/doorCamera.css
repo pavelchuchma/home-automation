@@ -56,6 +56,11 @@
     right: 32px;
 }
 
+/* just shown: the buttons do not act yet */
+#doorCamera.unarmed button {
+    opacity: 0.35;
+}
+
 /* the relay of the door opener is on */
 #doorCamera button[data-action="open"].lit {
     border-color: #fff;
