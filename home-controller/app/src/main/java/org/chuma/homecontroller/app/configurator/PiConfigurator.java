@@ -41,6 +41,7 @@ import org.chuma.homecontroller.app.servlet.rest.LouversHandler;
 import org.chuma.homecontroller.app.servlet.rest.NodeHandler;
 import org.chuma.homecontroller.app.servlet.rest.OnOffHandler;
 import org.chuma.homecontroller.app.servlet.rest.OptionsHandler;
+import org.chuma.homecontroller.app.servlet.rest.DoorCameraHandler;
 import org.chuma.homecontroller.app.servlet.rest.PhotoFrameHandler;
 import org.chuma.homecontroller.app.servlet.rest.PirHandler;
 import org.chuma.homecontroller.app.servlet.rest.PwmLightsHandler;
@@ -49,6 +50,7 @@ import org.chuma.homecontroller.app.servlet.rest.ServletActionHandler;
 import org.chuma.homecontroller.app.servlet.rest.StatusHandler;
 import org.chuma.homecontroller.app.servlet.rest.WaterPumpHandler;
 import org.chuma.homecontroller.app.servlet.rest.WaterTankHandler;
+import org.chuma.homecontroller.app.servlet.ws.DoorCameraWebSocketHandler;
 import org.chuma.homecontroller.app.servlet.ws.WebSocketHandler;
 import org.chuma.homecontroller.base.node.Node;
 import org.chuma.homecontroller.base.node.OutputNodePin;
@@ -106,6 +108,7 @@ import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameManager
 import org.chuma.homecontroller.extensions.external.robonect.RobonectMonitor;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectClient;
 import org.chuma.homecontroller.extensions.external.robonect.client.RobonectEndpoint;
+import org.chuma.homecontroller.extensions.external.tablet.DoorCameraController;
 import org.chuma.homecontroller.extensions.external.tablet.FreeKioskClient;
 import org.chuma.homecontroller.extensions.external.tablet.TabletScreenController;
 import org.chuma.homecontroller.extensions.external.tablet.UrlOptionValidator;
@@ -131,6 +134,7 @@ public class PiConfigurator extends AbstractConfigurator {
     private static final Set<String> TABLET_PRESENCE_SENSORS = Set.of("pirJid", "pirObyv", "pirSch");
     private static final String TABLET_API_URL = "tablet.api.url";
     private static final String TABLET_PAGE_URL = "tablet.page.url";
+    private static final String DOOR_CAMERA_STREAM_URL = "doorCamera.streamUrl";
 
     public PiConfigurator(NodeInfoRegistry nodeInfoRegistry, StateMap stateMap) {
         super(nodeInfoRegistry, stateMap);
@@ -545,16 +549,24 @@ public class PiConfigurator extends AbstractConfigurator {
         configurePwmLights(zadveriVratniceSw3, WallSwitch.Side.LEFT, 0.8, vchodHorePwmActor);
         configurePwmLights(zadveriVratniceSw3, WallSwitch.Side.RIGHT, 0.8, zadveriPwmActor);
 
+        // wall tablet screen: on and off by presence near it
+        TabletScreenController tabletScreenController = createTabletScreenController();
+        Action tabletPresence = (tabletScreenController != null) ? tabletScreenController.getPresenceAction() : null;
+        // door camera view on the wall tablet: shown by the bell and the entrance PIR
+        DoorCameraController doorCameraController = createDoorCameraController(tabletScreenController);
+        boolean doorCamera = doorCameraController != null;
+
         // zadveri venku
-        SwitchOnActionWithTimer zvonekAction = new SwitchOnActionWithTimer(obyvakZasLZvonek, 5);
-        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getLeftUpperButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getRightUpperButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getLeftBottomButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getRightBottomButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getLeftUpperButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getRightUpperButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getLeftBottomButton(), zvonekAction, null));
-        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getRightBottomButton(), zvonekAction, null));
+        Action[] zvonekActions = actions(new SwitchOnActionWithTimer(obyvakZasLZvonek, 5),
+                doorCamera ? doorCameraController.getRingAction() : null);
+        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getLeftUpperButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getRightUpperButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getLeftBottomButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekLevySw.getRightBottomButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getLeftUpperButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getRightUpperButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getLeftBottomButton(), zvonekActions, null));
+        nodeListener.addActionBinding(new ActionBinding(zvonekPravySw.getRightBottomButton(), zvonekActions, null));
 
         // garaz
         configurePwmLights(garazASw1, WallSwitch.Side.LEFT, 0.5, garaz1PwmActor, garaz2PwmActor);
@@ -742,18 +754,19 @@ public class PiConfigurator extends AbstractConfigurator {
                 obyvak13PwmActor, jidelna1PwmActor, jidelna2PwmActor, jidelna3PwmActor,
                 vchodHorePwmActor});
 
-        // wall tablet screen: on and off by presence near it
-        TabletScreenController tabletScreenController = createTabletScreenController();
-        Action tabletPresence = (tabletScreenController != null) ? tabletScreenController.getPresenceAction() : null;
-
         // PIRs
+        Action doorCameraVestibule = doorCamera ? doorCameraController.getVestibuleAction() : null;
         GenericInputDevice pirA1Prizemi = new GenericInputDevice("pirA1Prizemi", pirNodeA, 1);
         setupPir(pirA1Prizemi.getIn1AndActivate(), "pirPrdDv", "Pradelna dvere", new ContinuousValueSwitchOnActionWithTimer(pradelna1PwmActor, 600, 0.8), new SwitchOffActionWithTimer(pradelna1PwmActor, 60));
         setupPir(pirA1Prizemi.getIn2AndActivate(), "pirPrdPr", "Pradelna pracka", new ContinuousValueSwitchOnActionWithTimer(pradelna1PwmActor, 600, 0.8), new SwitchOffActionWithTimer(pradelna1PwmActor, 60));
         setupMagneticSensor(pirA1Prizemi.getIn3AndActivate(), "pisD", "Pisoar Dole",
                 new Action[]{new SwitchOnActionWithTimer(pisoarDole, 3)},
                 new Action[]{new SwitchOnActionWithTimer(pisoarDole, 7)});
-        setupPir(pirA1Prizemi.getIn4AndActivate(), "pirVchH", "Vchod hore", new ContinuousValueSwitchOnActionWithTimer(vchodHorePwmActor, 600, 0.8, sunCondition), new SwitchOffActionWithTimer(vchodHorePwmActor, 60));
+        setupPir(pirA1Prizemi.getIn4AndActivate(), "pirVchH", "Vchod hore",
+                actions(new ContinuousValueSwitchOnActionWithTimer(vchodHorePwmActor, 600, 0.8, sunCondition),
+                        doorCamera ? doorCameraController.getEntranceMotionAction(true) : null),
+                actions(new SwitchOffActionWithTimer(vchodHorePwmActor, 60),
+                        doorCamera ? doorCameraController.getEntranceMotionAction(false) : null));
         setupPir(pirA1Prizemi.getIn5AndActivate(), "pirSch", "Schodiste",
                 actions(new ContinuousValueSwitchOnActionWithTimer(schodyPwmActor, 600, 0.15, corridorDarkCondition), tabletPresence),
                 actions(new SwitchOffActionWithTimer(schodyPwmActor, 30), tabletPresence));
@@ -768,8 +781,12 @@ public class PiConfigurator extends AbstractConfigurator {
         setupPir(pirA2Patro.getIn3AndActivate(), "pirWc", "WC",
                 new Action[]{new ContinuousValueSwitchOnActionWithTimer(wcPwmActor, 600, 1.0, sunCondition)},
                 new Action[]{new SwitchOffActionWithTimer(wcPwmActor, 60)});
-        setupPir(pirA2Patro.getIn5AndActivate(), "pirZadHVch", "Zadveri hore vchod", new ContinuousValueSwitchOnActionWithTimer(zadveriPwmActor, 600, 1.0, sunCondition), new SwitchOffActionWithTimer(zadveriPwmActor, 15));
-        setupPir(pirA2Patro.getIn6AndActivate(), "pirZadHCh", "Zadveri hore chodba", new ContinuousValueSwitchOnActionWithTimer(zadveriPwmActor, 600, 1.0, sunCondition), new SwitchOffActionWithTimer(zadveriPwmActor, 15));
+        setupPir(pirA2Patro.getIn5AndActivate(), "pirZadHVch", "Zadveri hore vchod",
+                actions(new ContinuousValueSwitchOnActionWithTimer(zadveriPwmActor, 600, 1.0, sunCondition), doorCameraVestibule),
+                actions(new SwitchOffActionWithTimer(zadveriPwmActor, 15), doorCameraVestibule));
+        setupPir(pirA2Patro.getIn6AndActivate(), "pirZadHCh", "Zadveri hore chodba",
+                actions(new ContinuousValueSwitchOnActionWithTimer(zadveriPwmActor, 600, 1.0, sunCondition), doorCameraVestibule),
+                actions(new SwitchOffActionWithTimer(zadveriPwmActor, 15), doorCameraVestibule));
         setupPir(pirA2Patro.getIn4AndActivate(), "pirChMa", "Chodba nad Markem", (Action)null, null);
 
         GenericInputDevice pirA3Prizemi = new GenericInputDevice("pirA3Prizemi", pirNodeA, 3);
@@ -853,6 +870,9 @@ public class PiConfigurator extends AbstractConfigurator {
         if (tabletScreenController != null) {
             tabletScreenController.start();
         }
+        if (doorCamera) {
+            doorCameraController.start();
+        }
 
         // Tank sensor reads distance from the top: full = 45 cm, empty = 45+170 cm. Readings are
         // pushed by the water-level-meter ESP every 5 minutes (see WaterTankHandler); the last
@@ -935,6 +955,11 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new ServletActionHandler(servletActions));
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
         handlers.add(new PhotoFrameHandler(photoFrameConfig.dir(), photoFrameManager, tabletScreenController));
+        if (doorCamera) {
+            String streamUrl = OptionsSingleton.get(DOOR_CAMERA_STREAM_URL);
+            wsHandlers.add(new DoorCameraWebSocketHandler(doorCameraController, streamUrl));
+            handlers.add(new DoorCameraHandler(doorCameraController, bzucakAction, streamUrl));
+        }
         // shell page of the wall tablet: console and photo frame; not linked from the other pages
         handlers.add(new StaticPage("/tablet", "/tablet.html", null));
         handlers.addAll(deviceRestHandlers);
@@ -986,6 +1011,30 @@ public class PiConfigurator extends AbstractConfigurator {
                 () -> pirStatusList.stream()
                         .filter(pir -> TABLET_PRESENCE_SENSORS.contains(pir.getId()))
                         .anyMatch(PirStatus::isActive));
+    }
+
+    /**
+     * @param screen null when the tablet screen is not controlled
+     * @return null when no camera stream is set (doorCamera.streamUrl)
+     */
+    private static DoorCameraController createDoorCameraController(DoorCameraController.Screen screen) {
+        // the URL is read at start-up only; a malformed one is rejected already when it is saved
+        OptionsSingleton.getInstance().addListener(new UrlOptionValidator(DOOR_CAMERA_STREAM_URL));
+        String streamUrl = OptionsSingleton.get(DOOR_CAMERA_STREAM_URL);
+        if (streamUrl == null) {
+            log.info("Door camera view off: {} not set", DOOR_CAMERA_STREAM_URL);
+            return null;
+        }
+        try {
+            UrlOptionValidator.check(DOOR_CAMERA_STREAM_URL, streamUrl);
+        } catch (IllegalArgumentException e) {
+            log.error("Door camera view off: {}", e.getMessage());
+            return null;
+        }
+        DoorCameraController.Config config = new DoorCameraController.Config(
+                Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofMinutes(3),
+                Duration.ofMinutes(3), Duration.ofSeconds(60));
+        return new DoorCameraController(config, screen, Clock.systemDefaultZone());
     }
 
     private static Action[] actions(Action... actions) {

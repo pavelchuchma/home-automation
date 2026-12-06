@@ -54,7 +54,18 @@ public class Servlet extends AbstractHandler {
             throw new IllegalArgumentException("servlet is null");
         }
         log.info("Starting web server");
-        Server server = new Server(Integer.parseInt(System.getProperty("servlet.port", "80")));
+        Server server = createServer(servlet, Integer.parseInt(System.getProperty("servlet.port", "80")));
+        server.start();
+        log.info("Web server started");
+        server.join();
+    }
+
+    /**
+     * @param port 0 = any free port
+     * @return the server, not started
+     */
+    public static Server createServer(Servlet servlet, int port) {
+        Server server = new Server(port);
 
         // Prepare handler for web sockets and servlets for configured wsHandlers
         ServletContextHandler wsHandler = new ServletContextHandler(ServletContextHandler.SESSIONS);
@@ -67,10 +78,7 @@ public class Servlet extends AbstractHandler {
         handlerList.addHandler(wsHandler);
         handlerList.addHandler(servlet);
         server.setHandler(handlerList);
-
-        server.start();
-        log.info("Web server started");
-        server.join();
+        return server;
     }
 
     @Override

@@ -98,6 +98,11 @@ step 1 there. Next: step 2, the screen control.
 view and turns it off again after it, `POST /rest/photoframe/touch` takes a reason; committed
 ("Wake the tablet screen for a door view"), not deployed. Nothing calls the new methods until
 step 3. Deviations under step 2 there. Next: step 3, the channel, REST and wiring.
+2026-12-06 (later): ✅ step 3 of the camera plan: the option `doorCamera.streamUrl`, the web
+socket `/web-socket/tablet`, `DoorCameraHandler` at `/rest/doorcamera` and the wiring in
+`PiConfigurator` (bell, `pirVchH`, the two vestibule PIRs); committed ("Wire the door camera
+view to the bell, the PIRs and the tablet page"), not deployed. With the option empty, as on the
+Pi now, nothing changes. The page does not use the channel yet. Next: step 4, the page.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1172,7 +1177,9 @@ step 1 of "Implementation plan (2026-12-05)" below.
 Status 2026-12-05 (evening): ✅ step 1 (`DoorCameraController`, not wired yet). Steps 2 to 6 are
 open; next: step 2, the screen control.
 Status 2026-12-06: ✅ step 2 (screen control, not wired yet). Steps 3 to 6 are open; next:
-step 3, the channel, REST and wiring. The camera Pi runs
+step 3, the channel, REST and wiring.
+Status 2026-12-06 (later): ✅ step 3 (channel, REST, wiring). The server side is complete;
+steps 4 to 6 are open; next: step 4, the page. The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
 
@@ -1281,8 +1288,8 @@ The view is on while one of these holds:
 
 ### Implementation plan (2026-12-05)
 
-Written against the code as of commit `fe31358`. Steps 1 (2026-12-05) and 2 (2026-12-06) are
-done, the rest is open. Each step is one
+Written against the code as of commit `fe31358`. Steps 1 (2026-12-05), 2 and 3 (2026-12-06)
+are done, the rest is open. Each step is one
 commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
 and is ticked off here with a dated line when done. None of the tests below touches the tablet,
 the camera or another device; read a test before running it all the same (see `CLAUDE.md`).
@@ -1436,7 +1443,28 @@ the page sends the reason with its sign of life. Different from the text below:
 - Run: `./gradlew :extensions:test --tests "*TabletScreenControllerTest*"` and
   `./gradlew :app:test --tests "*PhotoFrameHandlerTest*"`.
 
-#### Step 3: channel, REST, wiring ⬜
+#### Step 3: channel, REST, wiring ✅
+
+2026-12-06: done and committed ("Wire the door camera view to the bell, the PIRs and the tablet
+page"), not deployed. `DoorCameraHandlerTest` (5 tests) passes; `PiConfigurator` compiles but
+was not run (it needs the house). Different from the text below:
+
+- The check "on the Mac the state over `GET /rest/doorcamera`" is a test instead of a run by
+  hand: `DoorCameraHandlerTest` starts a Jetty on a free local port with both handlers and the
+  real controller, and follows a ring, a state request, the door opener and Home over HTTP and
+  the web socket. For that `Servlet.createServer(servlet, port)` was split from
+  `startServer()`.
+- The message always carries `streamUrl`, also with `"show": false`, as the view on demand of
+  step 4 needs the address. The reasons are `ring`, `movement`, `door_opener`; `null` when
+  hidden.
+- The messages are sent on one thread of the handler ("DoorCameraWebSocket"), so a page that
+  does not read cannot hold the door camera control up. Each message carries the state at the
+  moment it is sent, so a page can get the same state twice, never an older one last.
+- `DoorCameraWebSocketHandler` sets itself as the listener of the controller.
+- `POST /open` runs the door opener first, then tells the controller; an unknown sub-path is
+  404.
+- The option is read at start-up only, like the tablet URLs; a malformed one is logged as an
+  error and the door camera stays off (`Door camera view off: …`).
 
 - Option `doorCamera.streamUrl=` with a comment in `default-app.properties`, checked by
   `UrlOptionValidator` like the tablet URLs. Empty: no controller, no handlers.
