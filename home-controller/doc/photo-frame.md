@@ -211,9 +211,10 @@ starts and ends ([door-camera.md](door-camera.md#screen)):
   A parked controller does nothing. The log says `Tablet screen on (door)`.
 - A door view is not presence and never moves the 10 minutes. While it runs, the minute tick
   turns nothing off, and a `load` or `visible` sign of life is not presence (the wake itself
-  makes the page visible); a touch is. Every sign of life from the tablet still resumes a
-  parked controller and still clears "turned off by me" for a screen turned on by hand in
-  the quiet hours.
+  makes the page visible); a touch is. The same holds for 30 s after a wake for a door view,
+  as that signal can arrive after a view that ended early. Every sign of life from the tablet
+  still resumes a parked controller and still clears "turned off by me" for a screen turned on
+  by hand in the quiet hours.
 - At the end the screen that the view turned on goes off at once
   (`Tablet screen off after the door view`), unless a presence came since the wake started or
   a PIR of the tablet is still active. A screen that was on before the view is left on; the

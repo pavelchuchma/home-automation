@@ -45,6 +45,8 @@ public class TabletScreenController implements DoorCameraController.Screen {
     // FreeKiosk reports itself in front only a moment after a screen on (seen 503 one second after it)
     static final Duration IN_FRONT_AFTER_WAKE_TIMEOUT = Duration.ofSeconds(5);
     static final int FAILURES_TO_PARK = 2;
+    // a page that loads or becomes visible this soon after a wake for a door view does so because of that wake
+    static final Duration DOOR_WAKE_SIGNAL_TIME = Duration.ofSeconds(30);
 
     /**
      * @param offDelay screen off after this time without presence
@@ -75,6 +77,8 @@ public class TabletScreenController implements DoorCameraController.Screen {
     private int failures;
     // start of the wake by which a door view turned the screen on; null = it did not
     private Instant doorWakeAt;
+    // end of the last wake for a door view; null = none yet
+    private Instant doorWakeEnd;
     private ScheduledExecutorService executor;
 
     /**
@@ -135,8 +139,8 @@ public class TabletScreenController implements DoorCameraController.Screen {
 
     /**
      * A sign of life of the tablet page: it loaded, became visible or was touched. From the tablet's address it
-     * resumes a parked controller; from any address it is presence, except during a door view, when only a touch
-     * is.
+     * resumes a parked controller; from any address it is presence, except during a door view and right after a
+     * wake for one, when only a touch is.
      *
      * @param touch the page was touched; false = it loaded or became visible
      */
@@ -201,8 +205,8 @@ public class TabletScreenController implements DoorCameraController.Screen {
             failures = 0;
             log.info("Tablet screen control resumed: sign of life of the tablet page");
         }
-        // the wake for a door view makes the page visible by itself
-        boolean presence = touch || !doorViewRunning;
+        // the wake for a door view makes the page visible by itself; that signal can come after the view ended
+        boolean presence = touch || !(doorViewRunning || isRightAfterDoorWake());
         if (presence) {
             lastPresence = clock.instant();
         }
@@ -256,6 +260,7 @@ public class TabletScreenController implements DoorCameraController.Screen {
             if (wake("door")) {
                 doorWakeAt = start;
             }
+            doorWakeEnd = clock.instant();
         } finally {
             Runnable finished;
             synchronized (this) {
@@ -267,6 +272,10 @@ public class TabletScreenController implements DoorCameraController.Screen {
                 finished.run();
             }
         }
+    }
+
+    private boolean isRightAfterDoorWake() {
+        return doorWakeEnd != null && clock.instant().isBefore(doorWakeEnd.plus(DOOR_WAKE_SIGNAL_TIME));
     }
 
     /** A screen that the door view turned on goes off again, unless somebody came meanwhile. */

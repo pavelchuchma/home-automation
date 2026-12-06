@@ -646,6 +646,53 @@ public class TabletScreenControllerTest {
     }
 
     @Test
+    public void testVisiblePageAfterDoorViewEndedDuringItsWakeIsNotPresence() {
+        List<Runnable> queued = new ArrayList<>();
+        useController(queued::add);
+        turnedOffByController();
+        doorViewStarted(false);
+        // a vestibule PIR mutes the view while the wake still runs
+        controller.doorViewEnded();
+        queued.remove(0).run();
+        Assert.assertTrue(tablet.screenOn);
+        tablet.calls.clear();
+
+        // the signal of the page that the wake made visible is handled before the end of the view
+        controller.handlePageSignal(TABLET_IP, false);
+        queued.remove(0).run();
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+    }
+
+    @Test
+    public void testVisiblePageRightAfterDoorViewDoesNotWakeAgain() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(false);
+        controller.doorViewEnded();
+        Assert.assertFalse(tablet.screenOn);
+        tablet.calls.clear();
+
+        controller.onPageSignal(TABLET_IP, false);
+        Assert.assertEquals("the signal belongs to the wake of the view", List.of(), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+
+        controller.onPageSignal(TABLET_IP, true);
+        Assert.assertTrue("a touch is presence", tablet.screenOn);
+    }
+
+    @Test
+    public void testVisiblePageLongAfterDoorViewIsPresence() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(false);
+        controller.doorViewEnded();
+        clock.advanceMinutes(1);
+        controller.onPageSignal(TABLET_IP, false);
+        Assert.assertTrue(tablet.screenOn);
+    }
+
+    @Test
     public void testVisiblePageOutsideDoorViewIsPresence() {
         useDirectController();
         minutesWithoutPresence(9);
