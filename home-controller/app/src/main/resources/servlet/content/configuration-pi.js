@@ -217,6 +217,7 @@ function getPhotoFrameConfig() {
         controlsSeconds: 5,     // how long the caption and the buttons stay after a tap
         dayRefillDistance: 5,   // day view: next batch when this close to an end of the ready photos
         dayReturnSeconds: 60,   // day view: back to the random slideshow without a touch
+        cameraSeconds: 60,      // door camera opened by its button: back to the photo frame without a touch
     };
 }
 

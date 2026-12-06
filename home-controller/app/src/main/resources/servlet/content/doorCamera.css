@@ -1,0 +1,66 @@
+/* door camera view of the tablet shell: covers the console and the photo frame */
+#doorCamera[hidden],
+#doorCamera .message[hidden] {
+    display: none;
+}
+
+#doorCamera {
+    position: fixed;
+    inset: 0;
+    background: #000;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    font-family: Arial, sans-serif;
+    color: #fff;
+}
+
+/* lies under the picture, so it is seen only while there is no picture */
+#doorCamera .message {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    margin: 0;
+    text-align: center;
+    font-size: 28px;
+    color: #888;
+}
+
+#doorCamera img.stream {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    pointer-events: none;
+}
+
+#doorCamera button {
+    position: absolute;
+    bottom: 32px;
+    height: 120px;
+    border: 2px solid rgba(255, 255, 255, 0.7);
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    line-height: 1;
+}
+
+#doorCamera button[data-action="home"] {
+    left: 32px;
+    width: 120px;
+    border-radius: 50%;
+    font-size: 60px;
+}
+
+#doorCamera button[data-action="open"] {
+    right: 32px;
+    padding: 0 48px;
+    border-radius: 60px;
+    font-size: 40px;
+}
+
+/* the relay of the door opener is on */
+#doorCamera button[data-action="open"].lit {
+    border-color: #fff;
+    background: rgba(40, 160, 60, 0.9);
+}

@@ -103,6 +103,10 @@ socket `/web-socket/tablet`, `DoorCameraHandler` at `/rest/doorcamera` and the w
 `PiConfigurator` (bell, `pirVchH`, the two vestibule PIRs); committed ("Wire the door camera
 view to the bell, the PIRs and the tablet page"), not deployed. With the option empty, as on the
 Pi now, nothing changes. The page does not use the channel yet. Next: step 4, the page.
+2026-12-06 (afternoon): ✅ step 4 of the camera plan: the page (`doorCamera.js`, `doorCamera.css`,
+`tablet.js` as the view manager, `pause()` / `resume()` of the photo frame, the 📷 button);
+committed ("Show the door camera on the tablet page"), not deployed, not tried on the tablet.
+35 checks pass in headless Chrome on the Mac. Next: step 5, the documentation.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1179,7 +1183,9 @@ open; next: step 2, the screen control.
 Status 2026-12-06: ✅ step 2 (screen control, not wired yet). Steps 3 to 6 are open; next:
 step 3, the channel, REST and wiring.
 Status 2026-12-06 (later): ✅ step 3 (channel, REST, wiring). The server side is complete;
-steps 4 to 6 are open; next: step 4, the page. The camera Pi runs
+steps 4 to 6 are open; next: step 4, the page.
+Status 2026-12-06 (afternoon): ✅ step 4 (page), checked in headless Chrome only. Steps 5 and 6
+are open; next: step 5, the documentation. The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
 
@@ -1288,7 +1294,7 @@ The view is on while one of these holds:
 
 ### Implementation plan (2026-12-05)
 
-Written against the code as of commit `fe31358`. Steps 1 (2026-12-05), 2 and 3 (2026-12-06)
+Written against the code as of commit `fe31358`. Steps 1 (2026-12-05), 2, 3 and 4 (2026-12-06)
 are done, the rest is open. Each step is one
 commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
 and is ticked off here with a dated line when done. None of the tests below touches the tablet,
@@ -1486,7 +1492,50 @@ was not run (it needs the house). Different from the text below:
     photo frame manager.
 - Check: the build, the handler test, and on the Mac the state over `GET /rest/doorcamera`.
 
-#### Step 4: page ⬜
+#### Step 4: page ✅
+
+2026-12-06: done and committed ("Show the door camera on the tablet page"), not deployed, not
+tried on the tablet. Checked in headless Chrome (1920 × 1200, over the DevTools protocol)
+against a small Jetty with the real handlers, the real `DoorCameraController` with short times,
+a fake MJPEG stream and `POST` hooks for the bell, the entrance PIR and the vestibule; 35 checks,
+all pass:
+
+- from the console and back, with the idle timer from zero; one stream connection while the
+  camera is seen and none after it (the `<img>` is gone and the server sees the connection closed);
+- from the frame and back on the same photo, the next photo only after its full time from zero;
+- from the day view and back into it on the same photo, the day return time from zero;
+- Home: console, the view ended on the server, the entrance PIR muted;
+- 📷: a view on demand while the server shows nothing, a touch keeps it, closed after its time
+  back to the frame; Bzučák in it runs the door opener, lights the button and the server takes
+  the view over and ends it;
+- movement shows the camera, a vestibule edge hides it at once;
+- a stream address that does not answer: the message, one `<img>` after the retries, Home works;
+- home-controller stopped during a view: the camera closes after 10 s;
+- a server without a door camera: no 📷 button and no connection attempts.
+
+Not checked: the real camera stream, a hidden page (not possible in headless Chrome) and
+anything on the tablet; see "To check on the tablet".
+
+Different from the text below:
+
+- The page first asks `GET /rest/doorcamera` and opens the socket only when the answer names a
+  stream. Without a door camera on the server there is no 📷 button and no reconnecting every
+  second. A door camera turned on later shows after a reload of the page (the nightly reload for
+  the new set does it too). A request that fails is repeated after 10 s.
+- 📷 is hidden until the stream address is known (class `has-camera` on the frame).
+- The message "Kamera nedostupná" lies under the picture and is also hidden on `load`, so it
+  cannot stay over a stream that plays even if the WebView fires no `load` for MJPEG.
+- `hide()` clears `src` before it removes the `<img>`; an image only taken out of the document
+  can go on loading.
+- `DoorCamera(root, {onHome})`: the only callback. Home sends `POST /home` in a view on demand
+  too, so it also mutes the entrance PIR there.
+- Bzučák is a wide button with the word, not an icon, as one tap opens the door.
+- `pause()` also hides the caption and the buttons of the frame; the day poll does nothing while
+  paused and is started again by `resume()` when a batch was running.
+- `SimpleWebSocket` got `isOpen()` beside the two hooks; `onclose()` is called after every
+  failed reconnect too.
+- A view on demand that the server took over ends with the server's view, not after its own
+  60 s.
 
 - `websocket.js`: optional `onopen()` / `onclose()` hooks on `SimpleWebSocket` (the simulation
   page is not affected).
@@ -1544,6 +1593,10 @@ Home, Bzučák.
   from the log with `script/sensor_events.py`. It decides how often the camera shows.
 - ⬜ Delay of the picture at 30 fps ("slightly behind" on 2026-12-05); try 15 fps on the camera.
 - ⬜ A fixed address for the camera Pi's Ethernet interface (reservation on the router).
+- ⬜ The real stream in the FreeKiosk WebView: it plays in the `<img>`, the message goes away, and
+  what happens when the camera Pi drops out during a view (an `error` with the message and the
+  retries, or a frozen picture).
+- ⬜ The buttons over the video: size and place of Home and Bzučák, 📷 among the frame buttons.
 
 ## Open points
 

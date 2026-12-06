@@ -5,10 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
     <title>Domeček</title>
     <link href="photoFrame.css" rel="stylesheet" type="text/css"/>
+    <link href="doorCamera.css" rel="stylesheet" type="text/css"/>
     <link href="favicon.png" rel="icon" type="image/png">
     <script src="getBackendUrl.js"></script>
     <script src="configuration.js"></script>
+    <script src="websocket.js"></script>
     <script src="photoFrame.js"></script>
+    <script src="doorCamera.js"></script>
     <script src="tablet.js"></script>
 </head>
 <body>
@@ -24,9 +27,15 @@
         <button type="button" data-action="previous" title="Předchozí">&#x2039;</button>
         <button type="button" data-action="day" title="Tento den">&#x1F4C5;</button>
         <button type="button" data-action="random" title="Zpět na náhodné fotky">&#x1F500;</button>
+        <button type="button" data-action="camera" title="Kamera u dveří">&#x1F4F7;</button>
         <button type="button" data-action="home" title="Domů">&#x2302;</button>
         <button type="button" data-action="next" title="Další">&#x203A;</button>
     </div>
+</div>
+<div id="doorCamera" hidden>
+    <p class="message" hidden></p>
+    <button type="button" data-action="home" title="Domů">&#x2302;</button>
+    <button type="button" data-action="open">Bzučák</button>
 </div>
 </body>
 </html>

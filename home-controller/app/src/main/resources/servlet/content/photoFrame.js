@@ -25,12 +25,14 @@ class PhotoFrame {
      * @param config result of getPhotoFrameConfig()
      * @param onExit called by a swipe down or the home button
      * @param onNewSet called when the server has a new daily set
+     * @param onCamera called by the camera button
      */
-    constructor(root, config, onExit, onNewSet) {
+    constructor(root, config, onExit, onNewSet, onCamera) {
         this.root = root;
         this.config = config;
         this.onExit = onExit;
         this.onNewSet = onNewSet;
+        this.onCamera = onCamera;
         this.images = Array.from(root.querySelectorAll('img.photo'));
         this.caption = root.querySelector('.caption');
         this.buttons = root.querySelector('.buttons');
@@ -40,6 +42,7 @@ class PhotoFrame {
         this.step = 0;
         this.day = null;
         this.shown = false;
+        this.paused = false;
         this.photoTimer = null;
         this.controlsTimer = null;
         this.manifestTimer = null;
@@ -56,6 +59,7 @@ class PhotoFrame {
 
     show() {
         this.shown = true;
+        this.paused = false;
         this.root.hidden = false;
         this._hideControls();
         this._loadSet();
@@ -63,13 +67,45 @@ class PhotoFrame {
 
     hide() {
         this.shown = false;
+        this.paused = false;
         this.root.hidden = true;
         this._leaveDay(false);
         this._stopTimers();
     }
 
+    /** Another view covers the frame: everything stops, but the photo and the day view stay. */
+    pause() {
+        if (!this.shown || this.paused) {
+            return;
+        }
+        this.paused = true;
+        this._stopTimers();
+        this._hideControls();
+        if (this.day !== null) {
+            clearTimeout(this.day.pollTimer);
+            clearTimeout(this.day.returnTimer);
+        }
+    }
+
+    /** The frame is seen again: the same photo, with its time from zero. */
+    resume() {
+        if (!this.paused) {
+            return;
+        }
+        this.paused = false;
+        this._render();
+        this._restartPhotoTimer();
+        this._loadSet();
+        if (this.day !== null) {
+            this._restartDayReturnTimer();
+            if (this.day.running || this.day.photos === null) {
+                this._pollDay();
+            }
+        }
+    }
+
     _isRunning() {
-        return this.shown && !document.hidden;
+        return this.shown && !this.paused && !document.hidden;
     }
 
     _onVisibilityChange() {
@@ -351,6 +387,9 @@ class PhotoFrame {
     }
 
     async _pollDay() {
+        if (this.paused) {
+            return;
+        }
         const day = this.day;
         clearTimeout(day.pollTimer);
         let status = null;
@@ -365,7 +404,7 @@ class PhotoFrame {
         } catch (e) {
             console.error('Photo frame: day request failed', e);
         }
-        if (this.day !== day) {
+        if (this.day !== day || this.paused) {
             return;
         }
         if (status !== null) {
@@ -598,13 +637,16 @@ class PhotoFrame {
             case 'home':
                 this.onExit();
                 return;
+            case 'camera':
+                this.onCamera();
+                return;
         }
         this._showControls(this.caption.classList.contains('visible'));
     }
 
     // keys for a desktop browser
     _onKey(e) {
-        if (!this.shown) {
+        if (!this.shown || this.paused) {
             return;
         }
         this._restartDayReturnTimer();

@@ -22,7 +22,8 @@ html, body {
 #photoFrame .message[hidden],
 #photoFrame .loading[hidden],
 #photoFrame.in-day button[data-action="day"],
-#photoFrame:not(.in-day) button[data-action="random"] {
+#photoFrame:not(.in-day) button[data-action="random"],
+#photoFrame:not(.has-camera) button[data-action="camera"] {
     display: none;
 }
 
