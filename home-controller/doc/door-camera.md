@@ -231,8 +231,13 @@ The view is on while one of its parts holds:
   from zero, the photo frame on the same photo with its time from zero, the day view on the
   same photo.
 - The stream is an `<img>` that exists only while the view is shown, so the camera sends
-  nothing otherwise. When the stream does not load: "Kamera nedostupná" and a new try every
-  2 s; the buttons work meanwhile.
+  nothing otherwise. When a connection has no picture after 4 s: "Kamera nedostupná" and a new
+  try every 2 s; the buttons work meanwhile.
+- A stream that stops gives no error in the browser, only its last picture. So every 5 s the
+  page opens a new connection in a second `<img>` under the shown one and removes the old image
+  once the new one has a picture; the camera sees a second client for a moment. A stopped
+  stream gives the message after at most 9 s. Each connection adds `?connection=N` to the
+  address, which `ustreamer` ignores.
 - Buttons over the video: Home (⌂, bottom left) goes to the console; the door opener (🚪,
   bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no confirmation, and stays
   green for those 5 s. Both ignore taps for the first second after the view appears and are
