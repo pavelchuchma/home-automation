@@ -35,7 +35,8 @@ import org.chuma.homecontroller.extensions.external.tablet.TabletApi.TabletApiEx
  * A door camera view ({@link DoorCameraController.Screen}) wakes the screen too, but it is not presence: when
  * nobody came meanwhile, the screen goes off again at the end of the view.
  * <p>
- * All calls to the tablet run on one thread; a wake can take a minute of retries.
+ * All calls to the tablet run on one thread, and the state of the screen is judged only there; a wake can take a
+ * minute of retries.
  */
 public class TabletScreenController implements DoorCameraController.Screen {
     static Logger log = LoggerFactory.getLogger(TabletScreenController.class.getName());
@@ -70,7 +71,7 @@ public class TabletScreenController implements DoorCameraController.Screen {
     // false after start-up until the screen state is read or set here; a screen found off is then woken
     private volatile boolean screenStateKnown;
     private volatile boolean doorViewRunning;
-    // a wake for a door view is queued or runs; guarded by this
+    // the screen check for a door view, with its wake, is queued or runs; guarded by this
     private boolean doorWakePending;
     private Runnable doorWakeFinished;
     // the fields below are used on the executor thread only
@@ -149,8 +150,10 @@ public class TabletScreenController implements DoorCameraController.Screen {
     }
 
     /**
-     * Queues a wake when the screen is off by this controller, or its state is not known yet, and the controller
-     * may act. A call during a running wake queues nothing.
+     * Queues a check of the screen when the controller may act; the check wakes a screen that is off by this
+     * controller, or whose state is not known yet. Whether the screen is on is not judged here: a screen off may
+     * be running on the controller's thread at this moment. A call during a queued or running check queues
+     * nothing.
      */
     @Override
     public synchronized boolean doorViewStarted(boolean alsoInQuietHours, Runnable wakeFinished) {
@@ -160,9 +163,6 @@ public class TabletScreenController implements DoorCameraController.Screen {
             return true;
         }
         if (parked || (!alsoInQuietHours && isQuietHours(LocalTime.now(clock)))) {
-            return false;
-        }
-        if (!isOffByMe() && screenStateKnown) {
             return false;
         }
         doorWakePending = true;

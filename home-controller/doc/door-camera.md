@@ -214,7 +214,8 @@ The view is on while one of its parts holds:
 [photo-frame.md](photo-frame.md#screen-control)):
 
 - A ring wakes a screen that home-controller turned off, also in the quiet hours (01:00 to
-  06:00); movement only outside them.
+  06:00); movement only outside them. Whether the screen is off is checked on the thread of the
+  screen control, so a view that starts while the screen is being turned off wakes it again.
 - While the tablet wakes (up to a minute after hours of sleep), no part of the view ends by
   its time; the times start again when the wake is over. A wake that reports no end counts as
   over after 5 minutes.

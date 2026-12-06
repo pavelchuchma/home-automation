@@ -208,7 +208,9 @@ starts and ends ([door-camera.md](door-camera.md#screen)):
 
 - At the start the screen is woken when it is "turned off by me", or its state is not known
   yet after a start-up: for a ring also in the quiet hours, for movement only outside them.
-  A parked controller does nothing. The log says `Tablet screen on (door)`.
+  A parked controller does nothing. The log says `Tablet screen on (door)`. The check runs on
+  the controller's thread like every call to the tablet, so a view that starts during a screen
+  off wakes the screen again after it.
 - A door view is not presence and never moves the 10 minutes. While it runs, the minute tick
   turns nothing off, and a `load` or `visible` sign of life is not presence (the wake itself
   makes the page visible); a touch is. The same holds for 30 s after a wake for a door view,

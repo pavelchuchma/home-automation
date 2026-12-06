@@ -30,6 +30,8 @@ public class TabletScreenControllerTest {
         boolean screenOn = true;
         boolean inFront = true;
         String currentUrl = PAGE;
+        // runs in the middle of a screen off, as another thread would
+        Runnable duringScreenOff;
 
         private void call(String name) throws TabletApiException {
             calls.add(name);
@@ -59,6 +61,9 @@ public class TabletScreenControllerTest {
         @Override
         public void screenOff() throws TabletApiException {
             call("screenOff");
+            if (duringScreenOff != null) {
+                duringScreenOff.run();
+            }
             screenOn = false;
         }
 
@@ -737,7 +742,9 @@ public class TabletScreenControllerTest {
         controller.onPresence();
         tablet.calls.clear();
         minutesWithoutPresence(9);
-        Assert.assertFalse("the screen is on, no wake", doorViewStarted(true));
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals("the screen is on, no wake", List.of(), tablet.calls);
+        Assert.assertEquals(1, wakesFinished);
         minutesWithoutPresence(5);
         Assert.assertEquals(List.of(), tablet.calls);
         Assert.assertTrue(tablet.screenOn);
@@ -759,7 +766,9 @@ public class TabletScreenControllerTest {
         controller.doorViewEnded();
         Assert.assertEquals("the screen was on already", List.of(), tablet.calls);
 
-        Assert.assertFalse(doorViewStarted(true));
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals("the state is known now", List.of(), tablet.calls);
+        Assert.assertEquals(2, wakesFinished);
     }
 
     @Test
@@ -800,13 +809,52 @@ public class TabletScreenControllerTest {
 
         // the end of the first view is handled only after the second one started
         controller.doorViewEnded();
-        Assert.assertFalse("the screen is on, no wake", doorViewStarted(true));
+        Assert.assertTrue(doorViewStarted(true));
         queued.remove(0).run();
         Assert.assertEquals("the second view runs", List.of(), tablet.calls);
+        queued.remove(0).run();
+        Assert.assertEquals("the screen is on, no wake", List.of(), tablet.calls);
 
         controller.doorViewEnded();
         queued.remove(0).run();
         Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testDoorViewStartedDuringScreenOffWakesAgain() {
+        List<Runnable> queued = new ArrayList<>();
+        useController(queued::add);
+        turnedOffByController();
+        doorViewStarted(true);
+        queued.remove(0).run();
+        clock.advanceMinutes(1);
+        controller.doorViewEnded();
+
+        // the next view starts while the end of the first one turns the screen off
+        tablet.duringScreenOff = () -> Assert.assertTrue(doorViewStarted(true));
+        queued.remove(0).run();
+        tablet.duringScreenOff = null;
+        Assert.assertFalse(tablet.screenOn);
+        Assert.assertEquals(1, wakesFinished);
+
+        queued.remove(0).run();
+        Assert.assertTrue("the second view is seen", tablet.screenOn);
+        Assert.assertEquals(2, wakesFinished);
+    }
+
+    @Test
+    public void testDoorViewStartedDuringScreenOffByTickWakesAgain() {
+        List<Runnable> queued = new ArrayList<>();
+        useController(queued::add);
+        controller.handlePresence();
+        tablet.duringScreenOff = () -> Assert.assertTrue(doorViewStarted(true));
+        minutesWithoutPresence(10);
+        tablet.duringScreenOff = null;
+        Assert.assertFalse(tablet.screenOn);
+
+        queued.remove(0).run();
+        Assert.assertTrue(tablet.screenOn);
+        Assert.assertEquals(1, wakesFinished);
     }
 
     @Test
@@ -820,7 +868,8 @@ public class TabletScreenControllerTest {
         queued.remove(0).run();
         Assert.assertTrue(tablet.screenOn);
         Assert.assertEquals("the end of the wake is reported once", 1, wakesFinished);
-        Assert.assertFalse("the wake is over", doorViewStarted(true));
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals("the wake is over, the next view is checked anew", 1, queued.size());
     }
 
     @Test

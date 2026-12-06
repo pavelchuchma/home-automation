@@ -65,8 +65,9 @@ public class DoorCameraController {
     public interface Screen {
         /**
          * @param alsoInQuietHours wake the screen in the quiet hours too
-         * @param wakeFinished called when a wake started by this call ends, whatever its result
-         * @return true when a wake runs and {@code wakeFinished} will be called
+         * @param wakeFinished called when the screen is ready for the view: it was on already, or the wake started
+         *         by this call ended, whatever its result
+         * @return true when the screen is being checked or woken and {@code wakeFinished} will be called
          */
         boolean doorViewStarted(boolean alsoInQuietHours, Runnable wakeFinished);
 
