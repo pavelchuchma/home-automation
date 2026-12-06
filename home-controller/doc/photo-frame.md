@@ -2,7 +2,8 @@
 
 How the wall tablet turns into a photo frame, how the photos are prepared at night,
 how home-controller turns the tablet screen off and on by presence, and how to read
-the log. Design, decisions and the history of the implementation in
+the log. The door camera view of the same page is in [door-camera.md](door-camera.md).
+Design, decisions and the history of the implementation in
 `doc/todo/008-photo-frame.md`. The tablet itself (FreeKiosk, its REST API, the device)
 is described in `../tablet/README.md` at the repo root; installation on the Pi in
 `../RaspberryPI/Install.md` §16.
@@ -13,12 +14,13 @@ is described in `../tablet/README.md` at the repo root; installation on the Pi i
 04:00  home-controller --starts--> photoFrame.py prepare-day-set --> /mnt/flash/photo-frame (index, cache, set)
                                          reads the photo folders on the USB disks (spun down the rest of the day)
 
-tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo frame layer
+tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo frame layer + door camera layer
                    <--------- /rest/photoframe/set, /photo/...  the daily set, from the flash drive only
                    ---------> /rest/photoframe/day/prepare      "this day": a batch of photoFrame.py prepare-day
                    ---------> /rest/photoframe/touch            presence and sign of life
 
 PIRs pirJid, pirObyv, pirSch --> TabletScreenController --FreeKiosk REST--> screen off / on
+door bell, pirVchH --> DoorCameraController --web socket--> door camera layer (door-camera.md)
 ```
 
 Only the Pi deployment (`PiConfigurator`) has the photo frame. The other deployments
@@ -31,7 +33,7 @@ create none of it.
 | `photoFrame.py` | `app/src/main/dist/script/`, in the distribution as `home-controller-0.1.0/script/` | the only writer on the flash drive: index, resize (Pillow), locations (GeoNames), manifest, cache limit |
 | `PhotoFrameConfig`, `PhotoFrameManager` | `extensions/.../external/photoframe/` | the nightly run at 04:00, the day batches, one script process at a time |
 | `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the touch |
-| `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, sign of life |
+| `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, sign of life; `tablet.js` also switches to the door camera layer (`doorCamera.js`) |
 | `getPhotoFrameConfig()` | `configuration-pi.js` | page timings |
 | `TabletApi`, `FreeKioskClient`, `TabletScreenController` | `extensions/.../external/tablet/` | screen control over the FreeKiosk REST API |
 
@@ -57,6 +59,7 @@ Options in `cfg/app.properties` (defaults in `default-app.properties`):
 | `tablet.api.url` | FreeKiosk REST API, `http://<tablet-ip>:8080`; empty = no screen control |
 | `tablet.api.key` | `X-Api-Key`, empty while FreeKiosk has none |
 | `tablet.page.url` | the page the tablet shows (`http://<pi-ip>/tablet`), loaded after a wake when another one is shown; empty = not checked |
+| `doorCamera.streamUrl` | the stream of the door camera; empty = no door camera view. See [door-camera.md](door-camera.md#option) |
 
 The two tablet URLs must be http(s) URLs with a host. A malformed one is rejected when the option
 is saved; found at start-up, it is logged at ERROR and the screen control stays off.
@@ -67,7 +70,8 @@ not shown. Example in `Install.md` §16.
 
 Page timings in `getPhotoFrameConfig()`: `idleSeconds` (60, without a touch before the
 console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
-`dayRefillDistance` (5), `dayReturnSeconds` (60).
+`dayRefillDistance` (5), `dayReturnSeconds` (60), `cameraSeconds` (60, a door camera opened
+by its button closes without a touch).
 
 ## Files on the flash drive
 
@@ -117,8 +121,8 @@ after 10 minutes, 4 stopped by SIGTERM.
 ## The page `/tablet`
 
 FreeKiosk opens `http://<pi-ip>/tablet`. The page holds the normal console (`/`) in an
-iframe and the photo frame as a layer above it. Phones and computers open `/` and never
-see the frame.
+iframe, the photo frame as a layer above it and the door camera as a layer above both.
+Phones and computers open `/` and never see the frame.
 
 - After `idleSeconds` without a touch the frame covers the console. While it does, the
   console does not poll (`status.js` skips while its frame is hidden).
@@ -129,7 +133,12 @@ see the frame.
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
   ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`; `/tablet#frame`
   starts in the frame.
-- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), home, next.
+- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 📷 door camera
+  (only when home-controller has one), home, next.
+- The door camera covers the console or the frame and gives the view back afterwards
+  ([door-camera.md](door-camera.md#page)). The frame is paused meanwhile (`pause()`,
+  `resume()`): it keeps its photo and its day view, and the time of the photo, or the time
+  to leave the day view, starts from zero.
 
 ### Day view
 
@@ -157,7 +166,8 @@ that lost its batch steps over one photo.
 page requests only queue work, so a slow tablet never blocks the application.
 
 **Presence** is an edge of `pirJid`, `pirObyv` or `pirSch`, one of them still active (seen
-by the minute tick), or `POST /rest/photoframe/touch` from the page.
+by the minute tick), or `POST /rest/photoframe/touch` from the page. During a door view only
+a touch counts from the page, see "Door view" below.
 
 **Active mode:**
 
@@ -189,9 +199,25 @@ by the minute tick), or `POST /rest/photoframe/touch` from the page.
 Parking clears "turned off by me", so a tablet used by hand is never woken. The controller
 **resumes** on a sign of life of the tablet page: `POST /rest/photoframe/touch` from the
 tablet's address (the host of `tablet.api.url`). The page sends it on load (FreeKiosk
-started again), when it becomes visible (power button) and on a touch, at most once in
-30 s. From another address the request is presence only. The parked state is not stored;
-a restart starts active.
+started again), when it becomes visible (power button) and on a touch, a touch at most once
+in 30 s; the request names which of the three it is (`reason`). From another address the
+request is presence only. The parked state is not stored; a restart starts active.
+
+**Door view.** `DoorCameraController` tells the screen control when a door camera view
+starts and ends ([door-camera.md](door-camera.md#screen)):
+
+- At the start the screen is woken when it is "turned off by me", or its state is not known
+  yet after a start-up: for a ring also in the quiet hours, for movement only outside them.
+  A parked controller does nothing. The log says `Tablet screen on (door)`.
+- A door view is not presence and never moves the 10 minutes. While it runs, the minute tick
+  turns nothing off, and a `load` or `visible` sign of life is not presence (the wake itself
+  makes the page visible); a touch is. Every sign of life from the tablet still resumes a
+  parked controller and still clears "turned off by me" for a screen turned on by hand in
+  the quiet hours.
+- At the end the screen that the view turned on goes off at once
+  (`Tablet screen off after the door view`), unless a presence came since the wake started or
+  a PIR of the tablet is still active. A screen that was on before the view is left on; the
+  10 minutes apply.
 
 Accepted gap: a tablet that drops off Wi-Fi with the screen off stays dark until somebody
 presses the power button or restarts FreeKiosk.
@@ -206,10 +232,11 @@ presses the power button or restarts FreeKiosk.
 | `GET /photo/<dayKey>/<id>.jpg` | the photo, cacheable for good; 404 when not in the cache |
 | `POST /day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | queues a batch, 204 |
 | `GET /day?key=<dayKey>` | `{key, running, day: <day.json or null>, ready: [<ready.jsonl lines>]}`, starts nothing |
-| `POST /touch` | presence and sign of life for the screen control, 204 |
+| `POST /touch?reason=load\|visible\|touch` | presence and sign of life for the screen control, 204; no reason = `touch`, another one 400 |
 
 `dayKey` and `id` are checked against a fixed pattern before they reach a path or a process
-argument. Other methods answer 405.
+argument. Other methods answer 405. The door camera has its own handler at
+`/rest/doorcamera` and a web socket, see [door-camera.md](door-camera.md#rest-and-web-socket).
 
 ## Reading the log
 
@@ -231,7 +258,8 @@ Screen control, at INFO:
 ```
 Tablet screen control started, screen off after 10 min, quiet hours 01:00-06:00
 Tablet screen off after 10 min without presence
-Tablet screen on (presence)[, page loaded]
+Tablet screen on (presence | door)[, page loaded]
+Tablet screen off after the door view
 Tablet screen found off at the first presence after start-up, waking it
 Tablet screen found off, it will be woken on presence
 Tablet screen turned on by hand in the quiet hours, off again after 10 min without presence
@@ -243,7 +271,8 @@ Tablet screen control resumed: sign of life of the tablet page
 `Tablet screen control off: <option>: Invalid URL …` (ERROR) a malformed tablet URL. A first
 failed attempt is DEBUG only; the second one parks with the reason. The PIR edges show up as
 `NodeListener … action:` DEBUG lines (`Schodiste` for `pirSch`), which helps to tell a
-missing presence from a failed wake.
+missing presence from a failed wake. The lines of the door camera view are in
+[door-camera.md](door-camera.md#log).
 
 ## Tests
 
@@ -255,7 +284,8 @@ python3 -m unittest discover -s app/src/test/python
 ./gradlew :app:test --tests "*PhotoFrameHandlerTest*"
 ```
 
-`TabletScreenControllerTest` uses a fake `TabletApi` and a clock; `FreeKioskClientTest` a
-local HTTP server; `PhotoFrameManagerTest` a fake process. The tablet scripts in
+`TabletScreenControllerTest` uses a fake `TabletApi` and a clock (the door view included);
+`FreeKioskClientTest` a local HTTP server; `PhotoFrameManagerTest` a fake process. The tests
+of the door camera view are listed in [door-camera.md](door-camera.md#tests). The tablet scripts in
 `../tablet/scripts/` (`screen_off.py`, `screen_on.py`, `show_page.py`) drive the real tablet
 by hand.

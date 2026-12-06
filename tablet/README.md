@@ -32,6 +32,9 @@ The home-controller app on the Pi drives it over the local network.
   is left alone until its page shows a sign of life. See
   [home-controller/doc/photo-frame.md](../home-controller/doc/photo-frame.md). The door
   bell is not built.
+  2026-12-06: the door bell is written, not deployed and not tried on the tablet: a ring or
+  movement at the entrance shows the door camera on the page `/tablet`. See
+  [home-controller/doc/door-camera.md](../home-controller/doc/door-camera.md#view-on-the-wall-tablet).
 
 Next step: the rest of the hands-on test in
 [doc/integration-design.md](doc/integration-design.md#test-plan). Write the integration

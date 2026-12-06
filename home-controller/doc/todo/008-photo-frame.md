@@ -111,6 +111,11 @@ committed ("Show the door camera on the tablet page"), not deployed, not tried o
 for a door camera, door icon on the opener"): the page asks again every 30 s while
 home-controller has no door camera, so one turned on later needs no reload; Bzučák is a round
 button with a door icon. 37 checks pass in headless Chrome.
+2026-12-06 (evening): ✅ step 5 of the camera plan, the documentation: `doc/door-camera.md`
+("View on the wall tablet"), `doc/photo-frame.md`, `CLAUDE.md`, `RaspberryPI/Install.md` §16,
+`tablet/doc/integration-design.md`, `tablet/README.md`; committed ("Document the door camera
+view on the tablet"). Open: step 6, the deploy and the checks on the tablet, on the owner's
+request. Nothing of the camera view is deployed and `doorCamera.streamUrl` is not set on the Pi.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1189,7 +1194,10 @@ step 3, the channel, REST and wiring.
 Status 2026-12-06 (later): ✅ step 3 (channel, REST, wiring). The server side is complete;
 steps 4 to 6 are open; next: step 4, the page.
 Status 2026-12-06 (afternoon): ✅ step 4 (page), checked in headless Chrome only. Steps 5 and 6
-are open; next: step 5, the documentation. The camera Pi runs
+are open; next: step 5, the documentation.
+Status 2026-12-06 (evening): ✅ step 5 (documentation). Only step 6 is open: the deploy and the
+checks on the tablet. How the view works is now in `doc/door-camera.md`; this section stays as
+the design and its history. The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
 
@@ -1298,8 +1306,8 @@ The view is on while one of these holds:
 
 ### Implementation plan (2026-12-05)
 
-Written against the code as of commit `fe31358`. Steps 1 (2026-12-05), 2, 3 and 4 (2026-12-06)
-are done, the rest is open. Each step is one
+Written against the code as of commit `fe31358`. Steps 1 (2026-12-05) and 2 to 5 (2026-12-06)
+are done, step 6 is open. Each step is one
 commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
 and is ticked off here with a dated line when done. None of the tests below touches the tablet,
 the camera or another device; read a test before running it all the same (see `CLAUDE.md`).
@@ -1578,7 +1586,17 @@ Different from the text below:
   a stream address that does not answer. The server side is driven by `POST` requests of a
   small test hook or by a fake WebSocket server; no bell or PIR is needed for it.
 
-#### Step 5: documentation ⬜
+#### Step 5: documentation ✅
+
+2026-12-06: done and committed ("Document the door camera view on the tablet"). Different
+from the text below:
+
+- `doc/door-camera.md` says in its new section that the view is not deployed and not tried on
+  the tablet yet; that line is to be changed with step 6.
+- `Install.md` §16 describes the option and says that it is not set on the Pi yet, as nothing
+  was done on the Pi in this step.
+- `tablet/README.md` got a dated line too (it said "the door bell is not built"), and the
+  `CLAUDE.md` entry of `../tablet/` no longer names the door bell as not built.
 
 - `doc/door-camera.md`: a section for the tablet side (behaviour, option, REST, WebSocket, log
   lines, tests), and the opening paragraph no longer says "not built yet".

@@ -20,6 +20,12 @@ requests and the API key in the `X-Api-Key` header.
 | Door bell | `/api/screen/on`, `/api/url` with the camera page, `/api/volume`, `/api/audio/play` or `/api/tts` |
 | Tablet in someone's hands | nothing |
 
+2026-12-06: the door bell is built differently from the row above (not deployed yet): the
+screen is woken with `/api/screen/on`, but the camera is a layer of the shell page `/tablet`,
+shown over a web socket, not another page loaded with `/api/url`. No sound on the tablet for
+now; the bell in the living room rings through its relay. See
+`home-controller/doc/door-camera.md` ("View on the wall tablet").
+
 What the tests showed about the API and the integration has to respect:
 
 - After hours with the screen off the tablet may ignore the first requests for most of a
@@ -69,6 +75,9 @@ Rules:
 - **Exception, door bell:** show the camera page even off the wall. To be decided.
   2026-11-16: under the decision above the door bell does not take over a tablet in
   someone's hands. ⬜ Confirm with the owner that the door bell is no exception.
+  ✅ 2026-12-05: proposed to the owner again, no objection: the door bell is no exception. A
+  parked screen control calls nothing for a door view. A tablet page that is visible anyway
+  still shows the camera, as the page gets the event by itself.
 
 ## Pages
 
@@ -77,6 +86,10 @@ every time. FreeKiosk has no tabs, and `/api/url` replaces the page. Serve one s
 from home-controller that holds all views and switches between them itself, driven by
 home-controller (WebSocket or server-sent events) or by `/api/js`. Use `/api/url` only for
 the initial load and for recovery.
+
+2026-12-06: built this way. `/tablet` holds the console, the photo frame and the door camera;
+the frame is switched by the page itself, the camera by home-controller over a WebSocket
+(`/web-socket/tablet`).
 
 ## Battery while permanently on the charger
 
@@ -132,6 +145,7 @@ Because the charger stays connected, "plugged in" remains usable as the on-wall 
 - Which PIR sensors count as "somebody near the tablet", and how long is the screen-off
   delay after the last motion?
 - Should the door bell take over the screen even when the tablet is off the wall?
+  2026-12-05: no, see the door bell exception under "On-wall detection".
 - Where do the tablet address and the API key live in the local config (git-ignored, see
   the repository hygiene rules in `home-controller/CLAUDE.md`)?
 - Does the door camera offer a stream the tablet can show without WebRTC?
@@ -142,6 +156,7 @@ Because the charger stays connected, "plugged in" remains usable as the on-wall 
   so the camera needs a fixed IP address. Details in `home-controller/doc/door-camera.md`
   ("Checked on the wall tablet").
 - Which volume does the door bell use?
+  2026-12-05 (owner): no sound on the tablet at a ring for now.
 
 ## Test plan
 
@@ -249,3 +264,6 @@ results are in [freekiosk.md](freekiosk.md).
     after a wake polls it for up to 5 s. Open: parking with another app in front and off
     the charger (the `battery.plugged` value without the charger is step 5), the quiet
     hours, the door bell.
+    2026-12-06: the door bell (the door camera view) is written in home-controller and
+    checked without the tablet; not deployed. Open: the checks on the tablet, listed under
+    "To check on the tablet" in `home-controller/doc/todo/008-photo-frame.md`.

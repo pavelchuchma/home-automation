@@ -625,6 +625,27 @@ Restart home-controller afterwards. The log then says `Tablet screen control
 started`. The tablet needs a fixed address (DHCP reservation): a sign of life
 of the tablet page is recognised by it.
 
+### Door camera view on the wall tablet
+
+home-controller shows the door camera on the tablet when the door bell rings
+or the PIR at the entrance sees movement
+(`home-controller/doc/door-camera.md`). It needs the stream of the camera Pi
+in `/usr/local/bin/homeAutomation/cfg/app.properties`:
+
+```properties
+# MJPEG stream of the door camera as the tablet reaches it; empty = no door camera view
+doorCamera.streamUrl=http://<camera-ip>:8080/stream
+```
+
+Use the IP address of the camera Pi's Ethernet interface, not its name: the
+tablet does not resolve `.local` names. Give that interface a fixed address
+first (DHCP reservation on the router). Restart home-controller afterwards.
+The log then says `Door camera control started`; the tablet page finds the
+camera within 30 s without a reload.
+
+2026-12-06: not set on the Pi yet; it comes with the deploy of the door camera
+view (todo 008, step 6 of the camera plan).
+
 ## Change log
 
 | Date | Change | Reason |
@@ -635,6 +656,7 @@ of the tablet page is recognised by it.
 | 2026-11-24 | §16: the folder config file `cfg/photo-frame-folders.txt`; home-controller starts the script at 04:00 | Photo frame (todo 008), step 3 |
 | 2026-11-25 | §5: recovery of a drive that dropped out; `External1T` (dead since 2026-11-03, `fsck -n` clean) and `External4T` (unplugged by hand) remounted that way | `backup_external.sh` had failed every night since 2026-11-04 with `Input/output error` |
 | 2026-11-26 | §16: `tablet.api.url`, `tablet.api.key`, `tablet.page.url` in `cfg/app.properties` | Photo frame (todo 008), step 7: screen control of the wall tablet |
+| 2026-12-06 | §16: `doorCamera.streamUrl` in `cfg/app.properties` described; not set on the Pi yet | Door camera view on the wall tablet (todo 008, camera plan); the option is set with its deploy |
 
 ## Open hardware issue
 

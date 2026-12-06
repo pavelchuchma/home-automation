@@ -85,10 +85,11 @@ Other notable directories:
 - `doc/photo-frame.md` — the photo frame on the wall tablet and its screen
   control: the nightly `photoFrame.py` run that resizes the daily set onto the
   USB flash drive (the photo disks stay spun down by day), the shell page
-  `/tablet` (console in an iframe, photo frame, day view), the
-  `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
-  PIRs over FreeKiosk, quiet hours, the parked mode), the options and the log
-  lines. Design in `doc/todo/008-photo-frame.md`.
+  `/tablet` (console in an iframe, photo frame, day view, door camera layer),
+  the `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
+  PIRs over FreeKiosk, quiet hours, the parked mode, the wake for a door
+  view), the options and the log lines. Design in
+  `doc/todo/008-photo-frame.md`.
 - `doc/door-camera.md` — the door cameras: a separate Raspberry Pi Zero 2 W
   with two HP Webcam HD 3300, each streaming MJPEG with its own `ustreamer`
   (ports 8080 and 8081) over a USB hub with built-in Ethernet, Wi-Fi as
@@ -96,12 +97,16 @@ Other notable directories:
   (OS, locale, packages, network, templated systemd unit with cameras told
   apart by hub port), measured frame rate and bandwidth (Wi-Fi vs. Ethernet,
   one and two cameras), and troubleshooting. Its hostname is private and
-  written as `<camera-host>`.
+  written as `<camera-host>`. Also the view on the wall tablet:
+  `DoorCameraController` (shown by the door bell and the entrance PIR, muted
+  by the vestibule PIRs and Home), the option `doorCamera.streamUrl`,
+  `/rest/doorcamera`, the web socket `/web-socket/tablet`, the camera layer
+  of the page and the log lines.
 - `../tablet/` (repo root, outside this module) — the wall tablet (Galaxy
   Tab A, non-rooted Android 11) driven from this app through the FreeKiosk
   REST API: device, FreeKiosk setup and API, test results, helper scripts.
   Start with `tablet/README.md`; `tablet/doc/integration-design.md` holds the
-  test plan and the parts not built yet (door bell).
+  test plan and the open questions.
 - `out`, `*/out` — compiled outputs; treat as generated. Never edit or place
   source files here.
 
