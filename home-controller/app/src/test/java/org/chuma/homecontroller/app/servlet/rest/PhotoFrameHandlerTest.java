@@ -97,6 +97,15 @@ public class PhotoFrameHandlerTest {
     }
 
     @Test
+    public void signOfLifeReason() {
+        Assert.assertTrue(PhotoFrameHandler.isTouch("touch"));
+        Assert.assertTrue("a page still cached sends no reason", PhotoFrameHandler.isTouch(null));
+        Assert.assertFalse(PhotoFrameHandler.isTouch("load"));
+        Assert.assertFalse(PhotoFrameHandler.isTouch("visible"));
+        Assert.assertThrows(IllegalArgumentException.class, () -> PhotoFrameHandler.isTouch("other"));
+    }
+
+    @Test
     public void dayNotPreparedYet() throws IOException {
         Assert.assertEquals("{\"key\":\"2026-03-25\",\"running\":true,\"day\":null,\"ready\":[]}",
                 PhotoFrameHandler.dayStatus(dir, "2026-03-25", true));

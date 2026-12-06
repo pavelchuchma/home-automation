@@ -123,10 +123,30 @@ public class PhotoFrameHandler implements Handler {
             response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
             return;
         }
+        boolean touch;
+        try {
+            touch = isTouch(request.getParameter("reason"));
+        } catch (IllegalArgumentException e) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            return;
+        }
         if (screenController != null) {
-            screenController.onPageSignal(request.getRemoteAddr());
+            screenController.onPageSignal(request.getRemoteAddr(), touch);
         }
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
+    /**
+     * @param reason of the sign of life: load, visible or touch; null (a page still cached) counts as a touch
+     */
+    static boolean isTouch(String reason) {
+        if (reason == null || "touch".equals(reason)) {
+            return true;
+        }
+        if ("load".equals(reason) || "visible".equals(reason)) {
+            return false;
+        }
+        throw new IllegalArgumentException("Invalid reason");
     }
 
     static void prepareDay(PhotoFrameManager manager, String dayKey, String fromId, String direction) {

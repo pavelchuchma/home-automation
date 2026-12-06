@@ -94,6 +94,10 @@ six steps, see "Implementation plan (2026-12-05)" there. Next: step 1, `DoorCame
 2026-12-05 (evening): ✅ step 1 of the camera plan: `DoorCameraController` with 26 unit tests,
 committed ("Add DoorCameraController"), wired to nothing yet and not deployed. Deviations under
 step 1 there. Next: step 2, the screen control.
+2026-12-06: ✅ step 2 of the camera plan: `TabletScreenController` wakes the screen for a door
+view and turns it off again after it, `POST /rest/photoframe/touch` takes a reason; committed
+("Wake the tablet screen for a door view"), not deployed. Nothing calls the new methods until
+step 3. Deviations under step 2 there. Next: step 3, the channel, REST and wiring.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1166,7 +1170,9 @@ of the shell page.
 Status 2026-12-05: design agreed with the owner in a discussion, nothing implemented. Next:
 step 1 of "Implementation plan (2026-12-05)" below.
 Status 2026-12-05 (evening): ✅ step 1 (`DoorCameraController`, not wired yet). Steps 2 to 6 are
-open; next: step 2, the screen control. The camera Pi runs
+open; next: step 2, the screen control.
+Status 2026-12-06: ✅ step 2 (screen control, not wired yet). Steps 3 to 6 are open; next:
+step 3, the channel, REST and wiring. The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
 
@@ -1275,8 +1281,8 @@ The view is on while one of these holds:
 
 ### Implementation plan (2026-12-05)
 
-Written against the code as of commit `fe31358`. Step 1 is done (2026-12-05), the rest is
-open. Each step is one
+Written against the code as of commit `fe31358`. Steps 1 (2026-12-05) and 2 (2026-12-06) are
+done, the rest is open. Each step is one
 commit with the prefix `todo-008: `, builds on its own (`./gradlew compileJava compileTestJava`)
 and is ticked off here with a dated line when done. None of the tests below touches the tablet,
 the camera or another device; read a test before running it all the same (see `CLAUDE.md`).
@@ -1376,7 +1382,33 @@ of `TabletScreenControllerTest`. Different from the text below:
   `doorViewEnded` in pairs; the listener gets no duplicate states.
 - Run: `./gradlew :extensions:test --tests "*DoorCameraControllerTest*"`.
 
-#### Step 2: screen control ⬜
+#### Step 2: screen control ✅
+
+2026-12-06: done and committed ("Wake the tablet screen for a door view"), not deployed; the
+door methods are called by nobody until step 3. 48 tests pass in `TabletScreenControllerTest`
+(17 new), 12 in `PhotoFrameHandlerTest` (1 new). The only change that is live after a deploy:
+the page sends the reason with its sign of life. Different from the text below:
+
+- "No presence came after that" counts from the start of the wake, not from its end, so
+  somebody who walks to the tablet while it wakes keeps the screen on. A PIR of the tablet
+  that is still active at the end of the view keeps it on too.
+- `wakeFinished` of the last call is the one that runs: a second `doorViewStarted()` during a
+  running wake replaces the callback, and the end of the wake is reported once.
+- `doorViewStarted()` returns false when the controller is not started (nothing could run the
+  wake).
+- The end of a view is handled on the controller's thread. When the next view started before
+  that, the screen is left on and the end of the next view decides, also for a screen the first
+  view turned on.
+- A `visible` signal during a door view is not presence, but it still clears "turned off by me"
+  for a screen turned on by hand in the quiet hours (a movement view does not wake there).
+- `tablet.js` limits only the `touch` reports to one in 30 s. Before, a `visible` report
+  started the 30 s too, so a touch right after a wake for the door would not have been
+  reported and the screen would have gone off at the end of the view.
+- An unknown `reason` is answered with 400.
+- `screenStateKnown` is `volatile` too; `submit()` is package-private, so the door tests can
+  run the queued work at once or by hand.
+- Log lines: `Tablet screen on (door)`, `Tablet screen off after the door view`,
+  `Tablet screen found off at the first door view after start-up, waking it`.
 
 `TabletScreenController` implements `DoorCameraController.Screen`; tests added to
 `TabletScreenControllerTest`.

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -144,6 +145,7 @@ public class TabletScreenControllerTest {
     private final MemoryStateMap state = new MemoryStateMap();
     private final MutableClock clock = new MutableClock(LocalDateTime.parse("2026-11-26T18:00:00"));
     private boolean pirActive;
+    private int wakesFinished;
     private TabletScreenController controller;
 
     @Before
@@ -427,10 +429,10 @@ public class TabletScreenControllerTest {
         Assert.assertTrue(controller.isParked());
 
         tablet.inFront = true;
-        controller.handlePageSignal("192.0.2.99");
+        controller.handlePageSignal("192.0.2.99", true);
         Assert.assertTrue("another device does not resume", controller.isParked());
 
-        controller.handlePageSignal(TABLET_IP);
+        controller.handlePageSignal(TABLET_IP, true);
         Assert.assertFalse(controller.isParked());
         tablet.calls.clear();
         minutesWithoutPresence(9);
@@ -442,7 +444,7 @@ public class TabletScreenControllerTest {
     @Test
     public void testSignOfLifeWakesScreenTurnedOffByController() {
         turnedOffByController();
-        controller.handlePageSignal("192.0.2.99");
+        controller.handlePageSignal("192.0.2.99", true);
         Assert.assertTrue(tablet.screenOn);
     }
 
@@ -454,11 +456,11 @@ public class TabletScreenControllerTest {
         clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
         tablet.screenOn = true;
 
-        controller.handlePageSignal("192.0.2.99");
+        controller.handlePageSignal("192.0.2.99", true);
         Assert.assertEquals("another device changes nothing", List.of(), tablet.calls);
         Assert.assertTrue(controller.isOffByMe());
 
-        controller.handlePageSignal(TABLET_IP);
+        controller.handlePageSignal(TABLET_IP, true);
         Assert.assertEquals("read only, no wake", List.of("status"), tablet.calls);
         Assert.assertFalse(controller.isOffByMe());
         tablet.calls.clear();
@@ -477,7 +479,7 @@ public class TabletScreenControllerTest {
         turnedOffByController();
         clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
 
-        controller.handlePageSignal(TABLET_IP);
+        controller.handlePageSignal(TABLET_IP, true);
         Assert.assertEquals(List.of("status"), tablet.calls);
         Assert.assertFalse(tablet.screenOn);
         Assert.assertTrue("still woken after the quiet hours", controller.isOffByMe());
@@ -492,7 +494,7 @@ public class TabletScreenControllerTest {
         tablet.screenOn = true;
         tablet.plugged = false;
 
-        controller.handlePageSignal(TABLET_IP);
+        controller.handlePageSignal(TABLET_IP, true);
         Assert.assertTrue(controller.isParked());
         Assert.assertFalse(controller.isOffByMe());
     }
@@ -503,6 +505,283 @@ public class TabletScreenControllerTest {
         controller = newController();
         presence();
         Assert.assertTrue(tablet.screenOn);
+    }
+
+    /** A controller that runs the queued work at once, as doorViewStarted() queues its wake itself. */
+    private void useDirectController() {
+        useController(Runnable::run);
+    }
+
+    private void useController(Consumer<Runnable> executor) {
+        controller = new TabletScreenController(tablet,
+                new TabletScreenController.Config(Duration.ofMinutes(10), LocalTime.of(1, 0), LocalTime.of(6, 0), PAGE, TABLET_IP),
+                state, clock, () -> pirActive) {
+            @Override
+            boolean submit(String what, Runnable task) {
+                executor.accept(task);
+                return true;
+            }
+        };
+    }
+
+    private boolean doorViewStarted(boolean alsoInQuietHours) {
+        return controller.doorViewStarted(alsoInQuietHours, () -> wakesFinished++);
+    }
+
+    @Test
+    public void testRingWakesScreenTurnedOffByController() {
+        useDirectController();
+        turnedOffByController();
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals(List.of("status", "screenOn", "waitForScreen", "waitForInFront"), tablet.calls);
+        Assert.assertTrue(tablet.screenOn);
+        Assert.assertFalse(controller.isOffByMe());
+        Assert.assertEquals(1, wakesFinished);
+    }
+
+    @Test
+    public void testRingWakesInQuietHoursMovementDoesNot() {
+        clock.set(LocalDateTime.parse("2026-11-26T00:40:00"));
+        useDirectController();
+        turnedOffByController();
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+
+        Assert.assertFalse(doorViewStarted(false));
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of(), tablet.calls);
+
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertTrue(tablet.screenOn);
+        Assert.assertEquals(1, wakesFinished);
+    }
+
+    @Test
+    public void testMovementWakesOutsideQuietHours() {
+        useDirectController();
+        turnedOffByController();
+        Assert.assertTrue(doorViewStarted(false));
+        Assert.assertTrue(tablet.screenOn);
+    }
+
+    @Test
+    public void testParkedMakesNoCallForDoorView() {
+        useDirectController();
+        tablet.inFront = false;
+        minutesWithoutPresence(10);
+        Assert.assertTrue(controller.isParked());
+        tablet.calls.clear();
+
+        Assert.assertFalse(doorViewStarted(true));
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertEquals(0, wakesFinished);
+    }
+
+    @Test
+    public void testScreenOffAgainAtTheEndOfDoorView() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(true);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+        Assert.assertFalse(tablet.screenOn);
+        Assert.assertTrue("woken again by the next presence", controller.isOffByMe());
+    }
+
+    @Test
+    public void testNoScreenOffAfterDoorViewWhenPirCame() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(true);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+        controller.onPresence();
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertTrue(tablet.screenOn);
+        minutesWithoutPresence(9);
+        Assert.assertEquals(List.of(), tablet.calls);
+        minutesWithoutPresence(1);
+        Assert.assertEquals("the delay runs from the presence", List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testNoScreenOffAfterDoorViewWhenPirIsStillActive() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(true);
+        tablet.calls.clear();
+        pirActive = true;
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of(), tablet.calls);
+    }
+
+    @Test
+    public void testNoScreenOffAfterDoorViewWhenTouched() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(true);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+        controller.onPageSignal(TABLET_IP, true);
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertTrue(tablet.screenOn);
+    }
+
+    @Test
+    public void testVisiblePageDuringDoorViewIsNotPresence() {
+        useDirectController();
+        turnedOffByController();
+        doorViewStarted(true);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+        controller.onPageSignal(TABLET_IP, false);
+        controller.doorViewEnded();
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testVisiblePageOutsideDoorViewIsPresence() {
+        useDirectController();
+        minutesWithoutPresence(9);
+        controller.onPageSignal(TABLET_IP, false);
+        tablet.calls.clear();
+        minutesWithoutPresence(9);
+        Assert.assertEquals(List.of(), tablet.calls);
+    }
+
+    @Test
+    public void testScreenTurnedOnByHandDuringDoorViewInQuietHoursGoesOffAgain() {
+        clock.set(LocalDateTime.parse("2026-11-26T00:40:00"));
+        useDirectController();
+        turnedOffByController();
+        clock.set(LocalDateTime.parse("2026-11-26T02:00:00"));
+        Assert.assertFalse("movement does not wake", doorViewStarted(false));
+        tablet.screenOn = true;
+
+        controller.onPageSignal(TABLET_IP, false);
+        Assert.assertEquals(List.of("status"), tablet.calls);
+        Assert.assertFalse(controller.isOffByMe());
+        controller.doorViewEnded();
+        tablet.calls.clear();
+        minutesWithoutPresence(1);
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testPageSignalDuringDoorViewResumesParkedController() {
+        useDirectController();
+        tablet.inFront = false;
+        minutesWithoutPresence(10);
+        Assert.assertTrue(controller.isParked());
+        doorViewStarted(true);
+        controller.onPageSignal(TABLET_IP, false);
+        Assert.assertFalse(controller.isParked());
+    }
+
+    @Test
+    public void testNoScreenOffByTickDuringDoorView() {
+        useDirectController();
+        controller.onPresence();
+        tablet.calls.clear();
+        minutesWithoutPresence(9);
+        Assert.assertFalse("the screen is on, no wake", doorViewStarted(true));
+        minutesWithoutPresence(5);
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertTrue(tablet.screenOn);
+
+        controller.doorViewEnded();
+        Assert.assertEquals("a screen that was on is left on at the end of the view", List.of(), tablet.calls);
+        minutesWithoutPresence(1);
+        Assert.assertEquals("and goes off by the delay", List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testDoorViewAfterStartUpReadsScreenState() {
+        useDirectController();
+        Assert.assertTrue("the state is not known yet", doorViewStarted(true));
+        Assert.assertEquals(List.of("status"), tablet.calls);
+        Assert.assertEquals(1, wakesFinished);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+        controller.doorViewEnded();
+        Assert.assertEquals("the screen was on already", List.of(), tablet.calls);
+
+        Assert.assertFalse(doorViewStarted(true));
+    }
+
+    @Test
+    public void testDoorViewAfterStartUpWakesScreenFoundOff() {
+        useDirectController();
+        tablet.screenOn = false;
+        clock.advanceMinutes(1);
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertTrue(tablet.screenOn);
+        clock.advanceMinutes(1);
+        controller.doorViewEnded();
+        Assert.assertFalse(tablet.screenOn);
+    }
+
+    @Test
+    public void testFailedDoorWakeStillReportsItsEnd() {
+        useDirectController();
+        turnedOffByController();
+        tablet.reachable = false;
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals(1, wakesFinished);
+        tablet.reachable = true;
+        tablet.calls.clear();
+        controller.doorViewEnded();
+        Assert.assertEquals("nothing was turned on, nothing to turn off", List.of(), tablet.calls);
+    }
+
+    @Test
+    public void testSecondDoorViewTurnsOffScreenWokenByTheFirst() {
+        List<Runnable> queued = new ArrayList<>();
+        useController(queued::add);
+        turnedOffByController();
+        doorViewStarted(true);
+        queued.remove(0).run();
+        Assert.assertTrue(tablet.screenOn);
+        tablet.calls.clear();
+        clock.advanceMinutes(1);
+
+        // the end of the first view is handled only after the second one started
+        controller.doorViewEnded();
+        Assert.assertFalse("the screen is on, no wake", doorViewStarted(true));
+        queued.remove(0).run();
+        Assert.assertEquals("the second view runs", List.of(), tablet.calls);
+
+        controller.doorViewEnded();
+        queued.remove(0).run();
+        Assert.assertEquals(List.of("status", "isInFront", "screenOff"), tablet.calls);
+    }
+
+    @Test
+    public void testDoorViewDuringRunningWakeQueuesNothing() {
+        List<Runnable> queued = new ArrayList<>();
+        useController(queued::add);
+        turnedOffByController();
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertTrue(doorViewStarted(true));
+        Assert.assertEquals(1, queued.size());
+        queued.remove(0).run();
+        Assert.assertTrue(tablet.screenOn);
+        Assert.assertEquals("the end of the wake is reported once", 1, wakesFinished);
+        Assert.assertFalse("the wake is over", doorViewStarted(true));
+    }
+
+    @Test
+    public void testDoorViewWithoutRunningControllerReportsNoWake() {
+        turnedOffByController();
+        Assert.assertFalse(doorViewStarted(true));
+        Assert.assertEquals(List.of(), tablet.calls);
+        Assert.assertEquals(0, wakesFinished);
     }
 
     @Test

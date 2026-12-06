@@ -16,7 +16,7 @@ const TOUCH_REPORT_MS = 30 * 1000;
 let consoleFrame;
 let photoFrame;
 let idleTimer = null;
-let lastSignOfLife = 0;
+let lastTouchReport = 0;
 
 window.onload = function () {
     const config = getPhotoFrameConfig();
@@ -31,10 +31,10 @@ window.onload = function () {
 
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-            reportSignOfLife();
+            reportSignOfLife('visible');
         }
     });
-    reportSignOfLife();
+    reportSignOfLife('load');
 
     if (takeShowFrameOnLoad() || location.hash === '#frame') {
         showFrame();
@@ -51,8 +51,8 @@ window.onload = function () {
     }
 
     function onActivity() {
-        if (Date.now() - lastSignOfLife >= TOUCH_REPORT_MS) {
-            reportSignOfLife();
+        if (Date.now() - lastTouchReport >= TOUCH_REPORT_MS) {
+            reportSignOfLife('touch');
         }
         if (consoleFrame.hidden) {
             return;
@@ -78,9 +78,12 @@ window.onload = function () {
     }
 };
 
-function reportSignOfLife() {
-    lastSignOfLife = Date.now();
-    fetch(SIGN_OF_LIFE_URL, {method: 'POST'}).catch(e => console.warn('Tablet: sign of life not sent', e));
+// reason: 'load', 'visible' or 'touch'; only a touch is presence during a door camera view
+function reportSignOfLife(reason) {
+    if (reason === 'touch') {
+        lastTouchReport = Date.now();
+    }
+    fetch(SIGN_OF_LIFE_URL + '?reason=' + reason, {method: 'POST'}).catch(e => console.warn('Tablet: sign of life not sent', e));
 }
 
 function reloadForNewSet() {

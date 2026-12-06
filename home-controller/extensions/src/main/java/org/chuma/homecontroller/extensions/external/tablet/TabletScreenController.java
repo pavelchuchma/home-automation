@@ -32,9 +32,12 @@ import org.chuma.homecontroller.extensions.external.tablet.TabletApi.TabletApiEx
  * the tablet page shows a sign of life ({@link #onPageSignal}) from the tablet's own address. The screen it turned
  * off itself is remembered in the {@link StateMap}, so a restart does not leave the screen dark.
  * <p>
+ * A door camera view ({@link DoorCameraController.Screen}) wakes the screen too, but it is not presence: when
+ * nobody came meanwhile, the screen goes off again at the end of the view.
+ * <p>
  * All calls to the tablet run on one thread; a wake can take a minute of retries.
  */
-public class TabletScreenController {
+public class TabletScreenController implements DoorCameraController.Screen {
     static Logger log = LoggerFactory.getLogger(TabletScreenController.class.getName());
 
     static final String OFF_BY_ME_KEY = "tablet.screenOffByMe";
@@ -61,11 +64,17 @@ public class TabletScreenController {
     private final Set<String> tabletAddresses;
     private final AtomicBoolean presencePending = new AtomicBoolean();
     private volatile Instant lastPresence;
-    // the fields below are used on the executor thread only
-    private boolean parked;
-    private int failures;
+    private volatile boolean parked;
     // false after start-up until the screen state is read or set here; a screen found off is then woken
-    private boolean screenStateKnown;
+    private volatile boolean screenStateKnown;
+    private volatile boolean doorViewRunning;
+    // a wake for a door view is queued or runs; guarded by this
+    private boolean doorWakePending;
+    private Runnable doorWakeFinished;
+    // the fields below are used on the executor thread only
+    private int failures;
+    // start of the wake by which a door view turned the screen on; null = it did not
+    private Instant doorWakeAt;
     private ScheduledExecutorService executor;
 
     /**
@@ -126,14 +135,50 @@ public class TabletScreenController {
 
     /**
      * A sign of life of the tablet page: it loaded, became visible or was touched. From the tablet's address it
-     * resumes a parked controller; from any address it is presence.
+     * resumes a parked controller; from any address it is presence, except during a door view, when only a touch
+     * is.
+     *
+     * @param touch the page was touched; false = it loaded or became visible
      */
-    public void onPageSignal(String remoteAddress) {
-        submit("page signal", () -> handlePageSignal(remoteAddress));
+    public void onPageSignal(String remoteAddress, boolean touch) {
+        submit("page signal", () -> handlePageSignal(remoteAddress, touch));
+    }
+
+    /**
+     * Queues a wake when the screen is off by this controller, or its state is not known yet, and the controller
+     * may act. A call during a running wake queues nothing.
+     */
+    @Override
+    public synchronized boolean doorViewStarted(boolean alsoInQuietHours, Runnable wakeFinished) {
+        doorViewRunning = true;
+        if (doorWakePending) {
+            doorWakeFinished = wakeFinished;
+            return true;
+        }
+        if (parked || (!alsoInQuietHours && isQuietHours(LocalTime.now(clock)))) {
+            return false;
+        }
+        if (!isOffByMe() && screenStateKnown) {
+            return false;
+        }
+        doorWakePending = true;
+        doorWakeFinished = wakeFinished;
+        if (!submit("door wake", this::handleDoorWake)) {
+            doorWakePending = false;
+            doorWakeFinished = null;
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public void doorViewEnded() {
+        doorViewRunning = false;
+        submit("door view end", this::handleDoorViewEnded);
     }
 
     /** @return false when the controller is not running */
-    private synchronized boolean submit(String what, Runnable task) {
+    synchronized boolean submit(String what, Runnable task) {
         if (executor == null) {
             return false;
         }
@@ -149,19 +194,25 @@ public class TabletScreenController {
         }
     }
 
-    void handlePageSignal(String remoteAddress) {
+    void handlePageSignal(String remoteAddress, boolean touch) {
         boolean fromTablet = tabletAddresses.contains(remoteAddress);
         if (parked && fromTablet) {
             parked = false;
             failures = 0;
             log.info("Tablet screen control resumed: sign of life of the tablet page");
         }
-        lastPresence = clock.instant();
+        // the wake for a door view makes the page visible by itself
+        boolean presence = touch || !doorViewRunning;
+        if (presence) {
+            lastPresence = clock.instant();
+        }
         if (fromTablet && !parked && isOffByMe() && isQuietHours(LocalTime.now(clock))) {
             releaseScreenTurnedOnByHand();
             return;
         }
-        handlePresence();
+        if (presence) {
+            handlePresence();
+        }
     }
 
     /**
@@ -190,23 +241,60 @@ public class TabletScreenController {
         if (parked || isQuietHours(LocalTime.now(clock))) {
             return;
         }
-        if (!isOffByMe() && (screenStateKnown || !takeOverScreenFoundOff())) {
+        if (!isOffByMe() && (screenStateKnown || !takeOverScreenFoundOff("presence"))) {
             return;
         }
-        wake();
+        wake("presence");
+    }
+
+    void handleDoorWake() {
+        try {
+            if (parked || (!isOffByMe() && (screenStateKnown || !takeOverScreenFoundOff("door view")))) {
+                return;
+            }
+            Instant start = clock.instant();
+            if (wake("door")) {
+                doorWakeAt = start;
+            }
+        } finally {
+            Runnable finished;
+            synchronized (this) {
+                doorWakePending = false;
+                finished = doorWakeFinished;
+                doorWakeFinished = null;
+            }
+            if (finished != null) {
+                finished.run();
+            }
+        }
+    }
+
+    /** A screen that the door view turned on goes off again, unless somebody came meanwhile. */
+    void handleDoorViewEnded() {
+        if (doorViewRunning) {
+            // the next view started already; its end decides
+            return;
+        }
+        Instant wakeAt = doorWakeAt;
+        doorWakeAt = null;
+        if (wakeAt == null || parked || presenceActive.getAsBoolean() || !lastPresence.isBefore(wakeAt)) {
+            return;
+        }
+        screenOff("the door view");
     }
 
     /**
-     * The first presence after start-up reads the screen state once: a screen that is off (turned off before the
-     * start, or by somebody else) is taken over and woken at once, not only after the delay without presence.
+     * The first presence or door view after start-up reads the screen state once: a screen that is off (turned off
+     * before the start, or by somebody else) is taken over and woken at once, not only after the delay without
+     * presence.
      *
      * @return true when the screen is off and is to be woken
      */
-    private boolean takeOverScreenFoundOff() {
+    private boolean takeOverScreenFoundOff(String cause) {
         try {
             Status status = api.status();
             if (!status.plugged()) {
-                park("off the charger at the first presence");
+                park("off the charger at the first " + cause);
                 return false;
             }
             if (status.screenOn()) {
@@ -215,7 +303,7 @@ public class TabletScreenController {
                 return false;
             }
             setOffByMe(true);
-            log.info("Tablet screen found off at the first presence after start-up, waking it");
+            log.info("Tablet screen found off at the first {} after start-up, waking it", cause);
             return true;
         } catch (TabletApiException e) {
             failed("status check", e);
@@ -232,19 +320,20 @@ public class TabletScreenController {
         if (presenceActive.getAsBoolean()) {
             lastPresence = now;
         }
-        if (isOffByMe() || Duration.between(lastPresence, now).compareTo(config.offDelay()) < 0) {
+        if (doorViewRunning || isOffByMe() || Duration.between(lastPresence, now).compareTo(config.offDelay()) < 0) {
             return;
         }
-        screenOff();
+        screenOff(config.offDelay().toMinutes() + " min without presence");
     }
 
-    private void wake() {
+    /** @return true when the screen was turned on and the kiosk app is in front */
+    private boolean wake(String cause) {
         try {
             // answers also with the screen off; the retries here cover a tablet asleep for hours
             Status status = api.status();
             if (!status.plugged()) {
                 park("off the charger at a wake");
-                return;
+                return false;
             }
             api.screenOn();
             if (!api.waitForScreen(true, SCREEN_STATE_TIMEOUT)) {
@@ -252,7 +341,7 @@ public class TabletScreenController {
             }
             if (!api.waitForInFront(IN_FRONT_AFTER_WAKE_TIMEOUT)) {
                 park("another app in front after a wake");
-                return;
+                return false;
             }
             boolean load = config.pageUrl() != null && !samePage(status.currentUrl(), config.pageUrl());
             if (load) {
@@ -260,13 +349,15 @@ public class TabletScreenController {
             }
             setOffByMe(false);
             failures = 0;
-            log.info("Tablet screen on (presence){}", load ? ", page loaded" : "");
+            log.info("Tablet screen on ({}){}", cause, load ? ", page loaded" : "");
+            return true;
         } catch (TabletApiException e) {
             failed("wake", e);
+            return false;
         }
     }
 
-    private void screenOff() {
+    private void screenOff(String after) {
         try {
             Status status = api.status();
             if (!status.plugged()) {
@@ -287,7 +378,7 @@ public class TabletScreenController {
             api.screenOff();
             setOffByMe(true);
             failures = 0;
-            log.info("Tablet screen off after {} min without presence", config.offDelay().toMinutes());
+            log.info("Tablet screen off after {}", after);
         } catch (TabletApiException e) {
             failed("screen off", e);
         }
