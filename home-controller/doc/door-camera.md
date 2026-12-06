@@ -252,6 +252,8 @@ The view is on while one of its parts holds:
 - When the socket is closed for 10 s, a view shown by home-controller is closed, so a stopped
   home-controller does not leave the camera on. The socket reconnects every second. The page
   asks for the state again when it becomes visible.
+- The state request, the socket and the buttons all go to `getBaseUrl()`, so the page never
+  shows the state of one server and opens the door of another.
 
 ### Option
 

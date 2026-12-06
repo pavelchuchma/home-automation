@@ -15,7 +15,7 @@ const SHOW_FRAME_ON_LOAD_KEY = 'tablet.showFrameOnLoad';
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
 const SIGN_OF_LIFE_URL = '/rest/photoframe/touch';
 const TOUCH_REPORT_MS = 30 * 1000;
-const DOOR_CAMERA_URL = '/rest/doorcamera';
+const DOOR_CAMERA_PATH = '/rest/doorcamera';
 const DOOR_CAMERA_SOCKET_PATH = '/web-socket/tablet';
 // how often the page asks for a door camera while home-controller has none
 const DOOR_CAMERA_PROBE_MS = 30 * 1000;
@@ -162,7 +162,7 @@ window.onload = function () {
         let state = null;
         try {
             // without a door camera the request is redirected to the default page
-            const response = await fetch(DOOR_CAMERA_URL, {cache: 'no-cache', redirect: 'manual'});
+            const response = await fetch(getBaseUrl() + DOOR_CAMERA_PATH, {cache: 'no-cache', redirect: 'manual'});
             if (response.ok) {
                 state = await response.json();
             }
@@ -173,7 +173,8 @@ window.onload = function () {
             setTimeout(connectDoorCamera, DOOR_CAMERA_PROBE_MS);
             return;
         }
-        cameraSocket = new SimpleWebSocket('ws://' + location.host + DOOR_CAMERA_SOCKET_PATH);
+        // the same server as the buttons of the camera view: http -> ws, https -> wss
+        cameraSocket = new SimpleWebSocket(getBaseUrl().replace(/^http/, 'ws') + DOOR_CAMERA_SOCKET_PATH);
         cameraSocket.onmessage = onCameraState;
         cameraSocket.onopen = () => {
             clearTimeout(socketLostTimer);
