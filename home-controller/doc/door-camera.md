@@ -181,7 +181,7 @@ Still to be checked: the frame rate at the door, and in daylight; throughput wit
 Status 2026-12-06: built, covered by unit tests and checked in headless Chrome with a fake
 stream. Not deployed, not turned on on the Pi (the option is empty) and not tried on the
 tablet yet. The findings of its code review are in
-`todo/012-door-camera-review-findings.md`.
+`todo/_012-door-camera-review-findings.md`.
 
 The tablet page `/tablet` ([photo-frame.md](photo-frame.md)) has the camera as a layer above
 the console and the photo frame. `DoorCameraController` in home-controller decides when it

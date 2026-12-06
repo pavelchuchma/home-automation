@@ -2,16 +2,21 @@
 id: 012
 title: Resolve the code review findings of the door camera view
 type: task
-status: open
+status: done
 priority: medium
 component: app
 created: 2026-12-06
+resolved: 2026-12-06
 ---
 
 # Resolve the code review findings of the door camera view
 
 **Status 2026-12-06:** findings 1 to 5 are fixed, none is deployed or tried on the tablet.
 Findings 6 to 8 are open; the owner goes through them later.
+
+**Status 2026-12-06 (later):** findings 6 to 8 are fixed too. All eight are resolved and the
+issue is closed. Nothing is deployed; what is left to try on the tablet is listed in "To check
+on the tablet" of `008-photo-frame.md`.
 
 | Finding | Commit |
 | --- | --- |
@@ -20,6 +25,9 @@ Findings 6 to 8 are open; the owner goes through them later.
 | 3 | `336f188` |
 | 4 | `2128f81` |
 | 5 | `93e7de5` |
+| 6 | `352955f` |
+| 7 | `04c4526` |
+| 8 | `2cef9ea` |
 
 ## Summary
 
@@ -29,8 +37,8 @@ view", steps 2 to 5: commits `a3a7fb8..e2ebcd9` on the branch `sunCalculator`), 
 
 The findings come from reading the code only. Findings 1 and 2 were then confirmed by tests that
 fail against the code before the fix. Finding 4 is a guess about the browser that is not checked
-on the tablet, finding 6 a guess about a Jetty default. Line numbers are those of commit
-`e2ebcd9`.
+on the tablet, finding 6 a guess about a Jetty default (confirmed when it was fixed). Line numbers
+are those of commit `e2ebcd9`.
 
 Markers: ✅ done · ⏳ in progress · ⬜ open · ❌ decided otherwise.
 
@@ -123,11 +131,12 @@ the entrance PIR for 3 minutes also when home-controller showed no view. Somebod
 camera with 📷 and left it with Home turned the movement view off for a visitor who came in the
 next 3 minutes. It was a recorded choice of step 4 in `008-photo-frame.md`.
 
-2026-12-06, fixed on the owner's request, which reverses that choice: `tablet.js` reports Home to home-controller only
-for a view shown by it (`cameraView === 'server'`, also a view on demand that it took over); Home
-in a view on demand only closes the view. Checked in headless Chrome for the three cases.
+2026-12-06, fixed on the owner's request, which reverses that choice: `tablet.js` reports Home to
+home-controller only for a view shown by it (`cameraView === 'server'`, also a view on demand that
+it took over); Home in a view on demand only closes the view. Checked in headless Chrome for the
+three cases.
 
-### 6. ⬜ The web socket of the tablet is probably closed every 5 minutes
+### 6. ✅ The web socket of the tablet is probably closed every 5 minutes
 
 Nothing is sent on `/web-socket/tablet` unless the view changes (`DoorCameraWebSocketHandler`
 line 21), and `WebSocketServletImpl.configure` sets no idle timeout. If the Jetty default of
@@ -135,7 +144,19 @@ line 21), and `WebSocketServletImpl.configure` sets no idle timeout. If the Jett
 `SimpleWebSocket` reconnects after 1 s and gets the state again. A change that falls into the gap
 reaches the page late. Fix: a longer idle timeout, or a ping.
 
-### 7. ⬜ The camera state and the camera buttons can talk to different servers
+2026-12-06, confirmed and fixed. The default is 300 s (`WebSocketPolicy` of Jetty 9.4.57) and
+nothing in the application changes it. `DoorCameraWebSocketHandler` now pings every connected
+page each 60 s (`PING_PERIOD`) on its sender thread; the browser answers a ping by itself, so
+the page needs no change. A ping instead of a longer timeout, as it also keeps the connection
+of a page whose scripts are paused, as long as its browser still answers.
+
+- Test `silentPageIsPinged` in `DoorCameraHandlerTest` (6 tests now).
+- Tried once with the idle timeout set to 1 s, not kept in the code: a silent socket is closed
+  with "Idle timeout expired", one pinged every 300 ms stays open.
+- Not known: whether the tablet answers pings with its screen off. If not, the connection is
+  closed after 5 minutes as before and the page reconnects after the wake.
+
+### 7. ✅ The camera state and the camera buttons can talk to different servers
 
 `tablet.js` asks the relative `/rest/doorcamera` (line 157) and opens the socket at
 `location.host` (line 168), while `doorCamera.js` posts Home and the door opener to
@@ -143,8 +164,15 @@ reaches the page late. Fix: a longer idle timeout, or a ping.
 option set to the Pi, a tap on the door opener would open the real door. Same kind as finding 12
 of `010-photo-frame-review-findings.md`. Fix: build all three from `getBaseUrl()`.
 
-### 8. ⬜ An import out of order in `PiConfigurator`
+2026-12-06, fixed: `tablet.js` asks `getBaseUrl() + '/rest/doorcamera'` and opens the socket at
+the same base with `http` turned into `ws` (`https` into `wss`). Checked in headless Chrome with
+the other page checks (22 now). The sign of life (`/rest/photoframe/touch`) still uses a relative
+path; that is finding 12 of `010-photo-frame-review-findings.md`, left open there.
+
+### 8. ✅ An import out of order in `PiConfigurator`
 
 `org.chuma.homecontroller.app.servlet.rest.DoorCameraHandler` (line 44) stands between
 `OptionsHandler` and `PhotoFrameHandler`; it belongs between `BoilerHandler` and
 `ElectricitySpotPriceHandler`.
+
+2026-12-06, fixed: moved there.

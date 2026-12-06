@@ -1198,11 +1198,13 @@ are open; next: step 5, the documentation.
 Status 2026-12-06 (evening): ✅ step 5 (documentation). Only step 6 is open: the deploy and the
 checks on the tablet. How the view works is now in `doc/door-camera.md`; this section stays as
 the design and its history.
-Status 2026-12-06 (night): code review of steps 2 to 5, findings in
-`012-door-camera-review-findings.md`. Findings 1 to 5 are fixed (commits listed there, not
+Status 2026-12-06 (after the review): code review of steps 2 to 5, findings in
+`_012-door-camera-review-findings.md`. Findings 1 to 5 are fixed (commits listed there, not
 deployed): the screen control (page signals after a wake, the screen judged on the controller's
 thread) and the page (buttons live after 1 s, the stream replaced every 5 s, Home in a view on
-demand). The notes dated 2026-12-06 (night) below mark what they change in this section.
+demand). The notes dated 2026-12-06 (after the review) below mark what they change in this
+section. Later the same day findings 6 to 8 were fixed too (a ping on the web socket, one base
+URL for the camera requests of the page, an import), and the issue is closed.
 The camera Pi runs
 (`doc/door-camera.md`); this section is the tablet side. It replaces the sketch in "Room
 for the door camera". Class and file names are proposals. One camera for now (port 8080).
@@ -1427,7 +1429,7 @@ the page sends the reason with its sign of life. Different from the text below:
   running wake replaces the callback, and the end of the wake is reported once.
 - `doorViewStarted()` returns false when the controller is not started (nothing could run the
   wake).
-  2026-12-06 (night), finding 2 of `012-door-camera-review-findings.md`: it now returns true
+  2026-12-06 (after the review), finding 2 of `_012-door-camera-review-findings.md`: it now returns true
   and queues the check also for a screen that is on; the check, not the caller's thread, decides
   whether a wake is needed. The first item of the list below is changed by that.
 - The end of a view is handled on the controller's thread. When the next view started before
@@ -1435,7 +1437,7 @@ the page sends the reason with its sign of life. Different from the text below:
   view turned on.
 - A `visible` signal during a door view is not presence, but it still clears "turned off by me"
   for a screen turned on by hand in the quiet hours (a movement view does not wake there).
-  2026-12-06 (night), finding 1 of `012-door-camera-review-findings.md`: also not presence for
+  2026-12-06 (after the review), finding 1 of `_012-door-camera-review-findings.md`: also not presence for
   30 s after a wake for a door view, whether the view still runs or not.
 - `tablet.js` limits only the `touch` reports to one in 30 s. Before, a `visible` report
   started the 30 s too, so a touch right after a wake for the door would not have been
@@ -1558,13 +1560,13 @@ Different from the text below:
   cannot stay over a stream that plays even if the WebView fires no `load` for MJPEG.
 - `hide()` clears `src` before it removes the `<img>`; an image only taken out of the document
   can go on loading.
-  2026-12-06 (night), findings 3 and 4 of `012-door-camera-review-findings.md`: the buttons act
+  2026-12-06 (after the review), findings 3 and 4 of `_012-door-camera-review-findings.md`: the buttons act
   only 1 s after the view appeared; the stream is replaced by a new connection every 5 s and a
   connection without a picture after 4 s counts as failed, so the `error` event is no longer the
   only way to the message and the retries.
 - `DoorCamera(root, {onHome})`: the only callback. Home sends `POST /home` in a view on demand
   too, so it also mutes the entrance PIR there.
-  ❌ 2026-12-06 (night, owner), finding 5 of `012-door-camera-review-findings.md`: Home in a view
+  ❌ 2026-12-06 (after the review, owner), finding 5 of `_012-door-camera-review-findings.md`: Home in a view
   on demand only closes the view; `tablet.js` sends `POST /home` only for a view shown by
   home-controller (`DoorCamera.reportHome()`).
 - Bzučák is a wide button with the word, not an icon, as one tap opens the door.
@@ -1637,6 +1639,9 @@ Home, Bzučák.
 
 - ⬜ The WebSocket after a screen off: does it stay connected, or reconnect within about a second
   after the wake?
+  2026-12-06 (after the review): home-controller now pings the page every 60 s (finding 6 of
+  `_012-door-camera-review-findings.md`). To see: whether the tablet answers with its screen
+  off, i.e. whether the connection outlives 5 minutes of a dark screen.
 - ⬜ Removing the `<img>` really ends the stream (`clients` in `/state` of the camera back to 0).
 - ⬜ How long `pirVchH` stays active and how often it fires without a person (wind, sun, cats);
   from the log with `script/sensor_events.py`. It decides how often the camera shows.
@@ -1646,10 +1651,10 @@ Home, Bzučák.
   what happens when the camera Pi drops out during a view (an `error` with the message and the
   retries, or a frozen picture).
 - ⬜ The buttons over the video: size and place of Home and Bzučák, 📷 among the frame buttons.
-- ⬜ 2026-12-06 (night): the stream replaced every 5 s in the FreeKiosk WebView: no flicker at
+- ⬜ 2026-12-06 (after the review): the stream replaced every 5 s in the FreeKiosk WebView: no flicker at
   the change, `clients` in `/state` of the camera stays at 1 (2 for a moment) and is 0 after the
   view; the camera Pi unplugged during a view gives "Kamera nedostupná" within about 9 s.
-- ⬜ 2026-12-06 (night): the buttons dimmed for the first second: long enough against a stray
+- ⬜ 2026-12-06 (after the review): the buttons dimmed for the first second: long enough against a stray
   tap, not annoying in a view opened with 📷.
 
 ## Open points
