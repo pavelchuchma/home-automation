@@ -484,5 +484,23 @@ cat /sys/class/net/eth0/speed   # Ethernet link speed in Mbit/s
 - `"online": false` in `/state`, or a "NO SIGNAL" picture in the stream: the camera is not
   delivering frames, for example because it is unplugged. `ustreamer` keeps retrying, so it
   recovers once the camera is back.
+- `"online": false` although the camera is plugged in, `Can't set device format: Input/output
+  error` every second in the `ustreamer` journal, and `uvcvideo 1-1.1:1.1: Failed to set UVC
+  probe control : -71` in the kernel log: the camera is still on the bus but refuses to
+  negotiate the video format. Reset that one USB device; `ustreamer` then recovers by itself
+  and the other camera and the Ethernet adapter are not touched. Both cameras have the same
+  vendor and product ID, so name the device by bus and device number, taken from the hub port
+  (`1-1.1` for port 8080, `1-1.4` for port 8081):
+
+  ```
+  d=/sys/bus/usb/devices/1-1.1
+  sudo usbreset "$(printf '%03d/%03d' "$(cat $d/busnum)" "$(cat $d/devnum)")"
+  ```
+
+  If it comes back, swap the cameras between the hub ports to tell the camera from the port
+  or the cable. The retries write about six journal lines a second, so the journal soon holds
+  only about the last 20 minutes and the time the failure started is lost.
+- A `captured_fps` of 1 to 2 with `"clients": 0` is `--slowdown`: without a viewer the capture
+  is slowed down on purpose.
 - A low `captured_fps` in the dark is the camera's auto exposure, not the Pi.
 - `iw` is not installed; use `/proc/net/wireless` or `nmcli dev wifi`.
