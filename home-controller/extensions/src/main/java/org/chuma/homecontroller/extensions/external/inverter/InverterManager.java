@@ -28,6 +28,9 @@ public class InverterManager {
     private static final String CFG_INVERTER_MANAGER_FORCE_DISCHARGE_MINIMAL_PRICE = "inverter.manager.force.discharge.minimal.price";
     private static final String CFG_INVERTER_MANAGER_FORCE_DISCHARGE_MINIMAL_SOC = "inverter.manager.force.discharge.minimal.soc";
 
+    /** Rewrites of a min SoC the inverter dropped, per tariff change; bounds the EEPROM writes. */
+    static final int MAX_MIN_SOC_REWRITES = 3;
+
     /** Length of a single price interval (15 minutes). */
     private static final long SEGMENT_MILLIS = 15 * 60 * 1000L;
 
@@ -46,6 +49,10 @@ public class InverterManager {
     private int forceDischargeMinimalSoc = -1;
     private final VppBatteryControl vppBattery;
     private String exportSettingsProblem;
+    private final Object minSocLock = new Object();
+    /** Min SoC the high tariff reserve last applied; -1 before the first time. */
+    private int targetMinSoc = -1;
+    private int minSocRewrites;
     private final IntervalScheduler highTariffScheduler = new IntervalScheduler(
             () -> applyMinBatterySoc(true),
             () -> applyMinBatterySoc(false)
@@ -290,6 +297,8 @@ public class InverterManager {
         // of the export window), leaving it in SelfUse. This corrects it on the next run once the inverter is up.
         // applyBatteryMode() is a no-op while a VPP mode holds the battery or the export-priority timer is disabled.
         applyBatteryMode(exportPriorityScheduler.isInInterval());
+
+        reassertMinBatterySoc(state.getSelfUseMinimalSoc());
     }
 
     /**
@@ -354,18 +363,80 @@ public class InverterManager {
                 log.debug("setMinBatterySoc: Entering low tariff, minSOC={} ({}+{})}", minSoc, minimalSoc, batteryReserve);
             }
 
-            int origValue = client.getState().getSelfUseMinimalSoc();
-            if (minSoc != origValue) {
-                client.setSelfUseMinimalSoc(minSoc);
-                int storedValue = client.getState().getSelfUseMinimalSoc();
-                if (storedValue != minSoc) {
-                    log.error("Failed to set MinBatterySoc to {}, stored value is {}", minSoc, storedValue);
+            synchronized (minSocLock) {
+                targetMinSoc = minSoc;
+                minSocRewrites = 0;
+                int origValue = client.getState().getSelfUseMinimalSoc();
+                if (minSoc != origValue) {
+                    writeMinBatterySoc(minSoc);
+                } else {
+                    log.debug("minBatterySoc already set to {}, no change needed", minSoc);
                 }
-            } else {
-                log.debug("minBatterySoc already set to {}, no change needed", minSoc);
             }
         } catch (Exception e) {
             log.error("Failed to set MinBatterySoc", e);
+        }
+    }
+
+    /**
+     * Writes the min SoC of the high tariff reserve again when the inverter holds another value: the inverter
+     * now and then drops this write without an error. At most {@link #MAX_MIN_SOC_REWRITES} times per tariff
+     * change, so a write that never holds does not wear out the EEPROM.
+     *
+     * @param storedValue min SoC read earlier in this cycle; read again before writing
+     */
+    void reassertMinBatterySoc(int storedValue) {
+        try {
+            synchronized (minSocLock) {
+                if (getMinSocRewrite(targetMinSoc, storedValue, minSocRewrites) == MinSocRewrite.NONE) {
+                    return;
+                }
+                // a write at the tariff boundary may have landed since the value was read
+                int currentValue = client.getState().getSelfUseMinimalSoc();
+                switch (getMinSocRewrite(targetMinSoc, currentValue, minSocRewrites)) {
+                    case WRITE -> {
+                        minSocRewrites++;
+                        log.warn("Min SoC on the inverter is {} instead of {}, writing it again ({} of {})",
+                                currentValue, targetMinSoc, minSocRewrites, MAX_MIN_SOC_REWRITES);
+                        writeMinBatterySoc(targetMinSoc);
+                    }
+                    case GIVE_UP -> {
+                        minSocRewrites++;
+                        log.error("Min SoC on the inverter is {} instead of {} after {} writes again, not written until the next tariff change",
+                                currentValue, targetMinSoc, MAX_MIN_SOC_REWRITES);
+                    }
+                    case NONE -> {
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("Failed to re-assert MinBatterySoc", e);
+        }
+    }
+
+    enum MinSocRewrite { NONE, WRITE, GIVE_UP }
+
+    /**
+     * What the 15-minute check does with the inverter's min SoC. Nothing before the reserve has applied a value,
+     * and nothing when the stored value is outside 10–100 %: that is a failed read, not a setting. Once the
+     * rewrites are used up it gives up, which is reported once.
+     */
+    static MinSocRewrite getMinSocRewrite(int targetMinSoc, int storedValue, int rewritesDone) {
+        if (targetMinSoc < 10 || storedValue < 10 || storedValue > 100 || storedValue == targetMinSoc) {
+            return MinSocRewrite.NONE;
+        }
+        if (rewritesDone < MAX_MIN_SOC_REWRITES) {
+            return MinSocRewrite.WRITE;
+        }
+        return rewritesDone == MAX_MIN_SOC_REWRITES ? MinSocRewrite.GIVE_UP : MinSocRewrite.NONE;
+    }
+
+    private void writeMinBatterySoc(int minSoc) {
+        client.setSelfUseMinimalSoc(minSoc);
+        int storedValue = client.getState().getSelfUseMinimalSoc();
+        if (storedValue != minSoc) {
+            log.warn("Failed to set MinBatterySoc to {}, stored value is {}; written again in the next cycle",
+                    minSoc, storedValue);
         }
     }
 

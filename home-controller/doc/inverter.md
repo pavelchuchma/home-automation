@@ -128,7 +128,13 @@ Run every 15 minutes in `doPowerManagement`, except the high tariff reserve, whi
 
 - **High tariff reserve** (`inverter.manager.minimal.soc`, `.high.tariff.battery.reserve`,
   `.high.tariff.times`): min SoC 0x0061 is `minimal.soc` in high tariff and `minimal.soc + reserve`
-  otherwise.
+  otherwise. Written at the tariff boundary and read back. The inverter now and then drops this write
+  without an error (seen four times between October and December 2026, in Idle and Normal run modes
+  alike), so `doPowerManagement` compares the stored value with the last applied one every 15 minutes
+  and writes it again when they differ, at most 3 times per tariff change, so a write that never holds
+  costs no more than 4 EEPROM writes; then it gives up until the next tariff change. A min SoC changed by
+  hand at the inverter is therefore put back within 15 minutes. A stored value outside 10–100 % is taken
+  for a failed read and not overwritten.
 - **Export limit:** 0x0042 is `hardMaxExportPower` while the net sell price is positive and 0 otherwise.
   Not written where export is not allowed; there the application only logs an error, once, when the
   stored limit is not 0 or Pgrid bias is `Grid`.
@@ -159,6 +165,9 @@ Run every 15 minutes in `doPowerManagement`, except the high tariff reserve, whi
 | `FORCE_DISCHARGE: released` | mode 0 sent, the stored work mode applies again (INFO) |
 | `FORCE_DISCHARGE is wanted but cannot run: <reason> (SoC <n> %, stored min SoC <n> %)` | a refusal (WARN), once per reason |
 | `setInverterOn(<bool>)`, `setBatteryMode(<mode>)`, `setManualMode(<mode>)` | a stored setting written (INFO) |
+| `Failed to set MinBatterySoc to <n>, stored value is <n>; written again in the next cycle` | the inverter dropped a min SoC write (WARN) |
+| `Min SoC on the inverter is <n> instead of <n>, writing it again (<i> of 3)` | the 15-minute check found a dropped write or a change made at the inverter (WARN) |
+| `Min SoC on the inverter is <n> instead of <n> after 3 writes again, not written until the next tariff change` | the write does not hold; the check gave up (ERROR, once per tariff change) |
 | `Unknown inverter run mode <code>` / `work mode` / `manual mode` | a register code the enums do not know (WARN), once per code |
 | `Cannot read the VPP status register (attempt <n> of 3)` | the 0x0100 poll failed; after three attempts it is not polled any more |
 | `Export is not allowed in this deployment, but ...` | an inverter setting feeds the grid where it must not (ERROR), once until it changes |
