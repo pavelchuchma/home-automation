@@ -10,8 +10,11 @@ created: 2026-11-08
 
 # Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 
-**Status (2026-12-08):** steps 1–7 implemented, not committed yet; build and the unit tests without
-hardware pass. Open: step 8, the manual verification on the real inverter (first night). The current
+**Status (2026-12-08):** steps 1–7 implemented in commit 7fd30e8 and deployed to `pi` the same evening;
+build and the unit tests without hardware pass. After the deploy the status reports the feature as
+available (VPP, `VPPExitIdleEn` = 1) and plans 8 slots (8.9 kWh, ≈ 68 Kč) from SoC 11 % to 8:15, the start
+of the high tariff configured there (`8:15-23:00`). The switch was not turned on. Open: step 8, the manual
+verification on the real inverter (first night) and the dialog in a browser. The current
 behavior is documented in `doc/inverter.md`, "Force charge". Where the implementation differs from the
 design below:
 
