@@ -41,8 +41,10 @@
     <small>Simulated state, not part of the dialog</small>
     <label>Now <input type="time" id="mockNow" value="20:10" step="900"></label>
     <label>Battery SoC <input type="number" id="mockSoc" value="35" min="0" max="100" step="1"></label>
+    <label>Today's prices <input type="checkbox" id="mockToday" checked></label>
     <label>Tomorrow's prices <input type="checkbox" id="mockPublished" checked></label>
     <label>Export allowed <input type="checkbox" id="mockExport" checked></label>
+    <label>VPP (ExitIdleEn on) <input type="checkbox" id="mockVpp" checked></label>
     <button type="button" id="mockOpen">Open inverter dialog</button>
 </div>
 <script>

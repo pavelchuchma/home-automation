@@ -3,34 +3,31 @@
 /*
  * Mockup of the inverter settings tab with an electricity price chart and a one-shot "Force charge".
  * Uses the real SettingsSheet, INVERTER_SETTINGS and the floor heater helpers; everything here is new.
+ * The design is in doc/todo/005-battery-grid-charge-planner.md.
  */
 
-const FC_KEYS = {
-    targetSoc: 'inverter.forceCharge.targetSoc',
-    target: 'inverter.forceCharge.targetMinutes',
-    schedule: 'inverter.forceCharge.schedule',
-    plan: 'inverter.forceCharge.plan',
-};
+const FC_KEY = 'inverter.forceCharge';
+const MIN_SOC = 'inverter.manager.minimal.soc';
+const RESERVE = 'inverter.manager.high.tariff.battery.reserve';
 const HT_KEY = 'inverter.manager.high.tariff.times';
 const FIP_KEY = 'inverter.manager.export.priority.times';
 const FIP_TOGGLE = 'inverter.manager.export.priority.timer.enabled';
 
-// deployment constants of the planner, see doc/todo/005-battery-grid-charge-planner.md
+// deployment constants of the planner
 const BATTERY_KWH = 10;
 const CHARGE_KW = 4.8;
-const HOUSE_KW = 0.4;
-const WEAR_KC = 1.0;
-const MIN_DISCHARGE_SLOTS = 4;
+const SLOT_KWH = CHARGE_KW / 4;
+// a charge command wakes an Idle inverter and it charges about 330 s later
+const WAKE_LEAD_MS = 6 * 60_000;
 
-const PLAN_COLORS = {C: '#1f8a4c', H: '#9aa39d', D: '#8e44ad'};
-const PLAN_FILLS = {C: 'rgba(31, 138, 76, .30)', D: 'rgba(142, 68, 173, .25)'};
-const PLAN_LABELS = {C: 'Charge', H: 'Battery idle', D: 'Battery supplies the house'};
+const CHARGE_COLOR = '#1f8a4c';
+const CHARGE_FILL = 'rgba(31, 138, 76, .30)';
 const SOC_COLOR = '#0f766e';
 const INV_CHART = {showSoc: true};
 
 // ---------------------------------------------------------------- simulated data
 
-const MOCK = {now: 0, published: true};
+const MOCK = {now: 0};
 
 function mockNow() {
     const [h, m] = document.getElementById('mockNow').value.split(':').map(Number);
@@ -39,8 +36,8 @@ function mockNow() {
     return d.getTime();
 }
 
-/** Spot price incl. fees for today and (if published) tomorrow, 15-minute slots, deterministic noise. */
-function mockPrices(published) {
+/** Spot price incl. fees for today and tomorrow when published, 15-minute slots, deterministic noise. */
+function mockPrices(today, tomorrow) {
     const shape = [7.4, 7.0, 6.6, 6.2, 6.0, 6.6, 8.2, 12.5, 14.8, 13.2, 11.0, 10.0, 9.6, 9.8, 10.5, 11.4, 12.2, 13.6,
         15.2, 14.6, 12.8, 10.6, 9.0, 8.0, 7.4];
     let seed = 7;
@@ -48,7 +45,8 @@ function mockPrices(published) {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const values = [];
-    for (let day = 0; day < (published ? 2 : 1); day++) {
+    const days = today ? (tomorrow ? 2 : 1) : 0;
+    for (let day = 0; day < days; day++) {
         const dayStart = new Date(start);
         dayStart.setDate(dayStart.getDate() + day);
         for (let q = 0; q < 96; q++) {
@@ -62,8 +60,8 @@ function mockPrices(published) {
 }
 
 const STORED = {
-    'inverter.manager.minimal.soc': '20',
-    'inverter.manager.high.tariff.battery.reserve': '10',
+    [MIN_SOC]: '20',
+    [RESERVE]: '80',
     [HT_KEY]: '7:00-11:00;17:00-21:00',
     [FIP_KEY]: '10:00-14:00',
     [FIP_TOGGLE]: 'true',
@@ -71,15 +69,12 @@ const STORED = {
     'inverter.manager.force.discharge.minimal.price': '5.0',
     'inverter.manager.force.discharge.minimal.soc': '30',
     'inverter.phase.breaker.amps': '25',
-    [FC_KEYS.targetSoc]: '80',
-    [FC_KEYS.target]: '360',
-    [FC_KEYS.schedule]: 'false',
-    [FC_KEYS.plan]: '',
+    [FC_KEY]: 'false',
 };
 
 const item = {
-    id: 'inverter', hasData: () => true, exportAllowed: true,
-    mode: 'Normal', batMode: 'SelfUse', manualMode: 'Stop', vppMode: 0, batteryOwner: 'NONE', pgridBias: 'Disable',
+    id: 'inverter', hasData: () => true, exportAllowed: true, vpp: true,
+    mode: 'Idle', batMode: 'SelfUse', manualMode: 'Stop', vppMode: 0, batteryOwner: 'NONE', pgridBias: 'Disable',
     batSoc: 35, load1: 420, load2: 310, load3: 650, feedIn1: -380, feedIn2: -290, feedIn3: -610,
     voltage1: 231.2, voltage2: 229.8, voltage3: 232.0,
     prices: null,
@@ -93,7 +88,7 @@ const MOCK_STORE = {
     },
 };
 
-// ---------------------------------------------------------------- planner (simplified BatteryChargePlanner)
+// ---------------------------------------------------------------- planner (simplified ForceChargePlanner)
 
 function priceAt(prices, t) {
     const v = prices && prices.values.find(p => p.time <= t && t < p.time + SLOT_MS);
@@ -107,115 +102,85 @@ function inRanges(rangesStr, t) {
     return SettingsSheet.parseRanges(rangesStr).flatMap(SettingsSheet.segments).some(([s, e]) => m >= s && m < e);
 }
 
-/**
- * Slots from the one in progress to the deadline, each C (charge), H (battery idle) or D (battery supplies the house),
- * with the simulated SoC at the end of each slot. Steps follow todo 005: cheapest slots charge, expensive slots
- * discharge when they pay for the recharge plus wear, discharge blocks shorter than an hour are dropped.
- */
-function planForceCharge(prices, now, state, soc) {
-    const deadline = floorHeaterDeadline(now, Number(state[FC_KEYS.target]));
-    const targetSoc = Number(state[FC_KEYS.targetSoc]);
-    const minSoc = Number(state['inverter.manager.minimal.soc']);
-    // the high tariff reserve is not kept inside the window: the battery is recharged by the target time anyway
-    const floorAt = () => minSoc;
-    const slots = [];
-    for (let t = Math.floor(now / SLOT_MS) * SLOT_MS; t < deadline; t += SLOT_MS) {
-        const p = priceAt(prices, t);
-        if (p === null) return {deadline, missing: t, targetSoc};
-        slots.push({t, p, kind: 'H'});
+/** The first minute after now when a high tariff range starts; a range continued over midnight is no start. */
+function nextHighTariffStart(rangesStr, now) {
+    if (!rangesStr || SettingsSheet.validateRanges(rangesStr)) return null;
+    for (let t = Math.floor(now / 60_000) * 60_000 + 60_000; t < now + 48 * 3_600_000; t += 60_000) {
+        if (inRanges(rangesStr, t) && !inRanges(rangesStr, t - 60_000)) return t;
     }
-    const perCharge = CHARGE_KW / 4, perLoad = HOUSE_KW / 4;
-    const need0 = Math.max(0, (targetSoc - soc) / 100 * BATTERY_KWH);
-    const eligible = i => i > 0 && slots[i].p >= 0 && slots[i].kind !== 'D';
-
-    const chooseCharge = need => {
-        slots.forEach(s => { if (s.kind === 'C') s.kind = 'H'; });
-        const n = Math.ceil(need / perCharge - 1e-9);
-        if (n === 0) return true;
-        // cheapest slots, ties go to the later one; with VPP a block costs no wake-up and no EEPROM write
-        const cands = slots.map((s, i) => i).filter(eligible).sort((a, b) => slots[a].p - slots[b].p || b - a);
-        cands.slice(0, n).forEach(i => slots[i].kind = 'C');
-        return n <= cands.length;
-    };
-    const simulate = need => {
-        let s = soc / 100 * BATTERY_KWH, charged = 0, ok = true;
-        const socs = slots.map(sl => {
-            if (sl.kind === 'C') {
-                const add = Math.min(perCharge, need - charged, BATTERY_KWH - s);
-                s += Math.max(0, add);
-                charged += Math.max(0, add);
-                sl.charged = Math.max(0, add);
-            } else if (sl.kind === 'D') {
-                if (s - perLoad < floorAt(sl.t) / 100 * BATTERY_KWH - 1e-9) ok = false;
-                s -= perLoad;
-            }
-            return s / BATTERY_KWH * 100;
-        });
-        return {socs, ok, reached: charged >= need - 1e-6};
-    };
-
-    let need = need0;
-    let feasible = chooseCharge(need);
-    // step 2: discharge the expensive slots that pay for buying the energy back later
-    const order = slots.map((s, i) => i).filter(i => slots[i].kind === 'H').sort((a, b) => slots[b].p - slots[a].p);
-    for (const i of order) {
-        if (slots[i].kind !== 'H') continue;
-        const charges = slots.filter(s => s.kind === 'C');
-        const leftover = charges.length * perCharge - need;
-        const nextCheapest = slots.map((s, j) => j).filter(j => j !== i && eligible(j) && slots[j].kind === 'H')
-            .reduce((best, j) => best === null || slots[j].p < slots[best].p ? j : best, null);
-        const marginal = leftover >= perLoad && charges.length ? Math.max(...charges.map(s => s.p))
-            : nextCheapest !== null ? slots[nextCheapest].p : Infinity;
-        if (slots[i].p <= marginal + WEAR_KC) break;
-        slots[i].kind = 'D';
-        const sim = chooseCharge(need + perLoad) ? simulate(need + perLoad) : null;
-        if (!sim || !sim.ok || !sim.reached) {
-            slots[i].kind = 'H';
-            chooseCharge(need);
-            continue;
-        }
-        need += perLoad;
-    }
-    // step 3: drop discharge blocks shorter than an hour, they cost two EEPROM writes
-    for (let i = 0; i < slots.length;) {
-        if (slots[i].kind !== 'D') { i++; continue; }
-        let j = i;
-        while (j < slots.length && slots[j].kind === 'D') j++;
-        if (j - i < MIN_DISCHARGE_SLOTS) for (let k = i; k < j; k++) slots[k].kind = 'H';
-        i = j;
-    }
-    need = need0 + slots.filter(s => s.kind === 'D').length * perLoad;
-    feasible = chooseCharge(need);
-    const sim = simulate(need);
-    return {deadline, slots, socs: sim.socs, reached: sim.reached && feasible, finalSoc: sim.socs[sim.socs.length - 1] ?? soc,
-        need, targetSoc};
+    return null;
 }
 
-function planBlocks(plan) {
-    const blocks = [];
-    plan.slots.forEach((s, i) => {
-        const last = blocks[blocks.length - 1];
-        if (last && last.kind === s.kind) {
-            last.to = s.t + SLOT_MS;
-            last.slots.push(s);
-        } else {
-            blocks.push({kind: s.kind, from: s.t, to: s.t + SLOT_MS, slots: [s]});
+function overlapsHighTariff(rangesStr, t) {
+    for (let m = t; m < t + SLOT_MS; m += 60_000) {
+        if (inRanges(rangesStr, m)) return true;
+    }
+    return false;
+}
+
+function targetSocOf(state) {
+    return Math.min(100, Number(state[MIN_SOC]) + Number(state[RESERVE]));
+}
+
+/**
+ * The charge slots from now to the deadline: the start of the next high tariff, or the end of the published
+ * prices when that comes first. Candidates are the whole slots outside the high tariff that start after the
+ * wake lead; the cheapest of them charge, ties go to the later slot.
+ */
+function planForceCharge(prices, now, state, soc) {
+    const targetSoc = targetSocOf(state);
+    const htStart = nextHighTariffStart(state[HT_KEY], now);
+    if (htStart === null) return {targetSoc, blocked: 'No high tariff times, so there is no deadline'};
+    const slot0 = Math.floor(now / SLOT_MS) * SLOT_MS;
+    if (priceAt(prices, slot0) === null) return {targetSoc, blocked: 'No electricity prices for now'};
+    let pricesEnd = slot0;
+    while (priceAt(prices, pricesEnd) !== null) pricesEnd += SLOT_MS;
+    const deadline = Math.min(htStart, pricesEnd);
+
+    const slots = [];
+    for (let t = slot0; t < deadline; t += SLOT_MS) {
+        const candidate = t >= now + WAKE_LEAD_MS && t + SLOT_MS <= deadline && !overlapsHighTariff(state[HT_KEY], t);
+        slots.push({t, p: priceAt(prices, t), candidate, charge: false, charged: 0});
+    }
+    const need = Math.max(0, (targetSoc - soc) / 100 * BATTERY_KWH);
+    const n = Math.ceil(need / SLOT_KWH - 1e-9);
+    slots.filter(s => s.candidate).sort((a, b) => a.p - b.p || b.t - a.t).slice(0, n).forEach(s => s.charge = true);
+
+    let kwh = soc / 100 * BATTERY_KWH, charged = 0;
+    const socs = slots.map(s => {
+        if (s.charge) {
+            s.charged = Math.max(0, Math.min(SLOT_KWH, need - charged, BATTERY_KWH - kwh));
+            kwh += s.charged;
+            charged += s.charged;
         }
+        return kwh / BATTERY_KWH * 100;
+    });
+    return {targetSoc, deadline, byPrices: pricesEnd < htStart, slots, socs,
+        finalSoc: socs.length ? socs[socs.length - 1] : soc};
+}
+
+function chargeBlocks(plan) {
+    const blocks = [];
+    plan.slots.filter(s => s.charge).forEach(s => {
+        const last = blocks[blocks.length - 1];
+        if (last && last.to === s.t) last.to = s.t + SLOT_MS;
+        else blocks.push({from: s.t, to: s.t + SLOT_MS});
     });
     return blocks;
 }
 
-/** The switch is on in the form; the plan is drawn solid only once that is saved with the same targets. */
+/** The switch is on in the form; the plan is drawn solid only once that is saved with the same inputs. */
 function forceChargeOn(sheet) {
-    return sheet.state[FC_KEYS.schedule] === 'true';
+    return sheet.state[FC_KEY] === 'true';
 }
 
 function forceChargeSaved(sheet) {
-    return [FC_KEYS.schedule, FC_KEYS.targetSoc, FC_KEYS.target].every(k => sheet.state[k] === sheet.loaded[k]);
+    return sheet.state[FC_KEY] === sheet.loaded[FC_KEY];
 }
 
+/** The plan the server sends in the status: always computed, from the saved settings, not from the form. */
 function currentPlan(sheet) {
-    return planForceCharge(item.prices, MOCK.now, sheet.state, item.batSoc);
+    return planForceCharge(item.prices, MOCK.now, sheet.loaded, item.batSoc);
 }
 
 // ---------------------------------------------------------------- chart
@@ -240,24 +205,24 @@ function dailyToAbsolute(rangesStr, x0, x1) {
 const CH = {W: 360, L: 34, R: 26, T: 12, plotB: 128, laneH: 8, laneGap: 3};
 
 /**
- * Price steps from the current hour to the end of the target day. Lanes under the plot share its time axis:
- * high tariff, feed-in priority and the battery plan of the force charge.
+ * Price steps from the current hour to the end of the day of the deadline (to the end of today without a plan).
+ * Lanes under the plot share its time axis: high tariff, feed-in priority and the charge slots.
  */
 function inverterChartSvg(sheet, plan, now) {
     const {W, L, R, T, plotB, laneH, laneGap} = CH;
     const state = sheet.state;
     const prices = item.prices;
     const fipShown = item.exportAllowed === true;
+    const fcOn = item.vpp && forceChargeOn(sheet) && !plan.blocked;
     const lanes = [{label: 'HT', key: 'ht'}];
     if (fipShown) lanes.push({label: 'Feed-in', key: 'fip'});
-    const fcOn = forceChargeOn(sheet);
-    if (fcOn) lanes.push({label: 'Battery', key: 'plan'});
+    if (fcOn) lanes.push({label: 'Charge', key: 'plan'});
     const laneTop = plotB + 6;
     const lanesBottom = laneTop + lanes.length * (laneH + laneGap) - laneGap;
     const H = lanesBottom + 26;
 
     const x0 = new Date(now).setMinutes(0, 0, 0);
-    const dayStart = new Date(plan.deadline);
+    const dayStart = new Date(plan.deadline ?? now);
     dayStart.setHours(0, 0, 0, 0);
     const x1 = dayStart.getTime() + 24 * 3_600_000;
     const x = t => L + (W - L - R) * (t - x0) / (x1 - x0);
@@ -291,13 +256,11 @@ function inverterChartSvg(sheet, plan, now) {
     }
     const scheduled = forceChargeSaved(sheet);
     const planOpacity = scheduled ? 1 : .55;
-    // charge and discharge slots filled under the price line
-    if (fcOn && plan.slots) {
-        for (const sl of plan.slots) {
-            if (sl.kind === 'H') continue;
-            const a = Math.max(sl.t, x0), b = sl.t + SLOT_MS;
-            s += `<rect x="${x(a) + .5}" y="${y(sl.p)}" width="${Math.max(0, x(b) - x(a) - 1)}" height="${y(0) - y(sl.p)}"
-                fill="${PLAN_FILLS[sl.kind]}" stroke="${PLAN_COLORS[sl.kind]}" stroke-width=".6" opacity="${planOpacity}"
+    // charge slots filled under the price line
+    if (fcOn) {
+        for (const sl of plan.slots.filter(sl => sl.charge)) {
+            s += `<rect x="${x(sl.t) + .5}" y="${y(sl.p)}" width="${Math.max(0, x(sl.t + SLOT_MS) - x(sl.t) - 1)}" height="${y(0) - y(sl.p)}"
+                fill="${CHARGE_FILL}" stroke="${CHARGE_COLOR}" stroke-width=".6" opacity="${planOpacity}"
                 ${scheduled ? '' : 'stroke-dasharray="2 1.5"'}></rect>`;
         }
     }
@@ -308,11 +271,11 @@ function inverterChartSvg(sheet, plan, now) {
         d += `${d ? 'L' : 'M'}${x(t)} ${y(p)} L${x(t + SLOT_MS)} ${y(p)} `;
     }
     s += `<path d="${d}" fill="none" stroke="#3b5f8f" stroke-width="1.8" stroke-linejoin="round"></path>`;
-    // projected SoC of the plan
-    if (INV_CHART.showSoc && fcOn && plan.slots) {
+    // projected SoC: flat (the battery sleeps below the target) and rising in the charge slots
+    if (INV_CHART.showSoc && fcOn) {
         let sd = `M${x(now)} ${ySoc(item.batSoc)} `;
         plan.slots.forEach((sl, i) => {
-            sd += `L${x(sl.t + SLOT_MS)} ${ySoc(plan.socs[i])} `;
+            sd += `L${x(Math.min(sl.t + SLOT_MS, plan.deadline))} ${ySoc(plan.socs[i])} `;
         });
         s += `<path d="${sd}" fill="none" stroke="${SOC_COLOR}" stroke-width="1.4" stroke-dasharray="4 2" opacity="${planOpacity}"></path>
             <circle cx="${x(plan.deadline)}" cy="${ySoc(plan.targetSoc)}" r="3" fill="none" stroke="${SOC_COLOR}" stroke-width="1.4"></circle>`;
@@ -333,12 +296,10 @@ function inverterChartSvg(sheet, plan, now) {
                 s += `<rect x="${x(a)}" y="${ly}" width="${Math.max(1, x(b) - x(a))}" height="${laneH}" rx="2" fill="#2e6fb7"
                     opacity="${timerOn ? 1 : .25}"></rect>`;
             });
-        } else if (plan.slots) {
-            planBlocks(plan).forEach(bl => {
-                const a = Math.max(bl.from, x0);
-                const fill = bl.kind === 'H' ? 'url(#inv-hold)' : PLAN_COLORS[bl.kind];
-                s += `<rect x="${x(a)}" y="${ly}" width="${Math.max(1, x(bl.to) - x(a))}" height="${laneH}" rx="2" fill="${fill}"
-                    opacity="${planOpacity}"></rect>`;
+        } else {
+            chargeBlocks(plan).forEach(bl => {
+                s += `<rect x="${x(bl.from)}" y="${ly}" width="${Math.max(1, x(bl.to) - x(bl.from))}" height="${laneH}" rx="2"
+                    fill="${CHARGE_COLOR}" opacity="${planOpacity}"></rect>`;
             });
         }
     });
@@ -356,16 +317,14 @@ function inverterChartSvg(sheet, plan, now) {
         <text x="${x(now) + 3}" y="${T + 8}" font-size="8" fill="#1d2420">now</text>`;
     if (fcOn) s += `<line x1="${x(plan.deadline)}" x2="${x(plan.deadline)}" y1="${T}" y2="${lanesBottom + 2}" stroke="${tColor}" stroke-width="1.2"
             stroke-dasharray="4 3"></line>
-        <text x="${x(plan.deadline) + 3}" y="${T + 8}" font-size="8" fill="${tColor}">target ${fmtClock(plan.deadline)} · ${plan.targetSoc} %</text>`;
-    const defs = `<defs><pattern id="inv-hold" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-        <rect width="4" height="4" fill="#d5dad6"></rect><rect width="1.6" height="4" fill="#9aa39d"></rect></pattern></defs>`;
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Electricity price with the tariff ranges and the battery plan"
-        data-x0="${x0}" data-x1="${x1}" data-h="${H}" data-ymax="${yMax}">${defs}${s}</svg>`;
+        <text x="${x(plan.deadline) + 3}" y="${T + 8}" font-size="8" fill="${tColor}">until ${fmtClock(plan.deadline)} · ${plan.targetSoc} %</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Electricity price with the tariff ranges and the charge slots"
+        data-x0="${x0}" data-x1="${x1}" data-h="${H}" data-ymax="${yMax}">${s}</svg>`;
 }
 
 function inverterLiveHtml(it, sheet) {
     const plan = currentPlan(sheet);
-    const fcOn = forceChargeOn(sheet);
+    const fcOn = item.vpp && forceChargeOn(sheet) && !plan.blocked;
     const unsaved = forceChargeSaved(sheet) ? '' : ' (unsaved)';
     const fip = item.exportAllowed === true
         ? `<span><i style="background:#2e6fb7"></i>Feed-in priority</span>` : '';
@@ -374,9 +333,7 @@ function inverterLiveHtml(it, sheet) {
             <div class="settings-chart">${inverterChartSvg(sheet, plan, MOCK.now)}<div class="settings-chart-tip" hidden></div></div>
             <div class="settings-legend"><span><i style="background:#3b5f8f;height:3px"></i>spot price</span>
                 <span><i style="background:#c0392b"></i>High tariff</span>${fip}
-                ${fcOn ? `<span><i style="background:${PLAN_FILLS.C};border:1px solid ${PLAN_COLORS.C}"></i>charge${unsaved}</span>
-                <span><i style="background:repeating-linear-gradient(45deg,#9aa39d 0 1.5px,#d5dad6 1.5px 3px)"></i>battery idle</span>
-                <span><i style="background:${PLAN_FILLS.D};border:1px solid ${PLAN_COLORS.D}"></i>battery supplies the house</span>
+                ${fcOn ? `<span><i style="background:${CHARGE_FILL};border:1px solid ${CHARGE_COLOR}"></i>charge${unsaved}</span>
                 <label class="settings-legend-toggle"><input type="checkbox" class="settings-inv-soc" ${INV_CHART.showSoc ? 'checked' : ''}>
                     <i class="settings-legend-dash" style="background:repeating-linear-gradient(90deg,${SOC_COLOR} 0 4px,transparent 4px 6px)"></i>projected SoC</label>` : ''}</div>
         </div>`;
@@ -402,10 +359,10 @@ function bindInverterLive(el, sheet) {
             return;
         }
         const plan = currentPlan(sheet);
-        const i = forceChargeOn(sheet) && plan.slots ? plan.slots.findIndex(s => s.t === t) : -1;
+        const i = item.vpp && forceChargeOn(sheet) && plan.slots ? plan.slots.findIndex(s => s.t === t) : -1;
         const parts = [`${fmtClock(t)}–${fmtClock(t + SLOT_MS)}`, `${kc(p)} Kč/kWh`];
         if (inRanges(sheet.state[HT_KEY], t)) parts.push('HT');
-        if (i >= 0) parts.push(PLAN_LABELS[plan.slots[i].kind].toLowerCase(), `SoC ${Math.round(plan.socs[i])} %`);
+        if (i >= 0 && plan.slots[i].charge) parts.push('charge', `SoC ${Math.round(plan.socs[i])} %`);
         tip.textContent = parts.join(' · ');
         tip.hidden = false;
         const xMid = (L + (W - L - R) * (t + SLOT_MS / 2 - x0) / (x1 - x0)) / W * rect.width;
@@ -421,41 +378,42 @@ function bindInverterLive(el, sheet) {
 
 function forceChargeSummaryHtml(state, it, sheet) {
     const plan = currentPlan(sheet);
-    if (plan.missing) {
-        return `<p class="settings-err" style="margin:8px 0 0">Prices until ${fmtWhen(plan.deadline)} are not published yet
-            (OTE publishes tomorrow around 14:00).</p>`;
-    }
+    if (plan.blocked) return '';
     if (item.batSoc >= plan.targetSoc) {
-        return `<p class="settings-hint" style="margin:8px 0 0">Battery is already at ${item.batSoc} %, nothing to charge.</p>`;
+        return `<p class="settings-hint" style="margin:8px 0 0">Battery is at ${item.batSoc} %, the target is
+            ${plan.targetSoc} %: nothing to charge.</p>`;
     }
-    const charges = plan.slots.filter(s => s.kind === 'C');
-    const kwh = charges.reduce((a, s) => a + (s.charged || 0), 0);
-    const cost = charges.reduce((a, s) => a + (s.charged || 0) * s.p, 0);
-    const minutes = charges.length * 15;
+    const charges = plan.slots.filter(s => s.charge);
+    if (!charges.length) {
+        return `<p class="settings-hint" style="margin:8px 0 0">No whole slot outside the high tariff is left
+            before ${fmtClock(plan.deadline)}.</p>`;
+    }
+    const kwh = charges.reduce((a, s) => a + s.charged, 0);
+    const cost = charges.reduce((a, s) => a + s.charged * s.p, 0);
     return `<div class="settings-summary">
-            <div><span class="settings-value">${SettingsSheet.fmtMin(minutes)} h</span><span class="settings-hint">charging</span></div>
+            <div><span class="settings-value">${SettingsSheet.fmtMin(charges.length * 15)} h</span><span class="settings-hint">charging</span></div>
             <div><span class="settings-value">${kc1(kwh)} kWh</span><span class="settings-hint">${item.batSoc} → ${Math.round(plan.finalSoc)} %</span></div>
             <div><span class="settings-value">≈ ${Math.round(cost)} Kč</span><span class="settings-hint">at spot price</span></div></div>`;
 }
 
-// ---------------------------------------------------------------- dialog config
+function forceChargeHint(plan) {
+    if (plan.blocked) return plan.blocked;
+    return `To ${plan.targetSoc} % by ${fmtWhen(plan.deadline)}${plan.byPrices ? ' (end of prices)' : ''}`;
+}
 
-const FC_HINT = 'Charge from the grid in the cheapest slots before a target time, one-shot';
+// ---------------------------------------------------------------- dialog config
 
 /** The real inverter settings with the chart instead of the 24 h timeline and a Force charge group. */
 function mockInverterSettings() {
     const base = inverterSettings(item);
     const groups = [...base.groups];
-    const forceCharge = {title: 'Force charge', toggle: FC_KEYS.schedule, hint: FC_HINT, fields: [
-        {type: 'stepper', key: FC_KEYS.targetSoc, label: 'Target SoC', hint: 'Battery charged at least to this',
-            step: 5, min: 10, max: 100, unit: '%'},
-        {type: 'stepper', key: FC_KEYS.target, label: 'Target time', hint: 'Charged by this time', step: 15, min: 0, max: 24 * 60 - 15,
-            format: SettingsSheet.fmtMin},
-        {type: 'custom', key: FC_KEYS.plan, render: forceChargeSummaryHtml},
-    ]};
-    // before the feed-in timer; without export that group is missing, so right after High tariff
-    const feedIn = groups.findIndex(g => g.title === 'Feed-in priority timer');
-    groups.splice(feedIn >= 0 ? feedIn : groups.findIndex(g => g.title === 'High tariff') + 1, 0, forceCharge);
+    if (item.vpp) {
+        const forceCharge = {title: 'Force charge', toggle: FC_KEY, hint: 'Charge from the grid before the next high tariff', fields: [
+            {type: 'custom', key: 'inverter.forceCharge.plan', render: forceChargeSummaryHtml},
+        ]};
+        // right after High tariff, whose minimal SoC and reserve make the target
+        groups.splice(groups.findIndex(g => g.title === 'High tariff') + 1, 0, forceCharge);
+    }
     return {...base, store: MOCK_STORE, chartInsteadOfTimeline: true,
         live: {render: inverterLiveHtml, bind: bindInverterLive}, groups};
 }
@@ -490,18 +448,18 @@ SettingsSheet.prototype.renderCustom = function () {
         }
     });
 };
-// the switch needs published prices up to the deadline, like canPlan of the floor heating
+// the switch needs a deadline and prices for now; the group hint tells the target and the deadline
 const origRefresh = SettingsSheet.prototype.refresh;
 SettingsSheet.prototype.refresh = function () {
     origRefresh.call(this);
-    const sw = this.body.querySelector(`input[data-key="${FC_KEYS.schedule}"]`);
+    const sw = this.body.querySelector(`input[data-key="${FC_KEY}"]`);
     if (sw && this.state) {
         const plan = currentPlan(this);
-        const blocked = !!plan.missing && !sw.checked;
+        const blocked = !!plan.blocked && !sw.checked;
         sw.disabled = blocked;
         const hint = sw.closest('.settings-group').querySelector('.settings-label .settings-hint');
-        hint.textContent = blocked ? `Prices until ${fmtWhen(plan.deadline)} are not published yet` : FC_HINT;
-        hint.style.color = blocked ? '#c0392b' : '';
+        hint.textContent = forceChargeHint(plan);
+        hint.style.color = plan.blocked ? '#c0392b' : '';
     }
 };
 
@@ -517,7 +475,8 @@ function syncMock() {
     MOCK.now = mockNow();
     item.batSoc = Number(document.getElementById('mockSoc').value);
     item.exportAllowed = document.getElementById('mockExport').checked;
-    item.prices = mockPrices(document.getElementById('mockPublished').checked);
+    item.vpp = document.getElementById('mockVpp').checked;
+    item.prices = mockPrices(document.getElementById('mockToday').checked, document.getElementById('mockPublished').checked);
 }
 
 function openDialog() {
@@ -526,7 +485,7 @@ function openDialog() {
     SettingsSheet.current.showTab('settings');
 }
 
-['mockNow', 'mockSoc', 'mockPublished'].forEach(id => document.getElementById(id).addEventListener('change', () => {
+['mockNow', 'mockSoc', 'mockToday', 'mockPublished'].forEach(id => document.getElementById(id).addEventListener('change', () => {
     syncMock();
     if (SettingsSheet.current) {
         SettingsSheet.current.liveHtml = null;
@@ -534,16 +493,18 @@ function openDialog() {
         SettingsSheet.current.refresh();
     }
 }));
-// export changes the groups, so the dialog is opened again
-document.getElementById('mockExport').addEventListener('change', openDialog);
+// export and VPP change the groups, so the dialog is opened again
+['mockExport', 'mockVpp'].forEach(id => document.getElementById(id).addEventListener('change', openDialog));
 document.getElementById('mockOpen').addEventListener('click', openDialog);
-// ?now=13:00&soc=50&published=0 presets the controls
+// ?now=13:00&soc=50&published=0&today=0&vpp=0 presets the controls
 const params = new URLSearchParams(location.search);
 if (params.has('now')) document.getElementById('mockNow').value = params.get('now');
 if (params.has('soc')) document.getElementById('mockSoc').value = params.get('soc');
 if (params.get('published') === '0') document.getElementById('mockPublished').checked = false;
+if (params.get('today') === '0') document.getElementById('mockToday').checked = false;
+if (params.get('vpp') === '0') document.getElementById('mockVpp').checked = false;
 openDialog();
 // ?fc=1 flips the Force charge switch on (unsaved)
 if (params.get('fc') === '1') {
-    setTimeout(() => document.querySelector(`input[data-key="${FC_KEYS.schedule}"]`).click(), 50);
+    setTimeout(() => document.querySelector(`input[data-key="${FC_KEY}"]`).click(), 50);
 }

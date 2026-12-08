@@ -1,6 +1,6 @@
 ---
 id: 005
-title: Charge the battery from the grid to a target SoC by a deadline in the cheapest slots
+title: Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 type: enhancement
 status: open
 priority: medium
@@ -8,23 +8,43 @@ component: inverter
 created: 2026-11-08
 ---
 
-# Charge the battery from the grid to a target SoC by a deadline in the cheapest slots
+# Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
+
+**Status (2026-12-08):** design simplified with the owner, nothing implemented. The mockup
+(`005-mockup/`) follows the simplified design. The first design (target SoC and time, `HOLD` and
+`DISCHARGE` slots, stored settings) is kept below under "Superseded design".
 
 ## Summary
 
-The inverter dialog should get a one-shot "charge from the grid" schedule, the same way the floor heating
-has "Schedule morning heating": the user sets a target SoC and a target time (e.g. 80 % by 6:00) and the
-manager charges the battery from the grid in the cheapest 15-minute spot price slots before that time.
+A one-shot "Force charge" switch in the inverter dialog. When switched on, the manager charges the
+battery from the grid up to `minimal SoC + reserve` in the cheapest 15-minute slots outside the high
+tariff, from now to the start of the next high tariff. At that start the switch turns itself off, so
+every charge is switched on explicitly. It is meant for the night: switched on in the evening, when the
+prices of today and tomorrow are known.
 
-Requirements agreed in the discussion:
+The battery is driven through the VPP interface only (mode 8); there is no write to the inverter's
+EEPROM and no fallback through the stored settings.
 
-- **One-shot**, like the floor heating: it turns itself off after the deadline.
-- **No needless battery cycling.** Pushing energy through the battery costs about 1 CZK/kWh (wear plus
-  conversion losses). On a night with cheap, flat prices the battery must not supply the house and be
-  recharged later; the house runs from the grid for the whole window and the battery only takes the
-  planned charge.
-- The battery may still supply the house in a slot that is expensive enough to pay for the extra charge
-  and the wear (typically the evening peak at the start of the window).
+## Decisions
+
+Agreed with the owner on 2026-12-08:
+
+- The target is `minimal SoC + reserve` (`inverter.manager.minimal.soc` +
+  `inverter.manager.high.tariff.battery.reserve`), the min SoC the high tariff scheduler already keeps
+  outside the high tariff. No target SoC and no target time fields. At home it is 20 + 80, so the
+  target is 100 %.
+- The window runs from now to the start of the next high tariff, and only as far as the prices are
+  published. Without a price for the current slot the switch cannot be turned on.
+- Switched on inside the high tariff (e.g. at 18:30), it charges after that high tariff ends and before
+  the next one starts.
+- VPP or nothing: without VPP firmware, or with `VPPExitIdleEn` disabled, the group is not shown.
+- After the charge the inverter sleeps at the min SoC until the high tariff starts, and wakes about
+  5 minutes after the scheduler lowers the min SoC, so the first minutes of the high tariff run from
+  the grid. This is how it works today and stays so.
+- Charge power is the battery maximum, 4.8 kW. The main breakers (3 × 25 A) leave enough for the house
+  load on top; the import limit is not considered.
+- The server sends the plan in the status also while the switch is off; the dialog has no planner of its
+  own (see "REST and UI").
 
 ## Measured inverter behavior
 
@@ -79,7 +99,221 @@ two things that this design does not cover yet:
 
 ## Design
 
-### Slot states
+### Why one slot state is enough
+
+Outside the high tariff the high tariff scheduler (`applyMinBatterySoc`, 0x0061) keeps the min SoC at
+`minimal + reserve`, which is the target. Below it the inverter goes `Idle` within a minute: the
+battery stays at 0 W and the house runs from the grid (measured, see above). So:
+
+- the battery is not drained between the charge slots, without a `HOLD` state;
+- above the target it supplies the house down to the target in SelfUse, as it does today, without a
+  `DISCHARGE` state;
+- the plan has one state, charge; there is no wear cost, house load, minimum discharge block or surplus
+  rule to plan.
+
+### Window and charge slots
+
+- **Deadline:** the earlier of the next start of a high tariff range after now and the end of the
+  published prices (contiguous from the current slot). A range continued over midnight is not a start.
+  Fixed when the switch is turned on and stored; the switch turns off then. Without high tariff ranges
+  there is no deadline and the switch cannot be turned on.
+- **Candidates:** whole 15-minute slots that end by the deadline, do not overlap a high tariff range
+  (`22:01` excludes the 22:00 slot, `6:55` the 6:45 slot) and start at least `WAKE_LEAD` (6 min) after
+  now. Slots with a negative price are candidates like any other.
+- **Choice:** N = ⌈(target − SoC) × capacity / (P × ¼ h)⌉ with P = 4.8 kW, i.e. about 12 % per slot;
+  the N cheapest candidates charge, ties go to the later slot. With fewer candidates than N all of them
+  charge and the dialog shows the SoC reached.
+
+### `ForceChargePlanner` (extensions, pure functions)
+
+Same style as `FloorHeaterPlanner`, unit tested. Input: prices, now, deadline, SoC, target SoC, the high
+tariff ranges, capacity, charge power. Output: the chosen slots, the kWh and the estimated cost. The
+deadline itself comes from `IntervalScheduler.nextIntervalStart(now)` (new) and the end of the prices.
+
+### Execution in `InverterManager`
+
+A one-minute task, next to `manageForceDischarge()`:
+
+- **Slot decision:** `WAKE_LEAD` before every slot boundary (at :09, :24, :39 and :54), the plan is
+  made again from the real SoC with the candidates from the next slot on, and decides whether the next
+  slot charges. The decision holds for the whole slot. A new block (the battery not charging now) starts
+  only when at least 3 % is missing (`TOP_UP_TOLERANCE`): a 1 % drift of the SoC is not worth a wake-up.
+- **Charging:** from the decision until the slot ends, `VppBatteryControl.hold(FORCE_CHARGE, …)`
+  re-issues mode 8 every minute with battery −4800 W and `DURATION_S`. Below the target the inverter is
+  always `Idle` outside the high tariff, so a block always starts with a wake-up: with `VPPExitIdleEn`
+  enabled the inverter charges 329 s after the first command (006, experiment row 9), hence the 6 min
+  lead.
+- **Stop:** as soon as SoC ≥ target, or at the end of a block, the owner is released (mode 0). The
+  inverter returns to SelfUse and sleeps at the min SoC.
+- **End:** at the deadline the switch is cleared and a running mode 8 is released.
+- **Restart:** the state is the stored deadline only; the next minute's run continues. A slot already in
+  progress is not a candidate any more (the wake lead), so the re-plan moves its energy to another slot.
+
+### Ownership
+
+- `VppBatteryControl` gets the owner `FORCE_CHARGE`. It is the only owner allowed to send a command to
+  an `Idle` (and `Waiting` / `Checking`) inverter, and only when `VPPExitIdleEn` (read 0x00B4) is 1.
+  The application does not write that flag (0x00F4 is ★, stored in EEPROM); at home it was written once
+  and stays 1.
+- PV limit: `PV_UNLIMITED_W` where export is allowed; 0 elsewhere, which `VppBatteryControl` already
+  allows (mode 8 with PV off and the battery charging, `testNoExportAllowsChargingWithPvOff`).
+- While the switch is on, force discharge is not wanted. The export priority timer is skipped while an
+  owner holds the battery, as for every owner.
+- Later owners from 006: the high tariff reserve on mode 7 (`RESERVE`, step 8) ranks below
+  `FORCE_CHARGE`; the negative price case (step 4) defines the order of owners for both.
+
+### State
+
+`InverterManager` gets `StateMap` and `Clock` constructor parameters, like `FloorHeaterManager`, wired in
+`PiConfigurator` and `PiPeConfigurator`. The one-shot state is one key in `cfg/app-state.properties`:
+
+```
+inverter.forceCharge.until=2026-12-09T07:00
+```
+
+The switch is on while the key is set and in the future. The high tariff ranges changed while it is on
+change the candidates (no slot overlaps the new ranges), not the stored deadline.
+
+### Failure modes
+
+- App down during a charge: mode 8 ends within `DURATION_S` (180 s), the inverter returns to SelfUse and
+  sleeps at the min SoC. Safe.
+- App down without a charge running: nothing runs, the battery sleeps at the min SoC. Safe; the charge
+  does not happen.
+- A command not taken while the inverter wakes: it is repeated the next minute.
+
+### REST and UI
+
+- `InverterHandler`: the status gets `forceCharge`: `until` (0 while off), the target SoC, whether it
+  can be turned on and why not, and the plan (charge slots as ranges, kWh, estimated cost). The action
+  takes `forceCharge=on|off`. Turning on answers 400 with the reason when there is no deadline, no price
+  for now, or no VPP. The deadline is computed by the server when the action comes, not by the form.
+- **The plan is in the status also while the switch is off** (decided by the owner on 2026-12-08): it is
+  what would charge now with the saved settings. The dialog has no planner of its own; flipping the
+  switch in the form shows that plan pale and dashed at once. A change of the minimal SoC, the reserve or
+  the high tariff ranges in the form reaches the plan only after Save.
+- Inverter dialog, as in the mockup: the price chart instead of the 24-hour timeline and the
+  "Force charge" group right after "High tariff". The group has only the switch in its header, the hint
+  with the target and the deadline (e.g. "To 100 % by 7:00 Wed, 12/9", with "(end of prices)" when the
+  prices end first) and three tiles: charging time, kWh with the SoC change, estimated cost.
+- The switch follows the live data like the one-shot of the floor heating (`syncFromItem`, there
+  `scheduleUntil > 0`): it is on while `until` is set. Save sends only the changed keys, so saving
+  another setting while it is on does not turn it on again.
+
+What the dialog shows:
+
+| Phase | Switch | Hint | Chart and tiles |
+| --- | --- | --- | --- |
+| Off | off | what switching on would do, e.g. "To 100 % by 7:00 Wed" | tiles hidden with the group's fields; no plan in the chart |
+| On in the form, not saved | on | the same | the plan from the status, pale and dashed |
+| Saved, waiting for a slot or charging | on | the **stored** deadline, not a recomputed one | the plan solid: the remaining slots of the last re-plan, so they can move; tiles with the remaining time, kWh (SoC now → end) and cost |
+| Target reached before the deadline | on | the same | "Battery is at 100 %, the target is 100 %: nothing to charge" instead of the tiles |
+| Refused (another owner holds the battery, `VPPExitIdleEn` is 0) | on | the same | the refusal reason, which the dialog already shows for the owners |
+| After the deadline | **off by itself**: the server clears the key and the next poll turns the switch off, unless the user has changed it in the form | the next window, e.g. "To 100 % by 17:00 Wed" | no plan |
+
+### Metrics
+
+`battery_owner` in `home-inverter-manager` gets the value `FORCE_CHARGE`; list it in `doc/metrics.md`.
+Nothing else is needed to read the first nights from Grafana against `home-inverter`.
+
+## UI mockup
+
+Added 2026-12-01, reworked 2026-12-08 for the simplified design. `005-mockup/index.html` is an
+interactive mockup of the Settings tab of the inverter dialog. It loads the real `settingsSheet.css`,
+`settingsSheet.js`, `floorHeaterItem.js` and `inverterItem.js` from
+`app/src/main/resources/servlet/content`, so it follows the dialog as it changes; only
+`005-mockup/mockup.js` is new (simulated prices and inverter state, the chart, the simplified planner).
+
+Open it over HTTP from the repository root (`python3 -m http.server`, then
+`/doc/todo/005-mockup/index.html`). The panel in the top left corner sets the simulated time, SoC,
+whether today's and tomorrow's prices are published, whether export is allowed and whether the
+firmware has VPP; `?fc=1&now=20:10&soc=35&published=0&today=0&vpp=0` presets them.
+
+What it shows:
+
+- **A price chart instead of the 24-hour timeline**, the same chart as in the floor heating dialog
+  (current hour to the end of the deadline's day). Lanes under the plot share its time axis: high
+  tariff, feed-in priority (pale while its timer is off, missing without export) and the charge slots.
+  The charge slots are also filled under the price line; the projected SoC is flat and rises in them.
+- **The "Force charge" group** after "High tariff": the switch in the header, the hint with the target
+  and the deadline, the three tiles. The dialog keeps Save / Cancel; while the switch in the form
+  differs from the saved state the plan is drawn pale and dashed. As in the real dialog, the plan uses
+  the saved minimal SoC, reserve and high tariff ranges; a change of them shows after Save.
+- Without a price for now, or without high tariff ranges, the switch is disabled and the hint says why
+  in red. Without tomorrow's prices the deadline is the end of today's prices.
+- At SoC ≥ target: "nothing to charge"; without a whole slot left: "No whole slot … is left".
+
+The projected SoC line ignores the house load: switched on inside the high tariff the battery still
+supplies the house until it ends, so the real SoC at the first slot is lower. The re-plan at every slot
+uses the real SoC, so this changes the cost, not whether the target is reached.
+
+## Worked example
+
+Switched on at 20:10, inside the high tariff 17:00–21:00, SoC 35 %, minimal 20 + reserve 80, next high
+tariff 7:00:
+
+| Time | What happens | Inverter |
+| --- | --- | --- |
+| 20:10 | deadline 7:00 stored; 6.5 kWh → 6 slots, the cheapest around 2:00 | SelfUse, `Normal` |
+| 20:10–21:00 | high tariff: min SoC 20 %, the battery supplies the house (SoC ~31 % at 21:00) | `Normal` |
+| 21:00 | high tariff ends, the scheduler writes min SoC 100 % | `Idle` within ~1 min |
+| 1:54 | decision for 2:00: charge; mode 8 every minute | `Waiting`, `Checking` |
+| 2:00 | charging 4.8 kW, ~12 % per slot | `RemoteControl` |
+| ~3:25 | SoC 100 %, owner released (mode 0) | `Idle` |
+| 7:00 | high tariff starts, min SoC 20 %, switch cleared | wakes within ~5 min |
+
+## Open points
+
+- **Mode 8 at 4.8 kW and at SoC 100 %** are not measured (experiment row 9 charged 2 kW). The stop at
+  SoC ≥ target does not depend on what the inverter does at full; the first night shows both.
+- **Charge taper near 100 %:** not measured. The re-plan from the real SoC adds a slot when a slot
+  charges less than 12 %.
+- **Second deployment (`pi-petr`):** firmware unknown; the group is hidden there until VPP and
+  `VPPExitIdleEn` are known.
+
+## Implementation steps
+
+1. ⬜ `ForceChargePlanner` + unit tests: deadline at the high tariff start and at the end of the prices,
+   candidates (high tariff overlap, wake lead, slot past the deadline), ties to the later slot, rounding
+   of N, SoC ≥ target, no slot left, a range over midnight, switched on inside the high tariff.
+2. ⬜ `IntervalScheduler.nextIntervalStart(now)` and an overlap check for a slot, with tests (ranges over
+   midnight).
+3. ⬜ Client: read `VPPExitIdleEn` (0x00B4) into the state. `VppBatteryControl`: owner `FORCE_CHARGE`,
+   allowed while `Idle` with the flag set, PV limit 0 without export; tests.
+4. ⬜ `InverterManager`: `StateMap` and `Clock` constructor parameters; the one-minute task (slot
+   decision at the wake lead, tolerance, stop at the target, end at the deadline); force discharge not
+   wanted while on; tests including the deployment without export.
+5. ⬜ `InverterHandler` status and action, tests.
+6. ⬜ Inverter dialog: the price chart instead of the timeline and the "Force charge" group, as in the
+   mockup.
+7. ⬜ Documentation: a section in `doc/inverter.md`, `FORCE_CHARGE` in `doc/metrics.md`.
+8. ⬜ Manual verification by the owner on the real inverter: wake-up, charge power, stop at the target,
+   `Idle` afterwards, the log lines (no HW-touching tests are run automatically).
+
+## Superseded design
+
+❌ 2026-12-08, replaced by the simplified design above (decided by the owner). The text below is the
+first design of 2026-11-08 with its later notes, kept unchanged except for the heading levels.
+
+### Summary
+
+The inverter dialog should get a one-shot "charge from the grid" schedule, the same way the floor heating
+has "Schedule morning heating": the user sets a target SoC and a target time (e.g. 80 % by 6:00) and the
+manager charges the battery from the grid in the cheapest 15-minute spot price slots before that time.
+
+Requirements agreed in the discussion:
+
+- **One-shot**, like the floor heating: it turns itself off after the deadline.
+- **No needless battery cycling.** Pushing energy through the battery costs about 1 CZK/kWh (wear plus
+  conversion losses). On a night with cheap, flat prices the battery must not supply the house and be
+  recharged later; the house runs from the grid for the whole window and the battery only takes the
+  planned charge.
+- The battery may still supply the house in a slot that is expensive enough to pay for the extra charge
+  and the wear (typically the evening peak at the start of the window).
+
+### Design
+
+#### Slot states
 
 The window runs from the activation to the deadline. Every 15-minute slot gets one of three states:
 
@@ -100,7 +334,7 @@ high tariff hours, not the bare option value.
 is taken from the battery (Stop costs 71 W), only two 0x0061 writes per night are needed, and morning PV
 can still charge the battery in SelfUse.
 
-### `BatteryChargePlanner` (extensions, pure functions)
+#### `BatteryChargePlanner` (extensions, pure functions)
 
 Same style as `FloorHeaterPlanner`, unit tested, reuses its `nextDeadline()` and `nextSlotStart()`.
 
@@ -130,7 +364,7 @@ published price (OTE publishes the next day around 14:00).
 
 On a flat night step 2 selects nothing and the whole window is `HOLD` except the charge blocks.
 
-### Execution in `InverterManager`
+#### Execution in `InverterManager`
 
 A new `manageGridCharge()` runs every minute (next to `manageForceDischarge()`); all writes happen only
 when the value differs from what the inverter reports, so the method is idempotent and a restart is
@@ -148,7 +382,7 @@ reconciled within a minute.
 - **Deadline:** `WAKE_LEAD` before the deadline restore the normal min SoC, so the inverter is awake and the
   battery takes over the house at the deadline. Then clear the one-shot.
 
-### Ownership of the battery settings
+#### Ownership of the battery settings
 
 Three features write the same registers today. While a plan is active it owns them:
 
@@ -171,7 +405,7 @@ not reach the EEPROM. Each one is still an INFO line `setInverterOn(true)`, abou
 itself does not conflict with the plan: negative prices come only with full sun, when the PV covers the
 house and charges the battery, so there is nothing to take from the grid.
 
-### Failure modes
+#### Failure modes
 
 - App down while min SoC is 100: the battery stays idle and the house runs from the grid until the app is
   back. Safe.
@@ -179,7 +413,7 @@ house and charges the battery, so there is nothing to take from the grid.
   stops at full.
 - A write ignored while the inverter is waking up: the next minute's run repeats it.
 
-### State and parameters
+#### State and parameters
 
 `InverterManager` gets `StateMap` and `Clock` constructor parameters, like `FloorHeaterManager`, wired in
 `PiConfigurator` and `PiPeConfigurator`; the `Clock` makes the manager unit-testable.
@@ -197,7 +431,7 @@ Deployment constants are constructor parameters set in `PiConfigurator` (next to
 `inverter.manager.battery.wear.cost=1.0` (CZK/kWh). The planner is disabled when the charge power is 0
 (`PiPeConfigurator`).
 
-### REST and UI
+#### REST and UI
 
 - `InverterHandler`: the status gets `gridCharge` (scheduleUntil, targetSoc, target, canPlan, the slots as
   ranges `{from, to, kind}`, estimated cost); the action takes `gridCharge=on|off`, `targetSoc`, `target`.
@@ -212,7 +446,7 @@ Deployment constants are constructor parameters set in `PiConfigurator` (next to
   floor heating dialog can show the plan later.
 - The dialog may warn (not block) when the morning price minus the charge price is below the wear cost.
 
-### EEPROM budget
+#### EEPROM budget
 
 The inverter's EEPROM endurance is not published. Typical figures give, for 20 years (7300 days):
 10 000 writes (flash-emulated, pessimistic) → 1.4 a day; 100 000 → 14 a day. A plan night costs two
@@ -220,7 +454,7 @@ The inverter's EEPROM endurance is not published. Typical figures give, for 20 y
 4000 writes per register in 20 years. Today's baseline is near zero: the existing code writes only on
 change and the high tariff reserve is 0.
 
-## UI mockup
+### UI mockup
 
 Added 2026-12-01. `005-mockup/index.html` is an interactive mockup of the Settings tab of the inverter
 dialog; open it in a browser straight from the repository. It loads the real `settingsSheet.css`,
@@ -260,7 +494,7 @@ Proposed in the mockup and not decided yet:
   real SoC at every slot, so a wrong estimate changes the cost, not whether the target is reached. Ideas:
   draw the line only for the idle and charge slots, and take the house load from the last hour.
 
-## Worked example
+### Worked example
 
 Activated at 20:00, SoC 30 %, target 80 % at 6:00, cheapest slots around 2:00:
 
@@ -277,7 +511,7 @@ Activated at 20:00, SoC 30 %, target 80 % at 6:00, cheapest slots around 2:00:
 Without the evening discharge it is 5 kWh (~1:02 h of charging); with SoC down to 20 % by 22:00 it is
 6 kWh (~1:15 h). The house takes ~2.8 kWh from the grid during the idle hours at night prices.
 
-## Alternatives considered
+### Alternatives considered
 
 - **SelfUse for the whole window** (the first idea): the house drains ~4 % SoC per hour; the plan needs
   ~2 more charge slots per night and ~2.5 kWh more passes through the battery. Rejected by the
@@ -295,7 +529,7 @@ Without the evening discharge it is 5 kWh (~1:02 h of charging); with SoC down t
     the findings above. Mode 9 (PV & battery to a target SoC) is the VPP counterpart of SOCTarget and is
     not measured.
 
-## Open points
+### Open points
 
 - **Surplus above the target** (SoC already above it at activation): hold it (simple), or allow
   `DISCHARGE` against the mean price of the 2–3 hours after the deadline.
@@ -304,7 +538,7 @@ Without the evening discharge it is 5 kWh (~1:02 h of charging); with SoC down t
   band; the first real night shows it in the log.
 - **SoC jump after falling asleep at high SoC:** not expected; check after the first real night.
 
-## Implementation steps
+### Implementation steps
 
 1. `BatteryChargePlanner` + unit tests (flat night, evening peak, missing prices, SoC above target,
    minimum discharge block shrinking E, negative price slots, the partial slot at activation, target

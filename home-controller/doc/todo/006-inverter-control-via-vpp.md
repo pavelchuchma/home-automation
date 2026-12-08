@@ -20,6 +20,8 @@ created: 2026-11-11
   was refused by its own start checks (inverter `Idle`), nothing was written. Row 11 is still open.
 - 2026-12-02: experiment row 9 done: with `VPPExitIdleEn` enabled (now stored as 1), a mode 8 charge
   command wakes an `Idle` inverter; charging starts 329 s after the first command.
+- 2026-12-08: 005 is simplified to a one-shot force charge on mode 8 up to `minimal SoC + reserve`;
+  it adds the owner `FORCE_CHARGE`, which may wake an `Idle` inverter (see the open points).
 - Details and dated notes are in "Current state" at the end.
 
 ## Summary
@@ -407,11 +409,16 @@ re-issued within 10 minutes and always ended with mode 0.
   the configured fee against an invoice before enabling mode 8 charging; the current turn-off relies on
   the same assumption.
 - **Import limit:** mode 8 charging adds ~4.8 kW to the house load; check against the main breaker.
+  - ✅ 2026-12-08, decided by the owner: the main breakers are 3 × 25 A, enough for the house load on
+    top of the 4.8 kW battery charge; the import limit is not considered.
 - **Start from `Idle`:** decided not to wake the inverter.
   - 2026-12-02: measured (experiment row 9). With `VPPExitIdleEn` enabled a mode 8 charge command wakes
     the inverter and charges after 329 s, with no stored write per block. The flag was written once
     (0x00F4 ★) and stays enabled. The refusal of an `Idle` inverter in `VppBatteryControl` is unchanged;
     waking is a decision for 005 / the owner.
+  - 2026-12-08, decided by the owner for 005: the force charge wakes the inverter, as the only owner
+    allowed to (`FORCE_CHARGE`, only with `VPPExitIdleEn` read as 1). Every other owner is still
+    refused while `Idle`.
   - Original note: The inverter sleeps only
   when the SoC is below the stored min SoC, and force discharge wants the SoC above
   `forceDischargeMinimalSoc`, so both hold only with the stored min SoC above that floor: a min SoC set
