@@ -1,10 +1,13 @@
 package org.chuma.homecontroller.extensions.external.inverter;
 
+import java.time.Clock;
+
 import org.junit.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.chuma.homecontroller.base.utils.Options;
+import org.chuma.homecontroller.controller.persistence.StateMap;
 import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterModbusClient;
 import org.chuma.homecontroller.extensions.external.inverter.impl.AbstractSolaxInverterTestBase;
 
@@ -12,6 +15,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
     static Logger log = LoggerFactory.getLogger(InverterManagerTest.class.getName());
     private final Options options = new Options("../cfg/app.properties", "default-app.properties");
     private final ElectricitySpotPriceMonitor priceMonitor = new ElectricitySpotPriceMonitor(976.2, 450.0, 21);
+    private final StateMap stateMap = new MemoryStateMap();
 
     public void testDoPowerManagement() throws InterruptedException {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
@@ -19,7 +23,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
             log.info("Waiting for prices...");
             Thread.sleep(500);
         }
-        final InverterManager manager = new InverterManager(client, options, priceMonitor, 8500, 10000, 5900);
+        final InverterManager manager = new InverterManager(client, options, priceMonitor, 8500, 10000, 5900, 4800, stateMap, Clock.systemDefaultZone());
         manager.doPowerManagement();
     }
 
@@ -28,7 +32,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
 
         String s = "6:55-8:25;17:55-19:05";
-        final InverterManager manager = new InverterManager(client, options, priceMonitor, 0, 10000, 5900);
+        final InverterManager manager = new InverterManager(client, options, priceMonitor, 0, 10000, 5900, 4800, stateMap, Clock.systemDefaultZone());
         manager.setHighTariffRanges(s);
 
         Thread.sleep(1200000);
@@ -38,7 +42,7 @@ public class InverterManagerTest extends AbstractSolaxInverterTestBase {
         final SolaxInverterModbusClient client = new SolaxInverterModbusClient(localIp);
         int origMinSocValue = client.getState().getSelfUseMinimalSoc();
 
-        InverterManager manager = new InverterManager(client, options, priceMonitor, 0, 10000, 5900);
+        InverterManager manager = new InverterManager(client, options, priceMonitor, 0, 10000, 5900, 4800, stateMap, Clock.systemDefaultZone());
         final int minSoc = 40;
         final int reserve = 13;
 

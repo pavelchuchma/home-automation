@@ -19,8 +19,14 @@ class EPriceItem extends AdditionalSvgToolItem {
     hourGridStyle = {width: .1, color: 'gray'};
     priceLineStyle = {width: 1, color: 'blue'};
 
+    /**
+     * The widget on the page, its prices also feed the chart of the inverter dialog.
+     */
+    static instance = null;
+
     constructor() {
         super('eprice', 95)
+        EPriceItem.instance = this;
     }
 
     updateToDataProperty() {

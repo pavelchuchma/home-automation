@@ -2,7 +2,7 @@
 id: 005
 title: Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 type: enhancement
-status: open
+status: in-progress
 priority: medium
 component: inverter
 created: 2026-11-08
@@ -10,9 +10,28 @@ created: 2026-11-08
 
 # Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 
-**Status (2026-12-08):** design simplified with the owner, nothing implemented. The mockup
-(`005-mockup/`) follows the simplified design. The first design (target SoC and time, `HOLD` and
-`DISCHARGE` slots, stored settings) is kept below under "Superseded design".
+**Status (2026-12-08):** steps 1–7 implemented, not committed yet; build and the unit tests without
+hardware pass. Open: step 8, the manual verification on the real inverter (first night). The current
+behavior is documented in `doc/inverter.md`, "Force charge". Where the implementation differs from the
+design below:
+
+- The logic is in a new class `ForceCharge` (state, decision, start / stop), not inside `InverterManager`;
+  the manager owns it and runs it every minute after the force discharge (`manageBattery`).
+- A slot being charged counts with the energy it still delivers in the decision for the next slot, so a
+  running block is not lengthened by one slot.
+- An awake inverter (e.g. `Normal` in the high tariff right before the first slot) gets the first command
+  at the slot start, not at the wake lead.
+- New: the negative price turn-off does not turn the inverter off while a slot charges (negative prices
+  are candidates).
+- The inverter REST action runs synchronously now (204, or 400 with the reason), for `pgridBias` too.
+- The status has also `nothingToCharge` (less than `TOP_UP_TOLERANCE` missing); the dialog shows the
+  "nothing to charge" text from it.
+- The dialog parts the mockup patched in are generic `SettingsSheet` features now: field type `custom`,
+  a group hint given by a function, `toggleEnabledIf`, `timeline: false`. The prices for the chart come
+  from the electricity price widget of the floor plan (`EPriceItem.instance`).
+
+The mockup (`005-mockup/`) is kept as it was; the real dialog replaces it. The first design (target SoC
+and time, `HOLD` and `DISCHARGE` slots, stored settings) is kept below under "Superseded design".
 
 ## Summary
 
@@ -273,22 +292,38 @@ tariff 7:00:
 
 ## Implementation steps
 
-1. ⬜ `ForceChargePlanner` + unit tests: deadline at the high tariff start and at the end of the prices,
+1. ✅ `ForceChargePlanner` + unit tests: deadline at the high tariff start and at the end of the prices,
    candidates (high tariff overlap, wake lead, slot past the deadline), ties to the later slot, rounding
    of N, SoC ≥ target, no slot left, a range over midnight, switched on inside the high tariff.
-2. ⬜ `IntervalScheduler.nextIntervalStart(now)` and an overlap check for a slot, with tests (ranges over
+   - 2026-12-08: `ForceChargePlanner` (`pricesEnd`, `plan`, `priceAt`, `slotStart`) and
+     `ForceChargePlannerTest` (16 tests). The deadline itself is chosen in `ForceCharge`.
+2. ✅ `IntervalScheduler.nextIntervalStart(now)` and an overlap check for a slot, with tests (ranges over
    midnight).
-3. ⬜ Client: read `VPPExitIdleEn` (0x00B4) into the state. `VppBatteryControl`: owner `FORCE_CHARGE`,
+   - 2026-12-08: `nextIntervalStart` and `overlaps`, `IntervalSchedulerTest` (6 tests; a start inside
+     another range, e.g. `22:00-0:00;0:00-6:00`, is no start either).
+3. ✅ Client: read `VPPExitIdleEn` (0x00B4) into the state. `VppBatteryControl`: owner `FORCE_CHARGE`,
    allowed while `Idle` with the flag set, PV limit 0 without export; tests.
-4. ⬜ `InverterManager`: `StateMap` and `Clock` constructor parameters; the one-minute task (slot
+   - 2026-12-08: `InverterState.isVppExitIdleEnabled()` (holding 0x00B4 was already polled);
+     `Idle`, `Waiting` and `Checking` accepted for `FORCE_CHARGE` only; 6 new tests in
+     `VppBatteryControlTest`.
+4. ✅ `InverterManager`: `StateMap` and `Clock` constructor parameters; the one-minute task (slot
    decision at the wake lead, tolerance, stop at the target, end at the deadline); force discharge not
    wanted while on; tests including the deployment without export.
-5. ⬜ `InverterHandler` status and action, tests.
-6. ⬜ Inverter dialog: the price chart instead of the timeline and the "Force charge" group, as in the
+   - 2026-12-08: in `ForceCharge`, see the status above; also a `chargePowerW` constructor parameter
+     (`PiConfigurator` 4800, `PiPeConfigurator` 0). `ForceChargeTest` (16 tests) runs a whole night minute
+     by minute, the tolerance, the stop at the target, the restart, an awake inverter and no export.
+5. ✅ `InverterHandler` status and action, tests.
+   - 2026-12-08: `forceCharge` object in the status, `forceCharge=on|off` action, synchronous with 400;
+     2 new tests in `InverterHandlerTest`.
+6. ✅ Inverter dialog: the price chart instead of the timeline and the "Force charge" group, as in the
    mockup.
-7. ⬜ Documentation: a section in `doc/inverter.md`, `FORCE_CHARGE` in `doc/metrics.md`.
+   - 2026-12-08: `inverterItem.js`, `settingsSheet.js`, `ePriceItem.js`. Checked only by running the render
+     functions in Node (no NaN, hints, tiles, the order of the saves); not seen in a browser yet.
+7. ✅ Documentation: a section in `doc/inverter.md`, `FORCE_CHARGE` in `doc/metrics.md`.
+   - 2026-12-08: also the `doc/inverter.md` entry in `CLAUDE.md`.
 8. ⬜ Manual verification by the owner on the real inverter: wake-up, charge power, stop at the target,
-   `Idle` afterwards, the log lines (no HW-touching tests are run automatically).
+   `Idle` afterwards, the log lines (no HW-touching tests are run automatically). Also the dialog in a
+   browser.
 
 ## Superseded design
 

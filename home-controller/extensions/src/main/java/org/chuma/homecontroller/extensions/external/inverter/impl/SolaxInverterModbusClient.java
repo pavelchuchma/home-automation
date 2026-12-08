@@ -405,5 +405,10 @@ public class SolaxInverterModbusClient {
         public int getExportControlUserLimit() {
             return client.holding.getUnsignedInt(0x00B6) * 10;
         }
+
+        @Override
+        public boolean isVppExitIdleEnabled() {
+            return client.holding.getUnsignedInt(0x00B4) == 1;
+        }
     }
 }

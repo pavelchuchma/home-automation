@@ -6,6 +6,9 @@
  *
  * Config: {title, details, live, store, lanes: [{key, label, color, readOnly}], groups: [{title, hint, toggle, enabledIf, fields: [...]}]}
  * Optional enabledIf(state) of a group disables its controls while it returns false.
+ * The hint of a group may be a function(state, item) returning a string or {text, error}; it is evaluated again on
+ * every refresh, an error is shown in red. Optional toggleEnabledIf(state, item) of a group disables its toggle
+ * while it returns false.
  * Optional details: {optionKeys, render(item, options), bind(element, sheet)} adds a Details tab before the settings,
  * re-rendered from the widget's live data on every refresh; options holds the loaded values of optionKeys, the
  * optional bind attaches handlers after each render.
@@ -20,7 +23,8 @@
  * Optional enabledIf(state, item) of a group disables its controls while it returns false.
  * Optional adjust(state, key) runs after a stepper changed the value of key; it may change other values in state to
  * keep them consistent and returns the keys it changed, so their controls are redrawn.
- * The timeline is drawn only when there are lanes.
+ * The timeline is drawn only when there are lanes, and not with timeline: false (the lanes then only give the colors
+ * of the ranges).
  * Field types: 'stepper' {key, label, hint, step, min, max, unit, decimals, format} (format(value) renders the text,
  * the input is then read-only), 'switch' {key, label, hint},
  * 'choice' {key, label, options: [{value, label, icon}]} (one of buttons),
@@ -28,7 +32,8 @@
  * key; emptyHint replaces the text shown without ranges),
  * 'dateRanges' {key, colors: {kind: color}, labels, newKind, summary} (absolute ranges
  * "P2026-11-04T02:15/2026-11-04T02:30;M...", the prefix is the kind of the range, a new one is added with the kind of
- * newKind; the optional summary(value, item) returns HTML shown under a valid list).
+ * newKind; the optional summary(value, item) returns HTML shown under a valid list),
+ * 'custom' {key, render(state, item, sheet)} (HTML rendered again on every refresh; the key is no value of the form).
  */
 class SettingsSheet {
     static TIME_STEP_MIN = 15;
@@ -59,6 +64,7 @@ class SettingsSheet {
             SettingsSheet.current.syncFromItem();
             SettingsSheet.current.renderDetails();
             SettingsSheet.current.renderLive();
+            SettingsSheet.current.renderDynamic();
         }
     }
 
@@ -205,7 +211,7 @@ class SettingsSheet {
         const keys = this.cfg.lanes.filter(l => l.readOnly).map(l => l.key);
         for (const g of this.cfg.groups) {
             if (g.toggle) keys.push(g.toggle);
-            g.fields.forEach(f => keys.push(f.key));
+            g.fields.filter(f => f.type !== 'custom').forEach(f => keys.push(f.key));
         }
         return keys;
     }
@@ -361,7 +367,7 @@ class SettingsSheet {
 
     renderBody() {
         let html = this.cfg.live ? '<div class="settings-live"></div>' : '';
-        if (this.cfg.lanes.length) {
+        if (this.cfg.lanes.length && this.cfg.timeline !== false) {
             const legend = this.cfg.lanes
                 .map(l => `<span><i style="background:${l.color}"></i>${l.label}${l.readOnly ? ' (read-only)' : ''}</span>`)
                 .join('');
@@ -369,7 +375,7 @@ class SettingsSheet {
                 <div class="settings-legend">${legend}<span>│ now</span></div></div>`;
         }
         this.cfg.groups.forEach((g, i) => {
-            const hint = g.hint ? `<span class="settings-hint">${g.hint}</span>` : '';
+            const hint = g.hint ? `<span class="settings-hint settings-group-hint">${typeof g.hint === 'function' ? '' : g.hint}</span>` : '';
             html += `<div class="settings-group" data-group="${i}">`;
             if (g.toggle) {
                 html += `<div class="settings-row"><span class="settings-label"><span class="settings-group-title">${g.title}</span>${hint}</span>
@@ -405,6 +411,9 @@ class SettingsSheet {
     }
 
     fieldHtml(f) {
+        if (f.type === 'custom') {
+            return `<div class="settings-custom" data-key="${f.key}"></div>`;
+        }
         if (f.type === 'switch') {
             return `<div class="settings-row"><span class="settings-label">${f.label}<span class="settings-hint">${f.hint}</span></span>
                 ${this.switchHtml(f.key, f.label)}</div>`;
@@ -735,11 +744,40 @@ class SettingsSheet {
             msg.textContent = e ? e.msg : '';
             box.querySelectorAll('.settings-time').forEach(t => t.classList.toggle('bad', !!e && e.bad.has(Number(t.dataset.i))));
         });
+        this.renderDynamic();
         this.confirming = false;
         this.error = '';
         if (this.cfg.instant) this.scheduleApply();
         this.renderFoot();
         if (this.cfg.live) this.renderLive();
+    }
+
+    /**
+     * The parts that follow the widget's live data as well as the form: hints given by a function, toggles with
+     * toggleEnabledIf and custom fields.
+     */
+    renderDynamic() {
+        if (!this.state) return;
+        this.body.querySelectorAll('[data-group]').forEach(el => {
+            const g = this.cfg.groups[Number(el.dataset.group)];
+            if (typeof g.hint === 'function') {
+                const h = g.hint(this.state, this.item);
+                const span = el.querySelector('.settings-group-hint');
+                span.textContent = typeof h === 'string' ? h : h.text;
+                span.classList.toggle('settings-err', typeof h !== 'string' && !!h.error);
+            }
+            if (g.toggle && g.toggleEnabledIf) {
+                el.querySelector(`input[data-key="${g.toggle}"]`).disabled = !g.toggleEnabledIf(this.state, this.item);
+            }
+        });
+        this.body.querySelectorAll('.settings-custom').forEach(el => {
+            const html = this.fieldDef(el.dataset.key).render(this.state, this.item, this);
+            // redrawn on every refresh, so the DOM is touched only when something changed
+            if (el.renderedHtml !== html) {
+                el.renderedHtml = html;
+                el.innerHTML = html;
+            }
+        });
     }
 
     renderFoot() {

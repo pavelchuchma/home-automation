@@ -53,6 +53,13 @@ public class VppBatteryControlTest extends TestCase {
      * State with only the values the control may read; any other getter fails the test.
      */
     private static InverterState state(Mode mode, BatteryMode batteryMode, int vppMode) {
+        return state(mode, batteryMode, vppMode, null);
+    }
+
+    /**
+     * @param exitIdleEnabled null when the control may not read VPPExitIdleEn
+     */
+    private static InverterState state(Mode mode, BatteryMode batteryMode, int vppMode, Boolean exitIdleEnabled) {
         return (InverterState)Proxy.newProxyInstance(InverterState.class.getClassLoader(),
                 new Class<?>[]{InverterState.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "getMode" -> mode;
@@ -60,6 +67,12 @@ public class VppBatteryControlTest extends TestCase {
                     case "getVppMode" -> vppMode;
                     case "getBatterySoc" -> 39;
                     case "getSelfUseMinimalSoc" -> 100;
+                    case "isVppExitIdleEnabled" -> {
+                        if (exitIdleEnabled == null) {
+                            throw new UnsupportedOperationException(method.getName());
+                        }
+                        yield exitIdleEnabled;
+                    }
                     default -> throw new UnsupportedOperationException(method.getName());
                 });
     }
@@ -187,6 +200,55 @@ public class VppBatteryControlTest extends TestCase {
         assertEquals(List.of("pvBattery 0 -4800 180", "pvBattery 0 0 180"), client.commands);
     }
 
+    public void testChargeWakesASleepingInverter() {
+        for (Mode mode : new Mode[]{Mode.Idle, Mode.Waiting, Mode.Checking}) {
+            client.commands.clear();
+            assertTrue(mode.name(), control.hold(Owner.FORCE_CHARGE, state(mode, BatteryMode.SelfUse, 0, true), 30000, -4800));
+            assertEquals(List.of("pvBattery 30000 -4800 180"), client.commands);
+        }
+        assertEquals(Owner.FORCE_CHARGE, control.getOwner());
+    }
+
+    public void testChargeDoesNotWakeWithoutExitIdle() {
+        assertFalse(control.hold(Owner.FORCE_CHARGE, state(Mode.Idle, BatteryMode.SelfUse, 0, false), 30000, -4800));
+
+        assertEquals(List.of(), client.commands);
+        assertEquals("the inverter is Idle", control.getRefusal(Owner.FORCE_CHARGE));
+    }
+
+    public void testChargeDoesNotStartFromFault() {
+        assertFalse(control.hold(Owner.FORCE_CHARGE, state(Mode.Fault, BatteryMode.SelfUse, 0, true), 30000, -4800));
+
+        assertEquals(List.of(), client.commands);
+    }
+
+    public void testOnlyTheChargeWakesTheInverter() {
+        // the state of the discharge may not even read the flag
+        assertFalse(control.hold(Owner.FORCE_DISCHARGE, state(Mode.Idle, BatteryMode.SelfUse, 0, null), 30000, 5900));
+
+        assertEquals(List.of(), client.commands);
+    }
+
+    public void testChargeRefusedWhileTheDischargeHolds() {
+        control.hold(Owner.FORCE_DISCHARGE, normal(), 30000, 5900);
+        client.commands.clear();
+
+        assertFalse(control.hold(Owner.FORCE_CHARGE, state(Mode.Normal, BatteryMode.SelfUse, 0, true), 30000, -4800));
+
+        assertEquals(List.of(), client.commands);
+        assertEquals(Owner.FORCE_DISCHARGE, control.getOwner());
+        assertEquals("FORCE_DISCHARGE holds the battery", control.getRefusal(Owner.FORCE_CHARGE));
+    }
+
+    public void testNoExportAllowsTheChargeWithPvOff() {
+        VppBatteryControl noExport = new VppBatteryControl(client, false);
+
+        assertTrue(noExport.hold(Owner.FORCE_CHARGE, state(Mode.Idle, BatteryMode.SelfUse, 0, true), 0, -4800));
+        assertFalse(noExport.hold(Owner.FORCE_CHARGE, normal(), 30000, -4800));
+
+        assertEquals(List.of("pvBattery 0 -4800 180", "disable"), client.commands);
+    }
+
     public void testRefusalReasons() {
         assertNull(VppBatteryControl.getRefusal(true, Mode.Normal, BatteryMode.SelfUse));
         assertNull(VppBatteryControl.getRefusal(true, Mode.RemoteControl, BatteryMode.FeedInPriority));
@@ -195,5 +257,10 @@ public class VppBatteryControlTest extends TestCase {
         assertNotNull(VppBatteryControl.getRefusal(true, Mode.Idle, BatteryMode.SelfUse));
         assertNotNull(VppBatteryControl.getRefusal(true, Mode.Waiting, BatteryMode.SelfUse));
         assertNotNull(VppBatteryControl.getRefusal(true, Mode.Unknown, BatteryMode.SelfUse));
+        assertNull(VppBatteryControl.getRefusal(true, Mode.Idle, BatteryMode.SelfUse, true));
+        assertNull(VppBatteryControl.getRefusal(true, Mode.Checking, BatteryMode.SelfUse, true));
+        assertNotNull(VppBatteryControl.getRefusal(true, Mode.Fault, BatteryMode.SelfUse, true));
+        assertNotNull(VppBatteryControl.getRefusal(true, Mode.Idle, BatteryMode.Manual, true));
+        assertNotNull(VppBatteryControl.getRefusal(false, Mode.Idle, BatteryMode.SelfUse, true));
     }
 }

@@ -1027,3 +1027,7 @@
 .settings-summary .settings-value {
     font-size: 1.05rem;
 }
+
+.settings-summary .settings-hint {
+    display: block;
+}

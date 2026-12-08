@@ -1,5 +1,7 @@
 package org.chuma.homecontroller.app.servlet.rest;
 
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -9,6 +11,8 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.chuma.homecontroller.app.servlet.rest.impl.JsonWriter;
+import org.chuma.homecontroller.extensions.external.inverter.ForceCharge;
+import org.chuma.homecontroller.extensions.external.inverter.ForceChargePlanner;
 import org.chuma.homecontroller.extensions.external.inverter.InverterManager;
 import org.chuma.homecontroller.extensions.external.inverter.InverterState;
 import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterModbusClient;
@@ -44,6 +48,44 @@ public class InverterHandlerTest {
             InverterHandler.writeBatteryOwner(root, owner, refusal);
         }
         return writer.toString();
+    }
+
+    private static String forceChargeJson(ForceCharge.Status status) {
+        JsonWriter writer = new JsonWriter(false);
+        try (JsonWriter root = writer.startObject()) {
+            InverterHandler.writeForceCharge(root, status);
+        }
+        return writer.toString();
+    }
+
+    private static long millis(String time) {
+        return LocalDateTime.parse(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    @Test
+    public void forceChargeOnWithPlan() {
+        LocalDateTime until = LocalDateTime.parse("2026-12-09T07:00");
+        ForceChargePlanner.Plan plan = new ForceChargePlanner.Plan(List.of(
+                new ForceChargePlanner.Slot(LocalDateTime.parse("2026-12-09T02:30"), 2.25, 1.2)), 1.2, 2.7, 100);
+        String json = forceChargeJson(new ForceCharge.Status(null, until, 100, 88, until, false, null, true, plan));
+
+        Assert.assertTrue(json, json.contains("\"forceCharge\":{"));
+        Assert.assertTrue(json, json.contains("\"unavailable\":null"));
+        Assert.assertTrue(json, json.contains("\"until\":" + millis("2026-12-09T07:00")));
+        Assert.assertTrue(json, json.contains("\"charging\":true"));
+        Assert.assertTrue(json, json.contains("\"from\":" + millis("2026-12-09T02:30")));
+        Assert.assertTrue(json, json.contains("\"to\":" + millis("2026-12-09T02:45")));
+    }
+
+    @Test
+    public void forceChargeOffAndBlocked() {
+        String json = forceChargeJson(new ForceCharge.Status(null, null, 100, 35, null, false,
+                "No electricity prices for now", false, null));
+
+        Assert.assertTrue(json, json.contains("\"until\":0"));
+        Assert.assertTrue(json, json.contains("\"deadline\":0"));
+        Assert.assertTrue(json, json.contains("\"blocked\":\"No electricity prices for now\""));
+        Assert.assertFalse(json, json.contains("\"slots\""));
     }
 
     @Test

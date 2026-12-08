@@ -1,6 +1,7 @@
 package org.chuma.homecontroller.app.configurator;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -117,7 +118,8 @@ public class PiPeConfigurator extends AbstractConfigurator {
             inverterMonitor = new SolaxInverterMonitor(inverterModbusClient, 5_000, 60_000, 60_000);
             inverterMonitor.start();
 
-            inverterManager = new InverterManager(inverterModbusClient, OptionsSingleton.getInstance(), priceMonitor, 0, 0, 0);
+            inverterManager = new InverterManager(inverterModbusClient, OptionsSingleton.getInstance(), priceMonitor, 0, 0, 0, 0,
+                    stateMap, Clock.systemDefaultZone());
         } catch (Exception e) {
             log.error("Failed to init solax inverter client", e);
         }

@@ -11,7 +11,8 @@ read the inverter lines in the log. The design and its history are in
 | --- | --- |
 | `SolaxInverterModbusClient` | Modbus TCP client. Reads the state (`getState()`), writes stored settings, sends VPP mode 8 (`vppPvBattery`) and ends a VPP mode (`vppDisable`). |
 | `InverterState` | Read-only snapshot; `Mode` (run mode), `BatteryMode` (stored work mode), `ManualMode`, `PgridBias`. Unknown register codes map to `Unknown` instead of throwing. |
-| `InverterManager` | The decisions: high tariff reserve, export limit, negative price turn-off, export priority timer, force discharge. |
+| `InverterManager` | The decisions: high tariff reserve, export limit, negative price turn-off, export priority timer, force discharge, force charge. |
+| `ForceCharge`, `ForceChargePlanner` | The one-shot force charge from the grid and its slot choice, see "Force charge" below. |
 | `VppBatteryControl` | Sends the VPP commands for the manager and remembers which feature holds the battery. |
 | `InverterHandler` (app) | REST status and actions for the inverter dialog (`inverterItem.js`). |
 | `InverterMetrics` | `home-inverter` and `home-inverter-manager` in InfluxDB, see `doc/metrics.md`. |
@@ -50,13 +51,14 @@ apart. Without VPP:
 - the VPP status register (input 0x0100) is not polled, because an inverter without it may reject the
   whole read, and `getVppMode()` is 0. With VPP, polling it is given up after three failed attempts;
 - force discharge never starts (there is no fallback to Manual / ForceDischarge);
+- force charge is not available and its group is not in the inverter dialog;
 - the negative price turn-off through 0x001C stays as it is.
 
 ## Who holds the battery
 
-`VppBatteryControl.Owner` says which feature runs a VPP mode: `NONE` (the stored work mode applies) or
-`FORCE_DISCHARGE`. More owners will come: `NEGATIVE_PRICE` (negative buy price on mode 8, step 4 of 006)
-and `GRID_CHARGE` (`doc/todo/005-battery-grid-charge-planner.md`).
+`VppBatteryControl.Owner` says which feature runs a VPP mode: `NONE` (the stored work mode applies),
+`FORCE_DISCHARGE` or `FORCE_CHARGE`. More owners will come: `NEGATIVE_PRICE` (negative buy price on mode 8,
+step 4 of 006).
 
 - One owner at a time. Another feature is refused with "`<owner>` holds the battery".
 - While an owner holds the battery, the export priority timer (`applyBatteryMode`) does not write the work
@@ -78,7 +80,13 @@ reasons, in the order they are checked:
 | `<owner>` holds the battery | another feature runs a VPP mode |
 | the inverter firmware has no VPP | `isVppSupported()` is false |
 | the stored work mode is Manual | protocol rule; a Manual mode set by hand stays and wins |
-| the inverter is `<run mode>` | not `Normal` or `RemoteControl`, e.g. `Idle`, `Waiting`, a fault. An `Idle` inverter is not woken. |
+| the inverter is `<run mode>` | not `Normal` or `RemoteControl`, e.g. `Idle`, `Waiting`, a fault. An `Idle` inverter is not woken, except by `FORCE_CHARGE` (below). |
+
+`FORCE_CHARGE` is the only owner whose command may go to a sleeping inverter (`Idle`, `Waiting`,
+`Checking`), and only while `VPPExitIdleEn` (read holding 0x00B4, `InverterState.isVppExitIdleEnabled()`)
+is 1. The application never writes that flag (0x00F4 is ★, stored in EEPROM); at home it was written once
+by hand and stays 1. With the flag enabled a mode 8 charge command wakes the inverter and it charges about
+330 s after the first command (`doc/inverter/solax_vpp_protocol.md`, "Verified on the home inverter").
 
 The refusal is logged once as a warning, until the reason changes or the owner stops wanting the battery,
 so every discharge block reports it again. The inverter dialog shows it as "`<feature>` cannot run" with
@@ -116,6 +124,73 @@ Sells the battery to the grid in the most expensive 15-minute slots of the day. 
   or below `force.discharge.minimal.soc`. After a crash the discharge goes on for up to one duration, about
   0.3 kWh (3 % SoC) below the floor.
 
+## Force charge
+
+A one-shot switch in the inverter dialog: charge the battery from the grid up to `minimal SoC + reserve`
+(`inverter.manager.minimal.soc` + `inverter.manager.high.tariff.battery.reserve`, at home 20 + 80 = 100 %)
+in the cheapest 15-minute slots outside the high tariff before the next high tariff starts. It is meant
+for the night: switched on in the evening, when the prices of tomorrow are known. VPP mode 8 only, no
+write to the EEPROM. Design: `doc/todo/005-battery-grid-charge-planner.md`.
+
+It needs little: outside the high tariff the min SoC is already the target, so below it the inverter
+sleeps (`Idle`, the battery at 0 W, the house from the grid) between the charge slots, and above it the
+battery supplies the house down to the target in SelfUse as always.
+
+- **Window.** Switching on stores the deadline in `cfg/app-state.properties` as
+  `inverter.forceCharge.until=2026-12-09T07:00`: the next start of a high tariff range
+  (`IntervalScheduler.nextIntervalStart`, the midnight inside a range over midnight is no start), or the
+  end of the prices published without a gap from now, whichever comes first. Without high tariff ranges,
+  or without a price for the current slot, the switch cannot be turned on (400 with the reason). At the
+  deadline the switch turns itself off.
+- **Slots.** `ForceChargePlanner.plan`: N = ⌈(target − SoC) × capacity / (P × ¼ h)⌉ with P = 4.8 kW, i.e.
+  about 12 % a slot; the N cheapest whole slots that end by the deadline and do not overlap a high tariff
+  range (`IntervalScheduler.overlaps`; `22:01` excludes the 22:00 slot) charge, ties go to the later slot.
+  Negative prices are candidates like any other. Switched on inside the high tariff it charges after it
+  ends.
+- **Decision.** Every minute (`InverterManager.manageBattery`, after the force discharge) `ForceCharge.tick`
+  checks the minute 6 minutes before every slot boundary (:09, :24, :39, :54; `WAKE_LEAD_MINUTES`). There it
+  plans again from the real SoC with the candidates from that slot on; when the slot is among the chosen
+  ones it charges for the whole slot. During a charging slot the energy it still delivers counts in the
+  SoC of the next decision. A new block (the battery not charging now) starts only when at least 3 % is
+  missing (`TOP_UP_TOLERANCE`).
+- **Charging.** From the decision to the end of the slot `hold(FORCE_CHARGE, …)` re-issues mode 8 every
+  minute with the battery at −4800 W and PV unlimited (PV limit 0 where export is not allowed). A sleeping
+  inverter gets the command right at the decision, so it charges from the slot boundary; an awake one
+  (`Normal`, e.g. in the high tariff before the slot) only from the slot start.
+- **Stop.** As soon as the SoC reaches the target, at the end of the last slot of a block, when switched
+  off, and at the deadline the owner is released (mode 0); the inverter returns to SelfUse and sleeps at
+  the min SoC. After the deadline the scheduler lowers the min SoC and the inverter wakes about 5 minutes
+  later, so the first minutes of the high tariff run from the grid, as without the force charge.
+- **Restart.** Only the deadline is stored. A slot in progress when the application starts is not
+  charged; the next decision moves its energy to another slot. A mode 8 left by the previous run ends by
+  its duration.
+- **Other features.** While the switch is on the force discharge is not wanted. While a slot charges the
+  negative price turn-off does not turn the inverter off. The export priority timer is skipped while the
+  owner holds the battery, as for every owner.
+- **Availability.** `ForceCharge.getUnavailable`: the battery capacity and charge power must be configured
+  (`PiConfigurator`: 10 000 Wh, 4800 W; `PiPeConfigurator` passes zeros), the firmware must have VPP and
+  `VPPExitIdleEn` must be 1. Otherwise the group is not in the dialog (it stays while the switch is on, so it
+  can be turned off).
+
+### REST and dialog
+
+`InverterHandler` writes `forceCharge` into the inverter status: `unavailable` and `blocked` (reasons,
+null when they do not apply), `until` (the stored deadline, 0 while off), `deadline` (the stored one, or
+the one switching on would store), `endOfPrices`, `targetSoc`, `charging`, `nothingToCharge`, and the plan:
+`slots` (`from`, `to`, `kwh`), `kwh`, `cost` (at the spot price incl. fees), `finalSoc`. The plan is sent
+also while the switch is off: it is what switching on would charge now with the saved settings. The action
+`/rest/inverter/action?id=inverter&forceCharge=on|off` runs synchronously and answers 400 with the reason
+when the switch cannot be turned on.
+
+The inverter dialog shows a price chart instead of the 24-hour timeline (the prices come from the
+electricity price widget of the page), with lanes for the high tariff, the feed-in priority and the charge
+slots, and the projected SoC. The "Force charge" group after "High tariff" has the switch, the hint "To
+100 % by 7:00 Wed, 12/9" (with "(end of prices)" when the prices end first, or the reason in red when it
+cannot be turned on) and three tiles: charging time left, kWh with the SoC change and the cost. While the
+switch in the form is on and not saved the plan is drawn pale and dashed. Save writes the options first
+and then switches the force charge, so a changed reserve or high tariff is already in the plan. The switch
+follows the server (`sync`): it turns off in the dialog when the deadline passes.
+
 ## Deployments without export
 
 `InverterManager.isExportAllowed()` (`hardMaxExportPower > 0`) is the single switch; the rules are in
@@ -152,7 +227,7 @@ Run every 15 minutes in `doPowerManagement`, except the high tariff reserve, whi
   running. Any code the enum does not know is `Unknown`, logged once.
 - Input 0x0100 shows the running VPP mode (0 = none) as `vppMode`, but up to about 13 s behind the
   battery, so it is for display, not a confirmation of a command just sent.
-- Metrics: `vpp_mode` in `home-inverter`, `battery_owner` and `force_discharge` in
+- Metrics: `vpp_mode` in `home-inverter`, `battery_owner` (also `FORCE_CHARGE`) and `force_discharge` in
   `home-inverter-manager`; "VPP mode" and "Battery owner" rows in the "Modes and decisions" panel of the
   `home-energy` dashboard.
 - Inverter dialog: "Remote control" (the VPP mode), "Battery held by" (the owner) and the refusal row.
@@ -164,6 +239,11 @@ Run every 15 minutes in `doPowerManagement`, except the high tariff reserve, whi
 | `FORCE_DISCHARGE: starting, PV limit 30000 W, battery <W> W` | the owner took the battery (INFO); re-issues are not logged at INFO |
 | `FORCE_DISCHARGE: released` | mode 0 sent, the stored work mode applies again (INFO) |
 | `FORCE_DISCHARGE is wanted but cannot run: <reason> (SoC <n> %, stored min SoC <n> %)` | a refusal (WARN), once per reason |
+| `Force charge: on until <deadline>[ (end of prices)], target <n> %, SoC <n> %` | the switch turned on (INFO) |
+| `Force charge: charging <from>–<to>, SoC <n> %, target <n> %, plan <slot starts>` | a slot decided to charge, 6 minutes before it (INFO) |
+| `FORCE_CHARGE: starting, PV limit <W> W, battery -4800 W` / `FORCE_CHARGE: released` | a charge block began / ended (INFO) |
+| `Force charge: SoC <n> % reached the target <n> %` | stopped at the target (INFO) |
+| `Force charge: deadline <time> reached, switched off` / `Force charge: off` | the one-shot ended at the deadline / was switched off (INFO) |
 | `setInverterOn(<bool>)`, `setBatteryMode(<mode>)`, `setManualMode(<mode>)` | a stored setting written (INFO) |
 | `Failed to set MinBatterySoc to <n>, stored value is <n>; written again in the next cycle` | the inverter dropped a min SoC write (WARN) |
 | `Min SoC on the inverter is <n> instead of <n>, writing it again (<i> of 3)` | the 15-minute check found a dropped write or a change made at the inverter (WARN) |
@@ -177,7 +257,9 @@ at DEBUG.
 
 ## Testing
 
-Unit tests without hardware: `VppBatteryControlTest`, `ForceDischargeTest`, `InverterStateModeTest`,
+Unit tests without hardware: `VppBatteryControlTest`, `ForceDischargeTest`, `ForceChargePlannerTest`,
+`ForceChargeTest` (a night minute by minute against a recording client), `IntervalSchedulerTest`,
+`InverterStateModeTest`,
 `SolaxVppBlockTest` (block layout against SolaX's example), `SolaxVppFirmwareGateTest`.
 
 `SolaxVppExperimentTest` and `SolaxInverterModbusClientTest` write to the real inverter (VPP modes, export

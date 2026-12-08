@@ -50,6 +50,7 @@ public abstract class AbstractInverterState implements InverterState {
                 "\n  selfUseMinimalSoc=" + getSelfUseMinimalSoc() +
                 "\n  pgridBias=" + getPgridBias() +
                 "\n  exportControlUserLimit=" + getExportControlUserLimit() +
+                "\n  vppExitIdleEnabled=" + isVppExitIdleEnabled() +
                 "\n}";
     }
 }

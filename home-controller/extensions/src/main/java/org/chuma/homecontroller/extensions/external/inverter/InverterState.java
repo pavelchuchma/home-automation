@@ -128,6 +128,11 @@ public interface InverterState {
      */
     int getExportControlUserLimit();
 
+    /**
+     * Whether a VPP command wakes the inverter from Idle (VPPExitIdleEn, read 0x00B4).
+     */
+    boolean isVppExitIdleEnabled();
+
     enum Mode {
         Waiting(0),
         Checking(1),

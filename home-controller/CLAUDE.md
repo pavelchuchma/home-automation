@@ -40,8 +40,10 @@ Other notable directories:
 - `doc/inverter.md` — how the controller drives the inverter: stored settings
   vs. VPP modes, the firmware gate, which feature holds the battery
   (`VppBatteryControl` owner, refusals, the 180 s duration as failsafe), force
-  discharge and its SoC floor, the 15-minute features, and the inverter log
-  lines. Read it before adding a feature that writes to the inverter.
+  discharge and its SoC floor, the one-shot force charge from the grid in the
+  cheapest slots (window, slot decision at the wake lead, `inverter.forceCharge.until`
+  in the state map, REST and dialog), the 15-minute features, and the inverter
+  log lines. Read it before adding a feature that writes to the inverter.
 - `doc/recuperation/futura_modbus_tcp.md` — Jablotron Futura (recuperation
   unit) Modbus TCP register map: input and holding registers, bit tables, the
   single-socket limit, and which registers `FuturaController` already polls.

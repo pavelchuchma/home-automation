@@ -1,5 +1,6 @@
 package org.chuma.homecontroller.extensions.external.inverter;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -13,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.chuma.homecontroller.base.utils.Options;
+import org.chuma.homecontroller.controller.persistence.StateMap;
 import org.chuma.homecontroller.extensions.external.inverter.ElectricitySpotPriceMonitor.IntervalPrice;
 import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterModbusClient;
 import org.chuma.homecontroller.extensions.external.utils.IntervalScheduler;
@@ -48,6 +50,7 @@ public class InverterManager {
     private double forceDischargeMinimalPrice = -1;
     private int forceDischargeMinimalSoc = -1;
     private final VppBatteryControl vppBattery;
+    private final ForceCharge forceCharge;
     private String exportSettingsProblem;
     private final Object minSocLock = new Object();
     /** Min SoC the high tariff reserve last applied; -1 before the first time. */
@@ -62,14 +65,21 @@ public class InverterManager {
             () -> applyBatteryMode(false)
     );
 
+    /**
+     * @param chargePowerW battery charge power of the force charge; 0 disables it
+     * @param stateMap keeps the one-shot state of the force charge
+     */
     public InverterManager(SolaxInverterModbusClient client, Options options, ElectricitySpotPriceMonitor priceMonitor,
-                           int hardMaxExportPower, int batteryCapacityWh, int dischargePowerW) {
+                           int hardMaxExportPower, int batteryCapacityWh, int dischargePowerW, int chargePowerW,
+                           StateMap stateMap, Clock clock) {
         this.client = client;
         this.priceMonitor = priceMonitor;
         this.hardMaxExportPower = hardMaxExportPower;
         this.vppBattery = new VppBatteryControl(client, isExportAllowed());
         this.batteryCapacityWh = batteryCapacityWh;
         this.dischargePowerW = dischargePowerW;
+        this.forceCharge = new ForceCharge(vppBattery, stateMap, clock, this::getPrices, highTariffScheduler,
+                this::getForceChargeTargetSoc, batteryCapacityWh, chargePowerW, isExportAllowed());
 
         setMinimalSoc(options.getInt(CFG_INVERTER_MANAGER_MINIMAL_SOC));
         setBatteryReserve(options.getInt(CFG_INVERTER_MANAGER_HIGH_TARIFF_BATTERY_RESERVE));
@@ -83,7 +93,7 @@ public class InverterManager {
         applyConfiguration();
 
         Scheduler.getInstance().scheduleTask("0,15,30,45 * * * *", this::doPowerManagement);
-        Scheduler.getInstance().scheduleTask("* * * * *", this::manageForceDischarge);
+        Scheduler.getInstance().scheduleTask("* * * * *", this::manageBattery);
 
         options.addListener(new Options.OptionChangeListener() {
             @Override
@@ -160,6 +170,41 @@ public class InverterManager {
      */
     public BatteryRefusal getBatteryRefusal() {
         return vppBattery.getBatteryRefusal();
+    }
+
+    /**
+     * The force charge: its state, the window and the plan.
+     *
+     * @param state the last known inverter state, null when there is none
+     */
+    public ForceCharge.Status getForceChargeStatus(InverterState state) {
+        return forceCharge.getStatus(state);
+    }
+
+    /**
+     * Turns the one-shot force charge on or off.
+     *
+     * @throws IllegalStateException with the reason for the user when it cannot be turned on
+     */
+    public void setForceCharge(boolean on) {
+        if (on) {
+            forceCharge.turnOn(client.getState());
+        } else if (forceCharge.turnOff()) {
+            // applyBatteryMode() was suppressed while the battery was held
+            exportPriorityScheduler.applyCallback();
+        }
+    }
+
+    /**
+     * The force charge target: the SoC the high tariff reserve keeps outside the high tariff.
+     */
+    int getForceChargeTargetSoc() {
+        return Math.min(100, minimalSoc + batteryReserve);
+    }
+
+    private IntervalPrice[] getPrices() {
+        ElectricitySpotPriceMonitor.Prices dayPrices = priceMonitor.getDayPrices();
+        return dayPrices != null ? dayPrices.prices() : null;
     }
 
     public boolean isTurnOffOnNegativePrice() {
@@ -268,8 +313,8 @@ public class InverterManager {
         }
 
         log.debug("buy price: {}, inverterMode: {}", currentPrice.price(), state.getMode());
-        // Turn inverter off on negative import price
-        if (turnOffOnNegativePrice) {
+        // Turn inverter off on negative import price; not while a force charge buys it
+        if (turnOffOnNegativePrice && !forceCharge.isCharging()) {
             Boolean inverterOn = getInverterOnWrite(currentPrice.price() < 0, state.getMode());
             if (inverterOn != null) {
                 client.setInverterOn(inverterOn);
@@ -471,21 +516,48 @@ public class InverterManager {
     }
 
     /**
+     * Every minute: the force discharge, then the force charge, so a discharge the force charge stops is
+     * released before the charge wants the battery.
+     */
+    void manageBattery() {
+        InverterState state;
+        try {
+            state = client.getState();
+        } catch (Exception e) {
+            log.error("manageBattery: failed to get inverter state", e);
+            return;
+        }
+        manageForceDischarge(state);
+        manageForceCharge(state);
+    }
+
+    void manageForceCharge(InverterState state) {
+        try {
+            if (forceCharge.tick(state)) {
+                // applyBatteryMode() was suppressed while the battery was held
+                exportPriorityScheduler.applyCallback();
+            }
+        } catch (Exception e) {
+            log.error("manageForceCharge failed", e);
+        }
+    }
+
+    /**
      * Every minute decides whether the battery should be force-discharged to the grid during the current price
      * segment. The discharge runs as a VPP mode that is re-issued here while it should go on; once it should
      * stop (segment no longer among the highest-price ones, SoC floor reached, feature disabled, or no prices)
      * the mode is ended and control returns to the {@link #exportPriorityScheduler}.
      */
-    void manageForceDischarge() {
+    void manageForceDischarge(InverterState state) {
         try {
-            InverterState state = client.getState();
             if (state == null) {
                 log.warn("manageForceDischarge: failed to get inverter state");
                 return;
             }
             // Force discharge feeds energy to the grid, so it must never run when disabled or not allowed
-            // in this deployment (no export, or missing battery parameters).
-            boolean enabled = forceDischargeEnabled && isForceDischargeAllowed();
+            // in this deployment (no export, or missing battery parameters). Not wanted while a force
+            // charge fills the battery.
+            boolean enabled = forceDischargeEnabled && isForceDischargeAllowed() && !forceCharge.isOn();
 
             int batteryW = 0;
             if (enabled) {

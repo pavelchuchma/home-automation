@@ -17,7 +17,11 @@ import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterM
 class VppBatteryControl {
     enum Owner {
         NONE,
-        FORCE_DISCHARGE
+        FORCE_DISCHARGE,
+        /**
+         * The only owner that may send a command to a sleeping inverter, to wake it for a charge.
+         */
+        FORCE_CHARGE
     }
 
     static final int DURATION_S = 180;
@@ -42,6 +46,10 @@ class VppBatteryControl {
 
     Owner getOwner() {
         return owner;
+    }
+
+    boolean isVppSupported() {
+        return client.isVppSupported();
     }
 
     /**
@@ -71,7 +79,7 @@ class VppBatteryControl {
                 ? "export is not allowed in this deployment"
                 : (owner != Owner.NONE && owner != newOwner)
                 ? owner + " holds the battery"
-                : getRefusal(client.isVppSupported(), state.getMode(), state.getBatteryMode());
+                : getRefusal(client.isVppSupported(), state.getMode(), state.getBatteryMode(), mayWake(newOwner, state));
         if (refusal != null) {
             // logged once, until the reason changes or the owner stops wanting the battery
             if (!refusal.equals(refusals.put(newOwner, refusal))) {
@@ -120,16 +128,39 @@ class VppBatteryControl {
     }
 
     /**
-     * Why a VPP mode cannot be started now; null when it can.
+     * Whether the owner's command may go to a sleeping inverter: only a charge, and only when the inverter
+     * leaves Idle on a VPP command (VPPExitIdleEn).
      */
+    private static boolean mayWake(Owner owner, InverterState state) {
+        return owner == Owner.FORCE_CHARGE && isAsleep(state.getMode()) && state.isVppExitIdleEnabled();
+    }
+
+    /**
+     * Idle, or on the way from Idle to Normal.
+     */
+    static boolean isAsleep(InverterState.Mode runMode) {
+        return runMode == InverterState.Mode.Idle || runMode == InverterState.Mode.Waiting
+                || runMode == InverterState.Mode.Checking;
+    }
+
     static String getRefusal(boolean vppSupported, InverterState.Mode runMode, InverterState.BatteryMode batteryMode) {
+        return getRefusal(vppSupported, runMode, batteryMode, false);
+    }
+
+    /**
+     * Why a VPP mode cannot be started now; null when it can.
+     *
+     * @param mayWake the command may go to a sleeping inverter, see {@link #isAsleep}
+     */
+    static String getRefusal(boolean vppSupported, InverterState.Mode runMode, InverterState.BatteryMode batteryMode,
+                             boolean mayWake) {
         if (!vppSupported) {
             return "the inverter firmware has no VPP";
         }
         if (batteryMode == InverterState.BatteryMode.Manual) {
             return "the stored work mode is Manual";
         }
-        if (!runMode.isRunning()) {
+        if (!runMode.isRunning() && !(mayWake && isAsleep(runMode))) {
             return "the inverter is " + runMode;
         }
         return null;
