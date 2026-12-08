@@ -368,4 +368,15 @@ public class FloorHeaterManagerTest {
         Assert.assertTrue(restarted.getStatuses().get(0).on());
         Assert.assertFalse(restarted.getStatuses().get(1).on());
     }
+
+    @Test
+    public void testFirstTickWaitsForStartUp() {
+        // one second after the next minute starts
+        Assert.assertEquals(31, FloorHeaterManager.firstTickDelaySeconds(30_000));
+        Assert.assertEquals(61, FloorHeaterManager.firstTickDelaySeconds(0));
+        Assert.assertEquals(10, FloorHeaterManager.firstTickDelaySeconds(51_500));
+        // a minute later when the next minute is too close
+        Assert.assertEquals(69, FloorHeaterManager.firstTickDelaySeconds(52_000));
+        Assert.assertEquals(62, FloorHeaterManager.firstTickDelaySeconds(59_999));
+    }
 }

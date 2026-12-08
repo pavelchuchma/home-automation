@@ -41,6 +41,7 @@ public class FloorHeaterManager {
     private static final String KEY_PREFIX = "floorHeater.";
     private static final String KEY_TARGET = KEY_PREFIX + "targetMinutes";
     private static final String KEY_LATER_BONUS = KEY_PREFIX + "laterBonusHaler";
+    static final int START_DELAY_SECONDS = 10;
 
     public record Room(String id, String name, int powerW, IOnOffActor actor) {
     }
@@ -73,16 +74,24 @@ public class FloorHeaterManager {
     }
 
     /**
-     * Applies the ranges now and then every minute, right after the minute starts.
+     * Applies the ranges every minute, right after the minute starts. The first tick waits at least
+     * {@link #START_DELAY_SECONDS}: the serial port to the nodes opens only after the configuration.
      */
     public synchronized void start() {
         if (executor != null) {
             return;
         }
         executor = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "FloorHeaterManager"));
-        long toNextMinute = 60 - (clock.millis() / 1000) % 60 + 1;
-        executor.scheduleAtFixedRate(this::safeTick, toNextMinute, 60, TimeUnit.SECONDS);
-        safeTick();
+        executor.scheduleAtFixedRate(this::safeTick, firstTickDelaySeconds(clock.millis()), 60, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Seconds to the first tick: one second after the next minute starts, a minute later when that is
+     * sooner than {@link #START_DELAY_SECONDS}.
+     */
+    static long firstTickDelaySeconds(long nowMillis) {
+        long toNextMinute = 60 - (nowMillis / 1000) % 60 + 1;
+        return toNextMinute < START_DELAY_SECONDS ? toNextMinute + 60 : toNextMinute;
     }
 
     public synchronized void stop() {

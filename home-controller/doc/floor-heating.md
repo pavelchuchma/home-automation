@@ -33,8 +33,10 @@ rooms and is the only writer of their relays:
 - `tick()` runs every minute, right after the minute starts, and after every
   change. It drops ranges that ended, clears a finished one-shot schedule and
   switches a relay only when its state differs from what the ranges say.
+  After a start of the application the first tick waits at least 10 s, because
+  the serial port to the nodes opens only after the configuration.
   Because it is idempotent, a restart of the application or a reboot of the
-  relay node is corrected within a minute, and a relay toggled through the
+  relay node is corrected within about a minute, and a relay toggled through the
   generic `/rest/onOff` is reverted.
 - Overlapping or touching ranges are merged (`HeatingRange.normalize`); a merge
   with a manual range is manual. An edited list is validated: every range must
