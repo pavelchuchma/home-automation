@@ -134,7 +134,9 @@ minute (`InverterManager.manageBattery`, after the force discharge and the force
 - Mode 7 does not limit PV and there is no guard for a negative sell price: with the SoC at the floor PV
   charges the battery first, and the hold ends 2 % above it. A floor of 98 % or more never releases the
   hold, so a full battery would stay on mode 7 with PV running; what mode 7 does with the surplus is not
-  measured (experiment row 10 of 006). At home the low tariff is the night only.
+  measured (experiment row 10 of 006). At home the floor is 100 % and the high tariff times are edited
+  often; with a low tariff window by day (e.g. 9:00–13:15) mode 7 runs through it with whatever PV there
+  is.
 
 ### Stored min SoC at night
 
@@ -158,10 +160,11 @@ in between. At or below the stored min SoC the inverter goes `Idle`.
 - Nothing is persisted. When the min SoC for the low tariff is stored (application start, saved options),
   a stored value equal to the floor means the stored path (`usesStoredMinSoc`), and it is kept. A changed
   reserve or minimal SoC is written as the new floor while the stored path lasts.
-- At home in winter (floor 100 %, the low tariff at night only) an awake inverter switches in the first
-  minute after the high tariff, which gives the same two writes a day as before. A night writes nothing
-  when the inverter already sleeps at the minimal SoC at the end of the high tariff and nothing wakes it
-  more than 4 hours before the next one.
+- At home in winter (floor 100 %) an awake inverter switches in the first minute of the night's low
+  tariff, which gives the same two writes a night as before. A night writes nothing when the inverter
+  already sleeps at the minimal SoC at the end of the high tariff and nothing wakes it more than 4 hours
+  before the next one. A low tariff window by day stays on mode 7 and writes nothing, unless the strings
+  read 0 V (panels under snow) with more than 4 hours of it left.
 
 ### Where mode 7 cannot be used
 

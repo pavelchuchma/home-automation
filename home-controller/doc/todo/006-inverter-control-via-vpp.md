@@ -30,6 +30,11 @@ created: 2026-11-11
   the night fallback. The build and the hardware-free tests pass. Not deployed, not run
   on the inverter. Experiment rows 10 and 11 stay open; row 12 is answered by production (mode 8 is
   sent straight over mode 7). `doc/inverter.md`, "High tariff reserve", describes what runs.
+- 2026-12-09 23:15: step 8 is committed (`cbd88ec`) and deployed to the Pi. Mode 7 has not run yet: the
+  application found the stored min SoC at the floor and stays on the stored path until 7:00. The high
+  tariff times on the Pi are `13:15-21:30;7:00-9:00` now, so mode 7 first runs in the low tariff window
+  9:00–13:15 of 2026-12-10, by day, with a floor of 100 %: the case that experiment row 10 was meant to
+  measure first. See step 8.
 - Details and dated notes are in "Current state" at the end.
 
 ## Summary
@@ -650,6 +655,18 @@ re-issued within 10 minutes and always ended with mode 0.
      Open: the deploy and a look at the first nights (the log lines `High tariff reserve: …`, `vpp_mode`
      7 and `battery_owner` `RESERVE` in InfluxDB, a mode 8 command over a running mode 7), and
      experiment rows 10 and 11.
+   - 2026-12-09 23:15: committed as `cbd88ec` and deployed to the Pi with `deploy-pi.sh`. The start is
+     clean: the `ERROR` lines of the new log are of the kinds earlier starts have (nodes not answering
+     `MSG_GetBuildTimeRequest`, `Read failed`, Robonect). At the start the low tariff was on with the
+     stored min SoC at 100 %, the floor, so the application logged `High tariff reserve: the stored min
+     SoC 100 % is the floor, kept until the next high tariff` and wrote nothing.
+   - 2026-12-09: the statement "the low tariff is the night only" (in "Night fallback to the stored min
+     SoC" and in the owner's decision on the negative sell price) does not hold for the times on the Pi
+     today, `13:15-21:30;7:00-9:00`: there is a low tariff window by day, 9:00–13:15. With the floor at
+     100 % the hold never ends by the SoC, so from 2026-12-10 mode 7 runs there every day with PV: the
+     case left uncovered by that decision. Not changed, the owner's decision stands; to watch on the
+     first sunny day: `feed_in_w` and `battery_w` against `pv1_w` while `vpp_mode` is 7, also at a
+     negative sell price (export limit 0). That is experiment row 10 measured by production.
    - ⏳ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
      shares a PV day with step 7 of the experiment. Row 11 decides between mode 7 all day and the
      hybrid (mode 7 by day, 0x0061 at night).
