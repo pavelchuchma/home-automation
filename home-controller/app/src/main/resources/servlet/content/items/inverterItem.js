@@ -11,7 +11,7 @@ const VPP_MODE_LABELS = {
     11: 'Max input', 12: 'Max output',
 };
 // features of InverterManager that can hold the battery through a VPP mode
-const BATTERY_OWNER_LABELS = {FORCE_DISCHARGE: 'Force discharge', FORCE_CHARGE: 'Force charge'};
+const BATTERY_OWNER_LABELS = {RESERVE: 'High tariff reserve', FORCE_DISCHARGE: 'Force discharge', FORCE_CHARGE: 'Force charge'};
 
 const FORCE_CHARGE_KEY = 'forceCharge';
 // dialog keys written to the inverter by the REST action, see InverterHandler; the rest are options

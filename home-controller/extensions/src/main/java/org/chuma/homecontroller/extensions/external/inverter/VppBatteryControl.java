@@ -17,6 +17,10 @@ import org.chuma.homecontroller.extensions.external.inverter.impl.SolaxInverterM
 class VppBatteryControl {
     enum Owner {
         NONE,
+        /**
+         * The high tariff reserve. Every other owner takes the battery from it.
+         */
+        RESERVE,
         FORCE_DISCHARGE,
         /**
          * The only owner that may send a command to a sleeping inverter, to wake it for a charge.
@@ -75,9 +79,25 @@ class VppBatteryControl {
      * the battery. A mode the owner had running is ended then.
      */
     synchronized boolean hold(Owner newOwner, InverterState state, int pvLimitW, int batteryW) {
-        String refusal = (!exportAllowed && canExport(pvLimitW, batteryW))
+        return hold(newOwner, state, canExport(pvLimitW, batteryW),
+                "PV limit " + pvLimitW + " W, battery " + batteryW + " W",
+                () -> client.vppPvBattery(pvLimitW, batteryW, DURATION_S));
+    }
+
+    /**
+     * Starts VPP mode 7 for the owner, or refreshes it: PV charges the battery and the battery is not
+     * discharged. PV is not limited, so the mode counts as one that can feed the grid.
+     *
+     * @return as {@link #hold(Owner, InverterState, int, int)}
+     */
+    synchronized boolean holdChargeOnly(Owner newOwner, InverterState state) {
+        return hold(newOwner, state, true, "no battery discharge", () -> client.vppChargeOnly(DURATION_S));
+    }
+
+    private boolean hold(Owner newOwner, InverterState state, boolean canExport, String mode, Runnable command) {
+        String refusal = (!exportAllowed && canExport)
                 ? "export is not allowed in this deployment"
-                : (owner != Owner.NONE && owner != newOwner)
+                : keepsBatteryFrom(newOwner)
                 ? owner + " holds the battery"
                 : getRefusal(client.isVppSupported(), state.getMode(), state.getBatteryMode(), mayWake(newOwner, state));
         if (refusal != null) {
@@ -91,11 +111,19 @@ class VppBatteryControl {
         }
         refusals.remove(newOwner);
         if (owner != newOwner) {
-            log.info("{}: starting, PV limit {} W, battery {} W", newOwner, pvLimitW, batteryW);
+            log.info("{}: starting, {}{}", newOwner, mode, owner == Owner.NONE ? "" : ", taken from " + owner);
         }
-        client.vppPvBattery(pvLimitW, batteryW, DURATION_S);
+        // sent straight over a mode of the reserve: nobody re-issues that one any more
+        command.run();
         owner = newOwner;
         return true;
+    }
+
+    /**
+     * Whether the battery is held by another owner that does not give it up.
+     */
+    private boolean keepsBatteryFrom(Owner newOwner) {
+        return owner != Owner.NONE && owner != newOwner && owner != Owner.RESERVE;
     }
 
     /**

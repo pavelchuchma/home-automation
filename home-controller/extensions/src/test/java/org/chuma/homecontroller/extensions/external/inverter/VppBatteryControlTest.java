@@ -35,6 +35,11 @@ public class VppBatteryControlTest extends TestCase {
         }
 
         @Override
+        public synchronized void vppChargeOnly(int durationS) {
+            commands.add("chargeOnly " + durationS);
+        }
+
+        @Override
         public synchronized void vppDisable() {
             commands.add("disable");
         }
@@ -247,6 +252,61 @@ public class VppBatteryControlTest extends TestCase {
         assertFalse(noExport.hold(Owner.FORCE_CHARGE, normal(), 30000, -4800));
 
         assertEquals(List.of("pvBattery 0 -4800 180", "disable"), client.commands);
+    }
+
+    public void testReserveHoldsWithChargeOnly() {
+        assertTrue(control.holdChargeOnly(Owner.RESERVE, normal()));
+        assertTrue(control.holdChargeOnly(Owner.RESERVE, state(Mode.RemoteControl, BatteryMode.SelfUse, 7)));
+        assertEquals(Owner.RESERVE, control.getOwner());
+
+        assertTrue(control.release(Owner.RESERVE));
+
+        assertEquals(List.of("chargeOnly 180", "chargeOnly 180", "disable"), client.commands);
+    }
+
+    public void testReserveDoesNotWakeTheInverter() {
+        // the state of the reserve may not even read the flag
+        assertFalse(control.holdChargeOnly(Owner.RESERVE, state(Mode.Idle, BatteryMode.SelfUse, 0, null)));
+
+        assertEquals(List.of(), client.commands);
+        assertEquals("the inverter is Idle", control.getRefusal(Owner.RESERVE));
+    }
+
+    public void testOtherOwnersTakeTheBatteryFromTheReserve() {
+        for (Owner owner : new Owner[]{Owner.FORCE_CHARGE, Owner.FORCE_DISCHARGE}) {
+            client.commands.clear();
+            control.holdChargeOnly(Owner.RESERVE, normal());
+
+            assertTrue(owner.name(), control.hold(owner, state(Mode.RemoteControl, BatteryMode.SelfUse, 7), 30000, -4800));
+
+            // straight over the running mode 7, with no mode 0 in between
+            assertEquals(List.of("chargeOnly 180", "pvBattery 30000 -4800 180"), client.commands);
+            assertEquals(owner, control.getOwner());
+            assertNull(control.getRefusal(owner));
+            control.release(owner);
+        }
+    }
+
+    public void testReserveIsRefusedWhileAnotherOwnerHolds() {
+        control.hold(Owner.FORCE_CHARGE, normal(), 30000, -4800);
+        client.commands.clear();
+
+        assertFalse(control.holdChargeOnly(Owner.RESERVE, state(Mode.RemoteControl, BatteryMode.SelfUse, 8)));
+
+        assertEquals(List.of(), client.commands);
+        assertEquals(Owner.FORCE_CHARGE, control.getOwner());
+        assertEquals("FORCE_CHARGE holds the battery", control.getRefusal(Owner.RESERVE));
+    }
+
+    public void testNoExportRefusesChargeOnly() {
+        VppBatteryControl noExport = new VppBatteryControl(client, false);
+
+        // mode 7 does not limit PV
+        assertFalse(noExport.holdChargeOnly(Owner.RESERVE, normal()));
+
+        assertEquals(List.of(), client.commands);
+        assertEquals(Owner.NONE, noExport.getOwner());
+        assertEquals("export is not allowed in this deployment", noExport.getRefusal(Owner.RESERVE));
     }
 
     public void testRefusalReasons() {

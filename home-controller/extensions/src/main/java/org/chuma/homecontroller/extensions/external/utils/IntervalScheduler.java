@@ -85,6 +85,13 @@ public class IntervalScheduler {
     }
 
     /**
+     * Whether the time is inside an interval; the start counts, the end does not.
+     */
+    public boolean contains(LocalDateTime time) {
+        return overlaps(tariffRanges, time, time.plusNanos(1));
+    }
+
+    /**
      * Whether the time span [from, to) overlaps any interval on any day.
      */
     public boolean overlaps(LocalDateTime from, LocalDateTime to) {

@@ -847,7 +847,7 @@ public class PiConfigurator extends AbstractConfigurator {
             inverterMonitor.start();
 
             inverterManager = new InverterManager(inverterModbusClient, OptionsSingleton.getInstance(), priceMonitor, 8500, 10000, 5900,
-                    4800, stateMap, Clock.systemDefaultZone());
+                    4800, 4, stateMap, Clock.systemDefaultZone());
         } catch (Exception e) {
             log.error("Failed to init solax inverter client", e);
         }

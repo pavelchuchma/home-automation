@@ -51,9 +51,10 @@ public class InverterManager {
     private int forceDischargeMinimalSoc = -1;
     private final VppBatteryControl vppBattery;
     private final ForceCharge forceCharge;
+    private final HighTariffReserve reserve;
     private String exportSettingsProblem;
     private final Object minSocLock = new Object();
-    /** Min SoC the high tariff reserve last applied; -1 before the first time. */
+    /** Min SoC the high tariff reserve last stored; -1 before the first time. */
     private int targetMinSoc = -1;
     private int minSocRewrites;
     private final IntervalScheduler highTariffScheduler = new IntervalScheduler(
@@ -67,11 +68,13 @@ public class InverterManager {
 
     /**
      * @param chargePowerW battery charge power of the force charge; 0 disables it
+     * @param reserveFallbackHours the high tariff reserve leaves VPP mode 7 for the stored min SoC at night
+     * only when the next high tariff starts in more than this many hours
      * @param stateMap keeps the one-shot state of the force charge
      */
     public InverterManager(SolaxInverterModbusClient client, Options options, ElectricitySpotPriceMonitor priceMonitor,
                            int hardMaxExportPower, int batteryCapacityWh, int dischargePowerW, int chargePowerW,
-                           StateMap stateMap, Clock clock) {
+                           int reserveFallbackHours, StateMap stateMap, Clock clock) {
         this.client = client;
         this.priceMonitor = priceMonitor;
         this.hardMaxExportPower = hardMaxExportPower;
@@ -80,6 +83,8 @@ public class InverterManager {
         this.dischargePowerW = dischargePowerW;
         this.forceCharge = new ForceCharge(vppBattery, stateMap, clock, this::getPrices, highTariffScheduler,
                 this::getForceChargeTargetSoc, batteryCapacityWh, chargePowerW, isExportAllowed());
+        this.reserve = new HighTariffReserve(vppBattery, clock, highTariffScheduler, this::getMinimalSoc,
+                this::getForceChargeTargetSoc, this::storeMinBatterySoc, isExportAllowed(), reserveFallbackHours);
 
         setMinimalSoc(options.getInt(CFG_INVERTER_MANAGER_MINIMAL_SOC));
         setBatteryReserve(options.getInt(CFG_INVERTER_MANAGER_HIGH_TARIFF_BATTERY_RESERVE));
@@ -196,7 +201,7 @@ public class InverterManager {
     }
 
     /**
-     * The force charge target: the SoC the high tariff reserve keeps outside the high tariff.
+     * The floor: the SoC the high tariff reserve keeps outside the high tariff. Also the force charge target.
      */
     int getForceChargeTargetSoc() {
         return Math.min(100, minimalSoc + batteryReserve);
@@ -212,8 +217,9 @@ public class InverterManager {
     }
 
     /**
-     * Minimal SoC the manager wants on the inverter right now: the configured minimum, plus the battery reserve
-     * outside high tariff hours.
+     * SoC the manager does not let the battery discharge below right now: the configured minimum, plus the
+     * battery reserve outside high tariff hours. The inverter's stored min SoC equals it only where the
+     * reserve is kept by the stored value, see {@link HighTariffReserve}.
      */
     public int getDesiredMinimalSoc() {
         return isHighTariff() ? minimalSoc : minimalSoc + batteryReserve;
@@ -236,8 +242,8 @@ public class InverterManager {
     }
 
     /**
-     * Sets battery reserve for high tariff time. Battery SOC is set to setMinimalSoc+batteryReserve in low tariff
-     * and to setMinimalSoc in high tariff.
+     * Sets the battery reserve for the high tariff: outside it the battery is not discharged below the minimal
+     * SoC plus the reserve.
      */
     public void setBatteryReserve(int batteryReserve) {
         log.debug("Setting battery reserve to {}", batteryReserve);
@@ -395,31 +401,59 @@ public class InverterManager {
         return inExportPriority ? InverterState.BatteryMode.FeedInPriority : InverterState.BatteryMode.SelfUse;
     }
 
+    /**
+     * Stores the min SoC for the tariff: the minimal SoC in the high tariff. Outside it the floor where the
+     * stored value keeps the reserve, and the minimal SoC where VPP mode 7 does.
+     */
     void applyMinBatterySoc(boolean enteringHighTariff) {
         try {
             Validate.inclusiveBetween(10, 100, minimalSoc);
             Validate.inclusiveBetween(0, 90, batteryReserve);
             Validate.inclusiveBetween(10, 100, minimalSoc + batteryReserve);
-            int minSoc = minimalSoc;
-            if (enteringHighTariff) {
-                log.debug("setMinBatterySoc: Entering high tariff, minSOC={}}", minSoc);
-            } else {
-                minSoc += batteryReserve;
-                log.debug("setMinBatterySoc: Entering low tariff, minSOC={} ({}+{})}", minSoc, minimalSoc, batteryReserve);
-            }
 
             synchronized (minSocLock) {
-                targetMinSoc = minSoc;
-                minSocRewrites = 0;
-                int origValue = client.getState().getSelfUseMinimalSoc();
-                if (minSoc != origValue) {
-                    writeMinBatterySoc(minSoc);
-                } else {
-                    log.debug("minBatterySoc already set to {}, no change needed", minSoc);
-                }
+                int storedValue = client.getState().getSelfUseMinimalSoc();
+                boolean reserveStored = !enteringHighTariff && reserve.usesStoredMinSoc(storedValue);
+                int minSoc = getTariffMinSoc(reserveStored, minimalSoc, batteryReserve);
+                log.debug("setMinBatterySoc: Entering {} tariff, minSOC={}{}", enteringHighTariff ? "high" : "low", minSoc,
+                        enteringHighTariff ? "" : reserveStored ? " (" + minimalSoc + "+" + batteryReserve + ")"
+                                : ", the reserve is kept by VPP mode 7");
+                storeMinBatterySoc(minSoc, storedValue);
             }
         } catch (Exception e) {
             log.error("Failed to set MinBatterySoc", e);
+        }
+    }
+
+    /**
+     * Min SoC to store on the inverter.
+     *
+     * @param reserveStored the stored value keeps the reserve: outside the high tariff, and VPP mode 7 does
+     * not keep it
+     */
+    static int getTariffMinSoc(boolean reserveStored, int minimalSoc, int batteryReserve) {
+        return reserveStored ? minimalSoc + batteryReserve : minimalSoc;
+    }
+
+    /**
+     * Stores the floor for the high tariff reserve when it switches from VPP mode 7 to the stored value.
+     */
+    private void storeMinBatterySoc(int minSoc) {
+        synchronized (minSocLock) {
+            storeMinBatterySoc(minSoc, client.getState().getSelfUseMinimalSoc());
+        }
+    }
+
+    /**
+     * Makes the min SoC the target of the 15-minute re-assert and writes it when the inverter holds another.
+     */
+    private void storeMinBatterySoc(int minSoc, int storedValue) {
+        targetMinSoc = minSoc;
+        minSocRewrites = 0;
+        if (minSoc != storedValue) {
+            writeMinBatterySoc(minSoc);
+        } else {
+            log.debug("minBatterySoc already set to {}, no change needed", minSoc);
         }
     }
 
@@ -517,7 +551,8 @@ public class InverterManager {
 
     /**
      * Every minute: the force discharge, then the force charge, so a discharge the force charge stops is
-     * released before the charge wants the battery.
+     * released before the charge wants the battery. The high tariff reserve comes last and takes the battery
+     * only when the other two left it.
      */
     void manageBattery() {
         InverterState state;
@@ -529,6 +564,18 @@ public class InverterManager {
         }
         manageForceDischarge(state);
         manageForceCharge(state);
+        manageReserve(state);
+    }
+
+    void manageReserve(InverterState state) {
+        try {
+            // one lock with the tariff edge, which stores the min SoC by what the reserve does
+            synchronized (minSocLock) {
+                reserve.tick(state);
+            }
+        } catch (Exception e) {
+            log.error("manageReserve failed", e);
+        }
     }
 
     void manageForceCharge(InverterState state) {

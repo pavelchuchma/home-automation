@@ -58,6 +58,26 @@ public class IntervalSchedulerTest {
     }
 
     @Test
+    public void testContainsCountsTheStartOnly() {
+        IntervalScheduler scheduler = new IntervalScheduler(() -> {
+        }, () -> {
+        });
+        scheduler.setIntervals("7:00-21:00");
+        Assert.assertFalse(scheduler.contains(t("2026-12-08T06:59:59")));
+        Assert.assertTrue(scheduler.contains(t("2026-12-08T07:00")));
+        Assert.assertTrue(scheduler.contains(t("2026-12-08T20:59:59")));
+        Assert.assertFalse(scheduler.contains(t("2026-12-08T21:00")));
+
+        scheduler.setIntervals("22:00-6:00");
+        Assert.assertTrue(scheduler.contains(t("2026-12-08T23:30")));
+        Assert.assertTrue(scheduler.contains(t("2026-12-09T00:00")));
+        Assert.assertFalse(scheduler.contains(t("2026-12-09T06:00")));
+
+        scheduler.setIntervals("");
+        Assert.assertFalse(scheduler.contains(t("2026-12-08T12:00")));
+    }
+
+    @Test
     public void testPartialSlotOverlaps() {
         List<TimeRange> odd = IntervalScheduler.parseTariffRanges("6:55-8:05;22:01-23:00");
         Assert.assertTrue(IntervalScheduler.overlaps(odd, t("2026-12-08T06:45"), t("2026-12-08T07:00")));

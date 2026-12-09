@@ -39,7 +39,9 @@ Other notable directories:
   firmware requirement, and the inconsistencies in SolaX's own document.
 - `doc/inverter.md` — how the controller drives the inverter: stored settings
   vs. VPP modes, the firmware gate, which feature holds the battery
-  (`VppBatteryControl` owner, refusals, the 180 s duration as failsafe), force
+  (`VppBatteryControl` owner, refusals, the 180 s duration as failsafe), the
+  high tariff reserve (VPP mode 7, with the stored min SoC as the night
+  fallback and where mode 7 cannot be used), force
   discharge and its SoC floor, the one-shot force charge from the grid in the
   cheapest slots (window, slot decision at the wake lead, `inverter.forceCharge.until`
   in the state map, REST and dialog), the 15-minute features, and the inverter

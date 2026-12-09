@@ -18,6 +18,7 @@ public class SolaxInverterModbusClient {
     protected static Logger log = LoggerFactory.getLogger(SolaxInverterModbusClient.class.getName());
     // VPP blocks are written with FC 0x10 only; FC 0x06 has unrelated stored settings at this address
     private static final int VPP_BLOCK_ADDRESS = 0x00A0;
+    private static final int VPP_MODE_CHARGE_ONLY = 7;
     private static final int VPP_MODE_PV_BATTERY = 8;
     // a new command restarts the target instead of updating the running one
     private static final int VPP_SET_TYPE_RESET = 1;
@@ -167,6 +168,27 @@ public class SolaxInverterModbusClient {
         log.debug("vppDisable()");
         requireVpp();
         client.writeMultipleRegisterValues(VPP_BLOCK_ADDRESS, new int[]{0});
+    }
+
+    /**
+     * Starts VPP mode 7 (self-consume, charge only): the battery is charged from PV and never discharged, the
+     * grid covers what PV does not. See doc/inverter/solax_vpp_protocol.md.
+     *
+     * @param durationS seconds after which the inverter returns to its stored work mode
+     * @throws UnsupportedOperationException when the inverter firmware has no VPP
+     */
+    public synchronized void vppChargeOnly(int durationS) {
+        log.debug("vppChargeOnly(durationS={})", durationS);
+        requireVpp();
+        client.writeMultipleRegisterValues(VPP_BLOCK_ADDRESS, buildVppChargeOnlyBlock(durationS));
+    }
+
+    /**
+     * Registers of the VPP mode 7 block.
+     */
+    static int[] buildVppChargeOnlyBlock(int durationS) {
+        Validate.inclusiveBetween(1, 0xFFFF, durationS);
+        return new int[]{VPP_MODE_CHARGE_ONLY, durationS, VPP_NEXT_MOTION_EXIT};
     }
 
     /**

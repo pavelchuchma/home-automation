@@ -22,6 +22,25 @@ public class SolaxVppBlockTest extends TestCase {
                 SolaxInverterModbusClient.buildVppPvBatteryBlock(70000, 2000, 120));
     }
 
+    /**
+     * The mode 7 block measured on the inverter: 60 s, leave VPP afterwards.
+     */
+    public void testChargeOnlyBlock() {
+        Assert.assertArrayEquals(new int[]{0x0007, 0x003C, 0x00A0},
+                SolaxInverterModbusClient.buildVppChargeOnlyBlock(60));
+    }
+
+    public void testChargeOnlyDurationIsChecked() {
+        for (int durationS : new int[]{0, 0x10000}) {
+            try {
+                SolaxInverterModbusClient.buildVppChargeOnlyBlock(durationS);
+                fail("Expected IllegalArgumentException");
+            } catch (IllegalArgumentException e) {
+                // expected
+            }
+        }
+    }
+
     public void testInvalidArgumentsAreRejected() {
         assertRejected(-1, 0, 120);
         assertRejected(0, 0, 0);

@@ -1769,6 +1769,11 @@
                 "value": [
                   {
                     "options": {
+                      "FORCE_CHARGE": {
+                        "color": "green",
+                        "index": 2,
+                        "text": "Force charge"
+                      },
                       "FORCE_DISCHARGE": {
                         "color": "purple",
                         "index": 1,
@@ -1778,6 +1783,11 @@
                         "color": "transparent",
                         "index": 0,
                         "text": "off"
+                      },
+                      "RESERVE": {
+                        "color": "blue",
+                        "index": 3,
+                        "text": "Reserve"
                       }
                     },
                     "type": "value"

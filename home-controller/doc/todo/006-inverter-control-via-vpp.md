@@ -22,6 +22,14 @@ created: 2026-11-11
   command wakes an `Idle` inverter; charging starts 329 s after the first command.
 - 2026-12-08: 005 is simplified to a one-shot force charge on mode 8 up to `minimal SoC + reserve`;
   it adds the owner `FORCE_CHARGE`, which may wake an `Idle` inverter (see the open points).
+- 2026-12-09: the design of step 8 has a night fallback: mode 7 stays the primary hold, and 0x0061 is
+  raised as today when the inverter would stay awake for hours without PV. It replaces the clock-based
+  hybrid; experiment row 11 no longer decides the design. Nothing is implemented. See "Night fallback
+  to the stored min SoC".
+- 2026-12-09, later: step 8 is implemented (`HighTariffReserve`, owner `RESERVE`, `vppChargeOnly`), with
+  the night fallback. The build and the hardware-free tests pass. Not deployed, not run
+  on the inverter. Experiment rows 10 and 11 stay open; row 12 is answered by production (mode 8 is
+  sent straight over mode 7). `doc/inverter.md`, "High tariff reserve", describes what runs.
 - Details and dated notes are in "Current state" at the end.
 
 ## Summary
@@ -119,6 +127,8 @@ modes 4, 7 and 8 ended on time.
 - **High tariff reserve → VPP mode 7** (Self-Consume – Charge Only), added 2026-12-01: outside the high
   tariff hours the battery is held by mode 7 while the SoC is at or below `minimal.soc + reserve`, and
   0x0061 stays at `minimal.soc` all day. See "High tariff reserve on mode 7" and step 8.
+  - 2026-12-09: not all day any more. Without PV and with more than 4 hours to the next high tariff the
+    floor is written to 0x0061 and the inverter sleeps, see "Night fallback to the stored min SoC".
 
 The export during force discharge must not exceed `hardMaxExportPower`. Whether a VPP mode obeys
 `ExportControl_User_Limit` (0x0042) is not measured yet. If it does not, the manager limits the battery
@@ -286,6 +296,9 @@ is the failsafe: an app crash or a lost Modbus connection ends the mode within o
 
 Added 2026-12-01. Not implemented; the numbers marked "proposed" are not decided.
 
+- 2026-12-09: implemented as designed here and in "Night fallback to the stored min SoC", with the
+  2 % hysteresis. The differences are listed under step 8.
+
 Today `applyMinBatterySoc` writes 0x0061 ★ at every edge of the high tariff times: `minimal.soc` in high
 tariff, `minimal.soc + reserve` outside it. The reserve is a cost optimization (keep the battery for the
 expensive hours), so it need not be exact and may be lost when the application is down (owner,
@@ -304,6 +317,8 @@ Mode 7 is a ban on discharging, not a SoC floor, so the application watches the 
   exact enough.
 - 0x0061 stays at `minimal.soc` in both tariffs: one write when this is deployed, then only when the
   option changes.
+  - 2026-12-09: changed by the night fallback below: 0x0061 is raised to the floor at the switch and
+    lowered at the next high tariff start.
 - Failsafe: when the application stops, the mode ends within `DURATION_S` and the battery discharges to
   the stored `minimal.soc`. Only the reserve is lost.
 
@@ -333,15 +348,146 @@ To settle before or while implementing:
   the grid, up to 16 hours a day. Manual / Stop costs 71 W (005); mode 7 is not measured (experiment
   row 11). If it is close to that, the fallback is a hybrid: mode 7 in the day window only and 0x0061
   for the night, which is two stored writes a day instead of four.
+  - ❌ 2026-12-09, decided otherwise: the hybrid by the clock is replaced by the night fallback below,
+    which writes only when the inverter would stay awake for long. The awake time without PV is then at
+    most 4 hours per low tariff window, so row 11 no longer decides the design; it tunes the 4 hours.
 - **Mode 7 with PV running** is not measured: charging from the surplus, where the rest of the surplus
   goes, and whether the export limit holds, also at 0 W during a negative sell price (experiment row 10).
+  - 2026-12-09, decided by the owner: no guard for a negative sell price, and row 10 does not hold the
+    implementation back. Mode 7 runs only with the SoC at the floor or up to 2 % above it, so PV
+    charges the battery first, and the hold ends as soon as the SoC is 2 % above the floor; SelfUse
+    with the export limit takes over then. What is left is PV above the house load plus the battery's
+    charge power (4.8 kW) for the few minutes the SoC needs for those 2 %, at home, where export is
+    allowed. One case is not covered by this: a floor of 98 % or more (as with 20 + 80 now) never
+    releases the hold, so a full battery would stay on mode 7 with PV running. With the low tariff at
+    night only it does not come up; it needs row 10 before a low tariff window by day is used with
+    such a floor.
 - **Taking the battery from a running mode 7:** whether a mode 8 command replaces it at once or mode 0
   has to be sent first (experiment row 12).
+  - 2026-12-09, proposed, not decided: send the new owner's mode 8 straight away, without mode 0. Only
+    the owner sends commands, so once the battery changes hands nobody re-issues mode 7. If the
+    inverter ignored a different mode while one runs, mode 7 would end by itself within `DURATION_S`
+    and the next re-issue of mode 8 would start from no mode, which is the measured path: a delay of
+    3 minutes at worst, seen as `vpp_mode` staying at 7. SolaX's table also says modes 11 and 12 end
+    on "mode 0 or another mode". Production then answers row 12.
+    - ✅ 2026-12-09, decided by the owner: mode 8 is sent straight away.
 - **Export priority timer:** `applyBatteryMode` is skipped while an owner holds the battery, and the
   reserve can hold it for hours. Mode 7 also charges the battery first, while FeedInPriority exports
   first. The timer is off at home; decide which one wins before both are used together.
 - **RAM-only on trust**, see the open points: the reserve sends up to about 960 blocks a day, with the
   same values.
+
+### Night fallback to the stored min SoC
+
+Added 2026-12-09 on the owner's proposal, with three refinements agreed the same day (marked below).
+Not implemented; the numbers marked "proposed" are not decided.
+
+- 2026-12-09, later: implemented, see step 8.
+
+Mode 7 stays the primary way to hold the reserve. Where the inverter would stay awake for hours with
+nothing to do, the application writes the floor to 0x0061 as it does today and lets the inverter sleep.
+
+- **Condition,** checked with the one-minute decision. All three hold:
+  - the reserve holds the battery with mode 7. The owner's wording was "the SoC falls to
+    `minimal.soc + reserve`"; with the hysteresis that is the same, and it needs no second threshold
+    (refinement);
+  - PV power has been below 50 W (proposed) for more than 15 minutes. "PV at zero" is a small
+    threshold, not exactly 0 W (refinement);
+    - ❌ 2026-12-09, decided by the owner: no threshold, PV power has to read exactly 0 W. With any PV
+      left it may come up (a slow, overcast dawn), and the write only pays off when the inverter
+      sleeps, which it does without PV only. The 50 W was a guard against a night reading that is not
+      exactly 0, which nobody has seen. If the reading does not reach 0 at night, the fallback never
+      switches and the reserve stays on mode 7: check `pv1_w` of a night in `home-inverter` before
+      relying on it;
+    - 2026-12-09, checked in InfluxDB (`home-inverter`, 2026-10-17 to 2026-12-09, 76 502 minutes):
+      - At night the reading is exactly 0 W: all 19 082 minutes between 22:00 and 4:00, and `pv2_w`
+        is always 0. Exact zero works; the guard was not needed.
+      - The power reading has no slow ramp: the smallest value above zero is 21 W, and only 67 minutes
+        are at 1–50 W. A 50 W threshold and exact 0 W give the same runs.
+      - 0 W is not darkness. On an overcast day the awake inverter reads 0 W for hours with 150–770 V
+        on the string (2026-12-08, 11:11–12:20 and the afternoon). An awake inverter read 0 W for 15
+        minutes or more between 8:00 and 15:00 on 11 of 53 days; inside 11:00–13:00, where the
+        condition would switch, on one (12-08).
+      - The string voltage `pv1_v` tells night from a dark day. Awake between 21:00 and 5:00 it is 0 V
+        in all but 2 of 10 416 minutes, and by day "0 W and 0 V for 15 minutes" never happened while
+        awake. In these weeks it reaches 0 V at 16:50 (median).
+      - In `Idle` the inverter reports 0 V and 0 W whatever the light (2026-11-27: `Idle` all day), so
+        the reading says something only while the inverter is awake, which it is while mode 7 holds.
+      - Proposed, not decided: the condition is PV power 0 W and string voltage 0 V for more than 15
+        minutes;
+        - ✅ 2026-12-09, decided by the owner: the condition is PV power 0 W (`pv1_w + pv2_w`) and
+          string voltage 0 V (`pv1_v`, and `pv2_v` where a second string is connected) for more than
+          15 minutes;
+  - the next high tariff starts in more than 4 hours.
+- **Switch:** write `minimal.soc + reserve` to 0x0061 first, then release the owner (mode 0), so the
+  battery does not discharge in between. With the SoC at or below the stored min SoC the inverter goes
+  `Idle` at once after mode 0 (measured 2026-11-11). With the SoC inside the hysteresis band SelfUse
+  discharges to the floor first.
+- **No way back to mode 7** (refinement). The stored value stays until the next high tariff starts,
+  where `applyMinBatterySoc(true)` writes `minimal.soc` as today. If PV comes up earlier, the inverter
+  wakes by itself, and SelfUse with the min SoC at the floor acts as mode 7 would. The reserve does not
+  ask for the battery while the stored min SoC is at the floor.
+  - 2026-12-09, from InfluxDB: the inverter does wake by itself. On 25 mornings between 2026-10-18 and
+    2026-12-08 it went from `Idle` to `Normal` with the stored min SoC unchanged and the SoC at or
+    below it, the string voltage above 400 V; on 6 of them before any PV power was reported.
+
+What it gives:
+
+- The awake time without PV is at most 4 hours per low tariff window. At the 71 W of Manual / Stop that
+  is under 0.3 kWh; the real number is experiment row 11.
+- Never more stored writes than today: at most two per low tariff window, up at the switch and down at
+  the high tariff start. With the two high tariff windows at home (009) that is typically 2 a day
+  instead of 4, about 14 600 in 20 years instead of 29 000: the day window stays on mode 7, while a
+  winter night switches almost at once, because PV has been at zero for hours. An overcast winter day
+  can still reach 4.
+  - 2026-12-09, from `min_soc` in InfluxDB: the two windows are gone. Since 2026-12-03 the stored min
+    SoC changes twice a day, down at 7:00 and up between 21:30 and 23:00 (20 ↔ 100 since 12-06), so
+    the low tariff is the night only. There the fallback saves a write pair only on a night when
+    nothing has to be held with more than 4 hours to go: the battery is already at `minimal.soc` at
+    the start of the low tariff (the inverter sleeps, the reserve has nothing to hold) and no force
+    charge fills it before about 3:00. On the other nights it writes the same two values as today.
+    With these settings the saving in winter is small; the 4 hour limit decides it, and that is
+    experiment row 11 again (the consumption of an inverter held awake all night).
+- At night the force charge of 005 finds what it has today: the stored min SoC is its target and the
+  inverter sleeps between the slots.
+- On the stored path the reserve survives an application outage; on the mode 7 path it is lost within
+  `DURATION_S`, as above.
+
+What it does not give:
+
+- Both paths stay in the code, with `reassertMinBatterySoc` for the dropped writes of the stored one,
+  and the switch between them comes on top.
+- Experiment rows 10 and 12 are still needed: by day mode 7 runs with PV.
+- At a high tariff start that follows the stored path the inverter wakes in about 5 minutes, as today;
+  after mode 7 SelfUse takes over within about 10 s.
+
+Code, on top of the list above:
+
+- The decision function also takes how long PV has been below the threshold and the time to
+  `highTariffScheduler.nextIntervalStart`, and returns one of: nothing, hold with mode 7, switch to the
+  stored min SoC.
+- `applyMinBatterySoc(false)` no longer writes at the end of the high tariff on the mode 7 path. The
+  switch sets `targetMinSoc` to the floor, so `reassertMinBatterySoc` covers its write as well.
+- Tests without hardware: PV below the threshold for less and for more than 15 minutes, the 4 hour
+  edge, the order of the write and the release, and no return to mode 7 before the high tariff.
+- 2026-12-09, decided by the owner: the 4 hours are a constructor parameter set in `PiConfigurator`,
+  like the battery capacity, not an option. No option switches the reserve back to the 0x0061 writes
+  either: at home a new deploy costs nothing.
+
+To settle while implementing:
+
+- How the stored path is recognized after a restart and after a changed option. Proposed: from the
+  inverter, outside the high tariff a stored min SoC equal to the floor means the stored path; nothing
+  is persisted. The PV timer starts anew, which delays a switch by 15 minutes at most.
+  - ✅ 2026-12-09: done as proposed, in one place only: `HighTariffReserve.usesStoredMinSoc`, asked by
+    `applyMinBatterySoc(false)` (application start, saved options, end of the high tariff). The
+    one-minute tick does not look at the stored value: a min SoC set to the floor by hand would
+    otherwise switch the reserve off while the 15-minute re-assert writes the minimal SoC back. While
+    the stored path lasts, a changed reserve or minimal SoC is written as the new floor.
+- No high tariff range configured (`nextIntervalStart` returns null): the reserve then applies all day
+  and "more than 4 hours" has no meaning.
+  - ✅ 2026-12-09: without high tariff times the condition counts as met, so the first dark quarter of
+    an hour stores the floor and it stays stored, which is what the old code did there.
 
 ### Metrics and status
 
@@ -383,9 +529,9 @@ the real address and puts the invalid one back afterwards; it is not a typo to f
 | 8 | Mode 4 through 0x00A0 | works |
 | 9 | For 005: register offsets of modes 5–7 | as in SolaX's tables (duration at 0xA1) |
 | 9 | For 005: a charge command while `Idle` | **wakes it** with `VPPExitIdleEn` enabled (2026-12-02, `testStep9WakeFromIdleWithExitIdleEn`): `Idle` → `Waiting` 16 s → `Checking` 28 s (0x0100 = 8 already) → `RemoteControl` and charging 2 kW 329 s after the first command, re-issued every minute with 180 s. As long as the stored path (330 s). `VPPExitIdleEn` alone did not wake it in 30 s. Whether a command wakes it with the flag disabled is not measured |
-| 10 | For step 8: mode 7 by day with PV: is the battery charged from the surplus, where does the rest go, does `ExportControl_User_Limit` hold, also at 0 W? | **open** (added 2026-12-01); needs PV |
-| 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid". 2026-12-02: `testStep11ChargeOnlySelfConsumption` written (3 min baseline, then mode 7 for 15 min re-issued every minute with 180 s, only samples with 0x0100 = 7 and run mode `RemoteControl` count, `RESULT:` = −(AC + battery)). The run at 21:17 was refused: `Idle`, SoC 26 % below the stored min SoC 50 %. Seen meanwhile: in `Idle` the inverter reports AC 0 W and battery 0 W, so its consumption there shows only in the grid meter. Needs an evening in `Normal` with the SoC above min SoC, outside a tariff edge |
-| 12 | For step 8 and step 4: a mode 8 command sent while mode 7 runs: replaced at once, or is mode 0 needed first? | **open** (added 2026-12-01) |
+| 10 | For step 8: mode 7 by day with PV: is the battery charged from the surplus, where does the rest go, does `ExportControl_User_Limit` hold, also at 0 W? | **open** (added 2026-12-01); needs PV. 2026-12-09: by the owner's decision it does not hold step 8 back; it is needed before a floor of 98 % or more meets a low tariff window by day |
+| 11 | For step 8: the inverter's own consumption while held in mode 7 at night without PV. Proposed: hold mode 7 for 10–15 min and read the inverter AC power (`grid_w` in `home-inverter`), which should be negative by that consumption with the battery at 0 W; if it is not readable there, compare the grid import with a night in `Idle` | **open** (added 2026-12-01). The 60 s mode 7 run of 2026-11-11 recorded only "battery 0 W, the house runs from the grid". 2026-12-02: `testStep11ChargeOnlySelfConsumption` written (3 min baseline, then mode 7 for 15 min re-issued every minute with 180 s, only samples with 0x0100 = 7 and run mode `RemoteControl` count, `RESULT:` = −(AC + battery)). The run at 21:17 was refused: `Idle`, SoC 26 % below the stored min SoC 50 %. Seen meanwhile: in `Idle` the inverter reports AC 0 W and battery 0 W, so its consumption there shows only in the grid meter. Needs an evening in `Normal` with the SoC above min SoC, outside a tariff edge. 2026-12-09: with the night fallback the row no longer decides the design; it tunes the 4 hour limit, and needs the consumption in `Idle` from the grid meter to compare with |
+| 12 | For step 8 and step 4: a mode 8 command sent while mode 7 runs: replaced at once, or is mode 0 needed first? | **open** (added 2026-12-01). 2026-12-09: no test method; by the owner's decision mode 8 is sent straight over mode 7 and production answers the row: `vpp_mode` goes from 7 to 8 within seconds, or stays at 7 for up to 3 minutes |
 
 The export limit row of step 6 says the manager need not limit the battery target itself; it does so
 anyway, as a second guard. Step 7 comes before the negative price case is implemented.
@@ -498,20 +644,65 @@ re-issued within 10 minutes and always ended with mode 0.
      15-minute features, status and metrics, log lines, tests. Referenced from `CLAUDE.md`. The
      negative price case is described as it is today; the page needs an update with step 4.
 7. Manual verification by the owner on the real inverter.
-8. ⬜ High tariff reserve on VPP mode 7 instead of the 0x0061 writes (added 2026-12-01, design in "High
+8. ⏳ High tariff reserve on VPP mode 7 instead of the 0x0061 writes (added 2026-12-01, design in "High
    tariff reserve on mode 7"). Not started.
+   - 2026-12-09: the code, the tests and the documentation are done, not deployed.
+     Open: the deploy and a look at the first nights (the log lines `High tariff reserve: …`, `vpp_mode`
+     7 and `battery_owner` `RESERVE` in InfluxDB, a mode 8 command over a running mode 7), and
+     experiment rows 10 and 11.
    - ⏳ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
      shares a PV day with step 7 of the experiment. Row 11 decides between mode 7 all day and the
      hybrid (mode 7 by day, 0x0061 at night).
      - 2026-12-02: row 11 written (`testStep11ChargeOnlySelfConsumption`, samples now log `ac` and
        `eps`); not measured yet, see the row. Rows 10 and 12 have no method.
-   - ⬜ Client: `vppChargeOnly` with the block layout test.
-   - ⬜ `VppBatteryControl`: owner `RESERVE`, the mode 7 hold, the order of owners (shared with step 4).
-   - ⬜ `InverterManager`: the one-minute decision with hysteresis; 0x0061 kept at `minimal.soc` on the
+     - 2026-12-09: row 11 no longer decides anything: the hybrid by the clock is replaced by the night
+       fallback, and the row only tunes its 4 hour limit. Rows 10 and 12 still come before the reserve
+       is switched on.
+     - ❌ 2026-12-09, decided by the owner: the rows do not come before the reserve. Row 10 does not
+       hold the implementation back, row 12 has no method and is answered by production. Rows 10 and
+       11 stay open as measurements.
+   - ✅ Client: `vppChargeOnly` with the block layout test.
+     - 2026-12-09: `vppChargeOnly(durationS)` and `buildVppChargeOnlyBlock`; `SolaxVppBlockTest` checks
+       `0007 003C 00A0` and the duration range.
+   - ✅ `VppBatteryControl`: owner `RESERVE`, the mode 7 hold, the order of owners (shared with step 4).
+     - 2026-12-09: `holdChargeOnly(owner, state)` counts as a mode that can export. The order is one
+       rule for now: every owner takes the battery from `RESERVE`, with its command sent straight over
+       mode 7. The order between the other owners is left to step 4.
+   - ✅ `InverterManager`: the one-minute decision with hysteresis; 0x0061 kept at `minimal.soc` on the
      mode 7 path and written at the tariff edges elsewhere (no VPP, or no export).
-   - ⬜ Tests without hardware, including the deployment without export.
-   - ⬜ `battery_owner = RESERVE` in the metrics, the dashboard and the dialog; `doc/inverter.md` and
+     - 2026-12-09: the decision is in the new class `HighTariffReserve` (`tick`, static `decide`), as
+       `ForceCharge` is, and `InverterManager.manageBattery` calls it last, after the force discharge
+       and the force charge. `applyMinBatterySoc` asks it which value the low tariff stores
+       (`usesStoredMinSoc`, static `getTariffMinSoc`). The tick and the tariff edge share the lock of
+       the min SoC writes, because both fire in the same second at an edge.
+     - Differences from the design: the reserve does not ask for the battery while another owner holds
+       it, so no "`<owner>` holds the battery" refusal is reported for it (a charge or a discharge is
+       not a fault of the reserve). An inverter that does not run is left alone without a refusal. No
+       `applyCallback` of the export priority timer after the reserve releases; the 15-minute cycle
+       writes the work mode.
+   - ✅ `InverterManager`: the night fallback (added 2026-12-09, design in "Night fallback to the stored
+     min SoC"): the switch to the stored min SoC without PV and with more than 4 hours to the high
+     tariff, the write before the release, no return to mode 7.
+     - 2026-12-09: in `HighTariffReserve`; the 4 hours are `reserveFallbackHours`, the new constructor
+       parameter of `InverterManager` (`PiConfigurator` 4, `PiPeConfigurator` 0, unused there). "The
+       reserve holds" is taken as "the SoC is at the floor": an awake inverter that meets the other two
+       conditions gets the floor stored at once, without a minute of mode 7 first. The darkness is
+       timed from every tick, also in the high tariff and while another owner holds the battery. The
+       switch makes the floor the target of `reassertMinBatterySoc`.
+   - ✅ Tests without hardware, including the deployment without export.
+     - 2026-12-09: `HighTariffReserveTest` (the decision, the darkness, minute-by-minute runs: floor
+       and hysteresis, the high tariff, the switch and its order, no return to mode 7, the 4 hour
+       edge, a dark day, a sleeping and a stopped inverter, the other owners, no export, no VPP, a
+       restart on the stored path), new cases in `VppBatteryControlTest`, `SolaxVppBlockTest` and
+       `IntervalSchedulerTest` (`contains`). Run together with `ForceChargeTest` and
+       `MinSocReassertTest`: 83 tests pass. `InverterManagerTest` and the other tests that write to the
+       inverter were not run; `applyMinBatterySoc` itself is covered only through the two functions it
+       calls.
+   - ✅ `battery_owner = RESERVE` in the metrics, the dashboard and the dialog; `doc/inverter.md` and
      `doc/metrics.md`.
+     - 2026-12-09: the metric takes the owner's name as it is. `grafana/home-energy.json` maps
+       `RESERVE` ("Reserve") and `FORCE_CHARGE` ("Force charge"), which was missing; the dashboard has
+       to be imported again. The dialog shows "High tariff reserve" in "Battery held by".
    - Step 7 (manual verification) covers this step too.
 
 ## Current state (2026-11-12)
@@ -567,6 +758,22 @@ Next:
   local configuration). The running application cannot disturb it unnoticed: with force discharge off
   and reserve 0 nothing in it sends a VPP command, and the test fails as soon as mode 7 stops running
   (e.g. the negative price turn-off at a quarter of an hour).
+- 2026-12-09: the design of step 8 is extended on the owner's proposal with the night fallback to the
+  stored min SoC (mode 7 primary; 0x0061 raised when the reserve holds, PV has been at zero for more
+  than 15 minutes and the high tariff is more than 4 hours away), with three refinements: no return to
+  mode 7 before the high tariff, "the reserve holds" instead of a second SoC threshold, and a small PV
+  threshold instead of 0 W. Design only, no code.
+  - 2026-12-09, later: the third refinement is dropped by the owner, PV has to read exactly 0 W. Where
+    the section says "below the threshold", the threshold is 0 W.
+  - 2026-12-09, later: the PV readings of 53 days in InfluxDB are checked. The night reads exactly
+    0 W, but 0 W by day is not darkness; the string voltage is. Proposed, not decided: the condition
+    asks for 0 W and 0 V. The same data confirm that an `Idle` inverter wakes by itself on PV.
+  - 2026-12-09, later: the owner decided for 0 W and 0 V. `min_soc` in InfluxDB shows one high tariff
+    window a day since 2026-12-03, so the low tariff is the night only and the fallback with its
+    4 hour limit saves few writes there; see "What it gives".
+- 2026-12-09, later: the open decisions of step 8 are closed by the owner (no guard for a negative
+  sell price, mode 8 straight over mode 7, no option back to the 0x0061 writes, the 4 hours in
+  `PiConfigurator`) and step 8 is implemented, see there. Not deployed.
 
 Loose ends:
 
