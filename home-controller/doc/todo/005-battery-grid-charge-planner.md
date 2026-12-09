@@ -10,6 +10,12 @@ created: 2026-11-08
 
 # Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 
+**Status (2026-12-09):** the first night ran as designed, see "First night (2026-12-08/09)": switched on
+at 23:26 with SoC 11 % and the inverter in `Idle`, nine slots charged, stopped at 100 % at 5:55 and switched
+off at the 7:00 deadline, no refusal. Step 8 is half done: the log is checked; the battery power, the
+run mode between the blocks (from the metrics) and the dialog in a browser are still to be looked at by the
+owner.
+
 **Status (2026-12-08):** steps 1–7 implemented in commit 7fd30e8 and deployed to `pi` the same evening;
 build and the unit tests without hardware pass. After the deploy the status reports the feature as
 available (VPP, `VPPExitIdleEn` = 1) and plans 8 slots (8.9 kWh, ≈ 68 Kč) from SoC 11 % to 8:15, the start
@@ -284,12 +290,58 @@ tariff 7:00:
 | ~3:25 | SoC 100 %, owner released (mode 0) | `Idle` |
 | 7:00 | high tariff starts, min SoC 20 %, switch cleared | wakes within ~5 min |
 
+## First night (2026-12-08/09)
+
+From `out/app.log` on `pi` (the INFO lines of `ForceCharge` and `VppBatteryControl`, the DEBUG lines of
+the commands). The battery power and the run mode are not in the log; they are in `home-inverter` and were
+not read here.
+
+Switched on at 23:26 in the dialog: deadline 7:00, target 100 % (20 + 80), SoC 11 %, inverter `Idle`.
+Plan at that time: 23:45, 3:00, 3:15, 4:00, 4:15, 5:00, 5:30, 5:45 (8.9 kWh, ≈ 68 Kč).
+
+| Decision | Slot charged | SoC at the decision | Block (commands → mode 0) |
+| --- | --- | --- | --- |
+| 23:39 | 23:45–0:00 | 11 % | 23:39–0:00, 21 commands |
+| 2:54 | 3:00–3:15 | 21 % | 2:54–3:30, 36 commands |
+| 3:09 | 3:15–3:30 | 28 % | (same block) |
+| 3:54 | 4:00–4:15 | 42 % | 3:54–4:30, 36 commands |
+| 4:09 | 4:15–4:30 | 48 % | (same block) |
+| 4:54 | 5:00–5:15 | 60 % | 4:54–5:55, 60 commands |
+| 5:09 | 5:15–5:30 | 67 % | (same block) |
+| 5:24 | 5:30–5:45 | 77 % | (same block) |
+| 5:39 | 5:45–6:00 | 95 % | stopped at 5:55: "SoC 100 % reached the target 100 %" |
+
+7:00: "deadline 2026-12-09T07:00 reached, switched off"; the scheduler lowered the min SoC to 20 % at the
+same minute.
+
+- **Wake-up works.** The inverter was `Idle` at 23:39 and the SoC rose by 10 % in the 23:45 slot, so it
+  charged for the whole slot; the six-minute lead is enough. The same held at 2:54, 3:54 and 4:54.
+- **Charge rate below the plan:** about 9–10.5 % per slot (0.6–0.7 %/min) instead of 12 %, i.e. about
+  3.6–4.2 kW into the battery as the SoC counts it, not 4.8 kW. The re-plan from the real SoC covered it
+  as designed: at 5:09 it added 5:15 (7.85 Kč/kWh, the cheapest slot left) to the plan, so nine slots
+  charged instead of eight, and the last one was cut at 5:55.
+- **Near the top** the SoC rose from 77 % to 95 % between 5:24 and 5:39, faster than the charge power
+  allows (18 % in 15 minutes); probably the BMS correcting the SoC. To be compared with the battery power
+  in the metrics.
+- **The failsafe held one gap:** at 5:04 the Modbus connection timed out ("manageBattery: failed to get
+  inverter state"), so that minute sent no command; the 180 s duration carried the mode to the next one.
+- Between the blocks no command went out and nothing tried to take the battery; no "cannot run" warning
+  all night. The export priority timer was skipped while `FORCE_CHARGE` held the battery, as designed.
+- Cost: the charged slots were priced 7.3–7.9 Kč/kWh incl. fees (the 23:45 slot is no longer in the price
+  list); about 9 kWh into the battery, so roughly 70 Kč plus the charge losses.
+
 ## Open points
 
 - **Mode 8 at 4.8 kW and at SoC 100 %** are not measured (experiment row 9 charged 2 kW). The stop at
   SoC ≥ target does not depend on what the inverter does at full; the first night shows both.
+  - 2026-12-09: the stop at 100 % works (5:55). The SoC rose about 10 % a slot, not 12 %; the real power is
+    to be read from `battery_w` in the metrics. If it stays below 4.8 kW, `chargePowerW` in
+    `PiConfigurator` could be lowered to what is measured, so the first plan is right and not only the
+    re-plan.
 - **Charge taper near 100 %:** not measured. The re-plan from the real SoC adds a slot when a slot
   charges less than 12 %.
+  - 2026-12-09: no taper in the SoC; it rose faster above 77 % (see "First night"). The re-plan added one
+    slot (5:15).
 - **Second deployment (`pi-petr`):** firmware unknown; the group is hidden there until VPP and
   `VPPExitIdleEn` are known.
 
@@ -324,9 +376,13 @@ tariff 7:00:
      functions in Node (no NaN, hints, tiles, the order of the saves); not seen in a browser yet.
 7. ✅ Documentation: a section in `doc/inverter.md`, `FORCE_CHARGE` in `doc/metrics.md`.
    - 2026-12-08: also the `doc/inverter.md` entry in `CLAUDE.md`.
-8. ⬜ Manual verification by the owner on the real inverter: wake-up, charge power, stop at the target,
+8. ⏳ Manual verification by the owner on the real inverter: wake-up, charge power, stop at the target,
    `Idle` afterwards, the log lines (no HW-touching tests are run automatically). Also the dialog in a
    browser.
+   - 2026-12-09: the first night is checked from the log, see "First night (2026-12-08/09)": wake-up, the
+     slot decisions, the re-plan, the stop at the target and the end at the deadline work, with no refusal.
+     Still open: the battery power, the `Idle` between the blocks and after 5:55 and the SoC jump near the
+     top from the metrics (`home-inverter`), and the dialog in a browser.
 
 ## Superseded design
 
