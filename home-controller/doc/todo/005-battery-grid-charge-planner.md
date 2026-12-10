@@ -10,6 +10,11 @@ created: 2026-11-08
 
 # Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 
+**Status (2026-12-10):** the second night ran as designed too, see "Second night (2026-12-09/10)": it
+survived a deploy (restart) while switched on, charged the seven cheapest slots plus a part of an eighth
+and stopped at 100 % at 5:09. The SoC jump from 77 % to 95 % within 15 minutes repeated, so it is how the
+battery reports the SoC there, not a one-off.
+
 **Status (2026-12-09):** the first night ran as designed, see "First night (2026-12-08/09)": switched on
 at 23:26 with SoC 11 % and the inverter in `Idle`, nine slots charged, stopped at 100 % at 5:55 and switched
 off at the 7:00 deadline, no refusal. Step 8 is half done: the log is checked; the battery power, the
@@ -330,6 +335,38 @@ same minute.
 - Cost: the charged slots were priced 7.3–7.9 Kč/kWh incl. fees (the 23:45 slot is no longer in the price
   list); about 9 kWh into the battery, so roughly 70 Kč plus the charge losses.
 
+## Second night (2026-12-09/10)
+
+Switched on at 19:15 (deadline 7:00, SoC 32 %). The application was restarted at 23:15 by the deploy of
+`cbd88ec` (todo-006, the high tariff reserve on VPP mode 7). The switch kept its state through the
+restart (`inverter.forceCharge.until`), and the new `HighTariffReserve` wrote the stored min SoC 100 % for
+the night ("kept until the next high tariff"), so `RESERVE` never held the battery and the force charge
+ran on its own as the first night.
+
+| Decision | Slot charged | SoC at the decision | Plan at the decision |
+| --- | --- | --- | --- |
+| 1:39 | 1:45–2:00 | 21 % | 1:45 3:30 3:45 4:00 4:15 4:30 4:45 |
+| 3:24 | 3:30–3:45 | 31 % | 3:30 … 4:45 |
+| 3:39 | 3:45–4:00 | 38 % | 3:30 … 4:45 |
+| 3:54 | 4:00–4:15 | 47 % | 3:45 … 4:45 5:00 (5:00 added) |
+| 4:09 | 4:15–4:30 | 56 % | 4:00 … 5:00 |
+| 4:24 | 4:30–4:45 | 67 % | 4:15 … 5:00 |
+| 4:39 | 4:45–5:00 | 77 % | 4:30 4:45 5:00 |
+| 4:54 | 5:00–5:15 | 95 % | 4:45 5:00 |
+
+Stopped at 5:09 ("SoC 100 % reached the target 100 %"), switched off at 7:00. Two blocks: 1:39–2:00
+(21 commands) and 3:24–5:09 (104 commands); no command between them.
+
+- The chosen slots were the seven cheapest of the night (5.28–6.06 Kč/kWh incl. fees, the night ranged
+  5.28–7.50). 5:00 (6.22) was added at 3:54 as the cheapest slot left, because a slot charged 9–11 %, not
+  12 %, as in the first night. About 7.9 kWh into the battery at ≈ 5.8 Kč/kWh, i.e. ≈ 46 Kč plus the losses.
+- The SoC rose from 77 % to 95 % between 4:39 and 4:54, the same jump as the first night (5:24–5:39).
+  Below 77 % and above 95 % it rose 7–11 % per 15 minutes.
+- The Modbus connection to the inverter failed at 5:03–5:04 again ("failed to get inverter state", one
+  minute without a command, carried by the 180 s duration). The log has the same failure at 5:03–5:04 on
+  2026-12-07, 08, 09 and 10, also on days without the force charge: something on the inverter side at that
+  time every day, not this feature.
+
 ## Open points
 
 - **Mode 8 at 4.8 kW and at SoC 100 %** are not measured (experiment row 9 charged 2 kW). The stop at
@@ -342,6 +379,7 @@ same minute.
   charges less than 12 %.
   - 2026-12-09: no taper in the SoC; it rose faster above 77 % (see "First night"). The re-plan added one
     slot (5:15).
+  - 2026-12-10: the same in the second night: 77 % → 95 % in 15 minutes, one slot added (5:00).
 - **Second deployment (`pi-petr`):** firmware unknown; the group is hidden there until VPP and
   `VPPExitIdleEn` are known.
 
@@ -383,6 +421,8 @@ same minute.
      slot decisions, the re-plan, the stop at the target and the end at the deadline work, with no refusal.
      Still open: the battery power, the `Idle` between the blocks and after 5:55 and the SoC jump near the
      top from the metrics (`home-inverter`), and the dialog in a browser.
+   - 2026-12-10: the second night also ran as designed, including a restart (deploy) while switched on and
+     together with the `RESERVE` owner of 006 deployed that evening. Still open as above.
 
 ## Superseded design
 
