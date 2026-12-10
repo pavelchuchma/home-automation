@@ -667,6 +667,15 @@ re-issued within 10 minutes and always ended with mode 0.
      case left uncovered by that decision. Not changed, the owner's decision stands; to watch on the
      first sunny day: `feed_in_w` and `battery_w` against `pv1_w` while `vpp_mode` is 7, also at a
      negative sell price (export limit 0). That is experiment row 10 measured by production.
+   - 2026-12-10 09:05, first check after the deploy: mode 7 has not run yet. The owner changed the high
+     tariff times to `7:00-20:30` at 23:20 on 2026-12-09, so there is no low tariff window by day and
+     the note above about 9:00–13:15 no longer applies. The night ran on the stored path taken over at
+     the start (min SoC 100 %, the inverter `Idle`); the force charge woke it and charged 1:45–2:00 and
+     3:30–5:09 up to 100 % with the owner `FORCE_CHARGE`, as before the change. At 7:00 the min SoC was
+     written to 20 % and held. No `ERROR` line from the inverter code. With these times an awake
+     inverter gets the floor stored in the first minute after 20:30 (dark for hours, 10.5 hours to the
+     high tariff), so mode 7 runs only after a force charge that wakes a sleeping inverter later than
+     3:00, and the stored writes stay at two a day.
    - ⏳ Experiment rows 10–12 with new methods in `SolaxVppExperimentTest`, run by the owner. Row 10
      shares a PV day with step 7 of the experiment. Row 11 decides between mode 7 all day and the
      hybrid (mode 7 by day, 0x0061 at night).
