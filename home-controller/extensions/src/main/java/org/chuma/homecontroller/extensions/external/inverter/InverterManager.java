@@ -68,13 +68,15 @@ public class InverterManager {
 
     /**
      * @param chargePowerW battery charge power of the force charge; 0 disables it
+     * @param chargeRateW charge power the force charge plans with, as the SoC rises (below chargePowerW by the
+     * losses)
      * @param reserveFallbackHours the high tariff reserve leaves VPP mode 7 for the stored min SoC at night
      * only when the next high tariff starts in more than this many hours
      * @param stateMap keeps the one-shot state of the force charge
      */
     public InverterManager(SolaxInverterModbusClient client, Options options, ElectricitySpotPriceMonitor priceMonitor,
                            int hardMaxExportPower, int batteryCapacityWh, int dischargePowerW, int chargePowerW,
-                           int reserveFallbackHours, StateMap stateMap, Clock clock) {
+                           int chargeRateW, int reserveFallbackHours, StateMap stateMap, Clock clock) {
         this.client = client;
         this.priceMonitor = priceMonitor;
         this.hardMaxExportPower = hardMaxExportPower;
@@ -82,7 +84,7 @@ public class InverterManager {
         this.batteryCapacityWh = batteryCapacityWh;
         this.dischargePowerW = dischargePowerW;
         this.forceCharge = new ForceCharge(vppBattery, stateMap, clock, this::getPrices, highTariffScheduler,
-                this::getForceChargeTargetSoc, batteryCapacityWh, chargePowerW, isExportAllowed());
+                this::getForceChargeTargetSoc, batteryCapacityWh, chargePowerW, chargeRateW, isExportAllowed());
         this.reserve = new HighTariffReserve(vppBattery, clock, highTariffScheduler, this::getMinimalSoc,
                 this::getForceChargeTargetSoc, this::storeMinBatterySoc, isExportAllowed(), reserveFallbackHours);
 

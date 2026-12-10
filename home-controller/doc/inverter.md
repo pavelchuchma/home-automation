@@ -227,8 +227,9 @@ battery supplies the house down to it in SelfUse as always.
   end of the prices published without a gap from now, whichever comes first. Without high tariff ranges,
   or without a price for the current slot, the switch cannot be turned on (400 with the reason). At the
   deadline the switch turns itself off.
-- **Slots.** `ForceChargePlanner.plan`: N = ⌈(target − SoC) × capacity / (P × ¼ h)⌉ with P = 4.8 kW, i.e.
-  about 12 % a slot; the N cheapest whole slots that end by the deadline and do not overlap a high tariff
+- **Slots.** `ForceChargePlanner.plan`: N = ⌈(target − SoC) × capacity / (P × ¼ h)⌉ with P the charge rate
+  (`chargeRateW`, 4 kW at home, i.e. about 10 % a slot: what the SoC gained per slot in the first nights,
+  while the command asks for 4.8 kW; the rest is the losses); the N cheapest whole slots that end by the deadline and do not overlap a high tariff
   range (`IntervalScheduler.overlaps`; `22:01` excludes the 22:00 slot) charge, ties go to the later slot.
   Negative prices are candidates like any other. Switched on inside the high tariff it charges after it
   ends.
@@ -255,7 +256,8 @@ battery supplies the house down to it in SelfUse as always.
   negative price turn-off does not turn the inverter off. The export priority timer is skipped while the
   owner holds the battery, as for every owner.
 - **Availability.** `ForceCharge.getUnavailable`: the battery capacity and charge power must be configured
-  (`PiConfigurator`: 10 000 Wh, 4800 W; `PiPeConfigurator` passes zeros), the firmware must have VPP and
+  (`PiConfigurator`: 10 000 Wh, charge power 4800 W, charge rate 4000 W; `PiPeConfigurator`
+  passes zeros), the firmware must have VPP and
   `VPPExitIdleEn` must be 1. Otherwise the group is not in the dialog (it stays while the switch is on, so it
   can be turned off).
 

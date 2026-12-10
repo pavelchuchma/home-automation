@@ -10,6 +10,9 @@ created: 2026-11-08
 
 # Force charge the battery from the grid up to the high tariff reserve in the cheapest slots
 
+**Status (2026-12-10, later):** the plan counts with a charge rate of 4000 W now (`chargeRateW`), the
+command still asks for 4800 W; see the open point "Mode 8 at 4.8 kW".
+
 **Status (2026-12-10):** the second night ran as designed too, see "Second night (2026-12-09/10)": it
 survived a deploy (restart) while switched on, charged the seven cheapest slots plus a part of an eighth
 and stopped at 100 % at 5:09. The SoC jump from 77 % to 95 % within 15 minutes repeated, so it is how the
@@ -375,6 +378,10 @@ Stopped at 5:09 ("SoC 100 % reached the target 100 %"), switched off at 7:00. Tw
     to be read from `battery_w` in the metrics. If it stays below 4.8 kW, `chargePowerW` in
     `PiConfigurator` could be lowered to what is measured, so the first plan is right and not only the
     re-plan.
+  - 2026-12-10: done in a way that keeps the command: a new `chargeRateW` (4000 W in `PiConfigurator`) is
+    what the plan and the running slot count with; `chargePowerW` (4800 W) stays the power of the mode 8
+    command. Lowering `chargePowerW` alone would have asked the inverter for 4 kW and made the charge
+    slower again. New test `ForceChargeTest.testPlansWithTheChargeRateAndCommandsThePower`.
 - **Charge taper near 100 %:** not measured. The re-plan from the real SoC adds a slot when a slot
   charges less than 12 %.
   - 2026-12-09: no taper in the SoC; it rose faster above 77 % (see "First night"). The re-plan added one

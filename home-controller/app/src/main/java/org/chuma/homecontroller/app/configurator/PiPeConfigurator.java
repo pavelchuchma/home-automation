@@ -119,7 +119,7 @@ public class PiPeConfigurator extends AbstractConfigurator {
             inverterMonitor.start();
 
             inverterManager = new InverterManager(inverterModbusClient, OptionsSingleton.getInstance(), priceMonitor, 0, 0, 0, 0,
-                    0, stateMap, Clock.systemDefaultZone());
+                    0, 0, stateMap, Clock.systemDefaultZone());
         } catch (Exception e) {
             log.error("Failed to init solax inverter client", e);
         }

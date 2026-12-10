@@ -96,6 +96,7 @@ public class ForceChargeTest {
     private Mode mode;
     private boolean exitIdle;
     private int capacityWh;
+    private int chargeRateW;
     private boolean exportAllowed;
 
     @Before
@@ -109,6 +110,7 @@ public class ForceChargeTest {
         mode = Mode.Idle;
         exitIdle = true;
         capacityWh = 10_000;
+        chargeRateW = 4800;
         exportAllowed = true;
         at("2026-12-08T20:10");
     }
@@ -131,7 +133,7 @@ public class ForceChargeTest {
     }
 
     private ForceCharge forceCharge() {
-        return new ForceCharge(vpp, stateMap, clock, () -> prices, highTariff, () -> 100, capacityWh, 4800, exportAllowed);
+        return new ForceCharge(vpp, stateMap, clock, () -> prices, highTariff, () -> 100, capacityWh, 4800, chargeRateW, exportAllowed);
     }
 
     private InverterState state() {
@@ -372,6 +374,18 @@ public class ForceChargeTest {
         // 10 of its 15 minutes are left
         Assert.assertEquals(0.8, first.kwh(), 1e-9);
         Assert.assertEquals(100, status.plan().finalSoc(), 1e-9);
+    }
+
+    @Test
+    public void testPlansWithTheChargeRateAndCommandsThePower() {
+        chargeRateW = 4000;
+        ForceCharge fc = forceCharge();
+        fc.turnOn(state());
+
+        // 35 -> 100 %: 6.5 kWh at 1.0 kWh a slot -> 7 slots instead of 6
+        Assert.assertEquals(7, fc.getStatus(state()).plan().slots().size());
+        runUntil(fc, "2026-12-09T03:00");
+        Assert.assertEquals("pvBattery 30000 -4800 180", client.commands.get(0));
     }
 
     @Test

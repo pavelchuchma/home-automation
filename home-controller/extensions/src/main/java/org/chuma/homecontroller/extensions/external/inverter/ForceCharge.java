@@ -73,6 +73,7 @@ public class ForceCharge {
     private final IntSupplier targetSoc;
     private final int capacityWh;
     private final int chargePowerW;
+    private final int chargeRateW;
     private final boolean exportAllowed;
     /**
      * End of the slot decided to charge, in memory only: after a restart the slot in progress is not charged
@@ -83,10 +84,12 @@ public class ForceCharge {
     /**
      * @param prices supplies the known 15-minute prices, null when they are not available
      * @param targetSoc the minimal SoC plus the high tariff reserve
+     * @param chargePowerW battery power the charge command asks for
+     * @param chargeRateW charge power the plan counts with, as the SoC rises; below chargePowerW by the losses
      */
     ForceCharge(VppBatteryControl vpp, StateMap stateMap, Clock clock, Supplier<IntervalPrice[]> prices,
                 IntervalScheduler highTariff, IntSupplier targetSoc, int capacityWh, int chargePowerW,
-                boolean exportAllowed) {
+                int chargeRateW, boolean exportAllowed) {
         this.vpp = vpp;
         this.stateMap = stateMap;
         this.clock = clock;
@@ -95,6 +98,7 @@ public class ForceCharge {
         this.targetSoc = targetSoc;
         this.capacityWh = capacityWh;
         this.chargePowerW = chargePowerW;
+        this.chargeRateW = chargeRateW;
         this.exportAllowed = exportAllowed;
     }
 
@@ -227,7 +231,7 @@ public class ForceCharge {
      * Why the feature cannot be used; null when it can.
      */
     String getUnavailable(InverterState state) {
-        if (capacityWh <= 0 || chargePowerW <= 0) {
+        if (capacityWh <= 0 || chargePowerW <= 0 || chargeRateW <= 0) {
             return "the battery capacity or the charge power is not configured";
         }
         if (!vpp.isVppSupported()) {
@@ -248,7 +252,7 @@ public class ForceCharge {
      */
     private Plan plan(LocalDateTime now, LocalDateTime deadline, int soc, int target, IntervalPrice[] p) {
         LocalDateTime firstStart = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(WAKE_LEAD_MINUTES);
-        double slotKwh = chargePowerW / 1000.0 * ForceChargePlanner.SLOT_MINUTES / 60;
+        double slotKwh = chargeRateW / 1000.0 * ForceChargePlanner.SLOT_MINUTES / 60;
         List<Slot> running = new ArrayList<>();
         double expectedSoc = soc;
         if (isCharging(now)) {
@@ -268,7 +272,7 @@ public class ForceCharge {
             return new Plan(List.of(), 0, 0, soc);
         }
         Plan rest = ForceChargePlanner.plan(p, firstStart, deadline, expectedSoc, target, highTariff::overlaps,
-                capacityWh, chargePowerW);
+                capacityWh, chargeRateW);
         if (running.isEmpty()) {
             return rest;
         }
