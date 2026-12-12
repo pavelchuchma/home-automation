@@ -2,8 +2,8 @@ package org.chuma.homecontroller.base.packet;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.Arrays;
 
 import org.junit.Assert;
@@ -56,24 +56,16 @@ public class PacketSerializerTest {
     }
 
     @Test
-    public void testReadPacketByParts() throws Exception {
+    public void testEndOfStreamInsidePacket() throws Exception {
         PacketSerializer packetSerializer = new PacketSerializer();
-        Packet p;
-        p = packetSerializer.readPacket(new ByteArrayInputStream(inputData, 0, 2));
-        Assert.assertNull(p);
-        p = packetSerializer.readPacket(new ByteArrayInputStream(inputData, 2, 3));
-        Assert.assertNull(p);
-        InputStream is = new ByteArrayInputStream(inputData, 5, 4);
-        p = packetSerializer.readPacket(is);
-        Assert.assertEquals(exp1, p); //first finished, 2 remains unread
 
-        p = packetSerializer.readPacket(is);
-        Assert.assertNull(p);
-        is = new ByteArrayInputStream(inputData, 9, 1);
-        p = packetSerializer.readPacket(is);
-        is = new ByteArrayInputStream(inputData, 10, 2);
-        p = packetSerializer.readPacket(is);
-        Assert.assertEquals(exp2, p); //first finished, 0 remains unread
+        // the stream ends after the first two bytes of #0
+        Assert.assertThrows(EOFException.class,
+                () -> packetSerializer.readPacket(new ByteArrayInputStream(inputData, 0, 2)));
+
+        // the unfinished packet is dropped and #1 is read from its beginning
+        Packet p = packetSerializer.readPacket(new ByteArrayInputStream(inputData, 7, 5));
+        Assert.assertEquals(exp2, p);
     }
 
     @Test

@@ -12,8 +12,8 @@ import org.slf4j.LoggerFactory;
 public abstract class AbstractSerialPortConnection {
     static Logger log = LoggerFactory.getLogger(AbstractSerialPortConnection.class.getName());
     protected SerialPort serialPort;
-    protected InputStream inputStream = null;
-    protected OutputStream outputStream = null;
+    protected volatile InputStream inputStream = null;
+    protected volatile OutputStream outputStream = null;
     protected final String portName;
     protected boolean running = false;
 

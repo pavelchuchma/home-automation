@@ -211,8 +211,9 @@ Deploy only when the owner asks for it: the script restarts the application that
    files are the Windows variants.
 3. Check the start on the Pi: the `java` process runs and `out/app.log`, which starts anew with
    every start of the application, holds no `ERROR` line of a kind that the log before the deploy
-   (`out/app-<date>-<n>.log.gz`) did not have. `Read failed` with a `SerialPortTimeoutException` is
-   common on `pi-petr` and comes from the serial line, not from the deploy.
+   (`out/app-<date>-<n>.log.gz`) did not have. `Read failed` is an I/O error of
+   the serial port to the bridge. A quiet line is no longer logged, and a damaged frame is the WARN
+   `Damaged packet dropped` (seen right after the port is opened).
 
 ## Coding conventions
 

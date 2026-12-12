@@ -39,7 +39,7 @@ public class PacketSerializer {
     private Packet readPacket(int b) throws IOException {
         if (b < 0) throw new IOException("Unexpected end of stream");
         if (b < 128) {
-            if (buff.size() < 3) throw new IOException("CRC FAILED - too short packet: " + buff.size());
+            if (buff.size() < 3) throw new PacketFormatException("CRC FAILED - too short packet: " + buff.size());
             // last byte, check crc, return data
             int eighthBits = buff.get(buff.size() - 1);
             int crc = (buff.size() - 1) + eighthBits;
@@ -56,13 +56,13 @@ public class PacketSerializer {
                 for (Integer i : buff) {
                     sb.append(i).append(", ");
                 }
-                throw new IOException(String.format("CRC FAILED: %d != %d (%d)-[%s]", crc & 127, b, buff.size(), sb));
+                throw new PacketFormatException(String.format("CRC FAILED: %d != %d (%d)-[%s]", crc & 127, b, buff.size(), sb));
             }
             Packet result = new Packet(buff.get(0), buff.get(1), packetData);
             reset();
             return result;
         } else {
-            if (buff.size() > 7) throw new IOException("CRC FAILED - too long packet");
+            if (buff.size() > 7) throw new PacketFormatException("CRC FAILED - too long packet");
             buff.add(b & 127);
         }
         return null;
@@ -70,6 +70,8 @@ public class PacketSerializer {
 
     /**
      * Deserialize single packet from input stream.
+     *
+     * @throws PacketFormatException if the received bytes are not a valid packet; reading can continue
      */
     public Packet readPacket(InputStream inputStream) throws IOException {
         try {
