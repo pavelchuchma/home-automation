@@ -1,8 +1,6 @@
 package org.chuma.homecontroller.controller.nodeinfo;
 
-import java.util.Calendar;
 import java.util.Date;
-import java.util.GregorianCalendar;
 
 import org.chuma.homecontroller.base.node.Node;
 import org.chuma.homecontroller.base.packet.Packet;
@@ -13,8 +11,6 @@ import org.chuma.homecontroller.controller.nodeinfo.impl.MessageBuffer;
  * boot time, last ping time and message log (list of log messages).
  */
 public class NodeInfo {
-    private static final Date resetSupportedSince = new GregorianCalendar(2014, Calendar.AUGUST, 1).getTime();
-
     private Node node;
     private Date buildTime;
     private Date bootTime;
@@ -80,12 +76,5 @@ public class NodeInfo {
      */
     public LogMessage[] getMessageLog(int maxAgeMs) {
         return messageLog.getMessageLog(maxAgeMs);
-    }
-
-    /**
-     * Check if node can be reset.
-     */
-    public boolean isResetSupported() {
-        return buildTime != null && buildTime.after(resetSupportedSince);
     }
 }

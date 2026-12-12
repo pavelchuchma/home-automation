@@ -59,9 +59,7 @@ public class NodeInfoDetailPage extends AbstractPage {
         Node node = nodeInfo.getNode();
         builder.append("<div class=title>#").append(node.getNodeId()).append(" ").append(node.getName()).append("</div><br/>");
 
-        if (nodeInfo.isResetSupported()) {
-            appendButton(builder, "btnReset", "Reset", "resetNode('" + id + "')", false);
-        }
+        appendButton(builder, "btnReset", "Reset", "resetNode('" + id + "')", false);
         appendButton(builder, "btnTestCycle", "Test Cycle", "testNode('" + id + "', '" + NodeTestRunner.Mode.cycle + "')", true);
         appendButton(builder, "btnTestOn", "Test All On", "testNode('" + id + "', '" + NodeTestRunner.Mode.fullOn + "')", true);
         appendButton(builder, "btnTestOff", "Test All Off", "testNode('" + id + "', '" + NodeTestRunner.Mode.fullOff + "')", true);
