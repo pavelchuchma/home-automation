@@ -646,6 +646,104 @@ camera within 30 s without a reload.
 2026-12-06: not set on the Pi yet; it comes with the deploy of the door camera
 view (todo 008, step 6 of the camera plan).
 
+## 17. NFS server
+
+`External4T` is exported over NFS next to Samba (section 6), as a faster way for
+the Mac to work with many small files. Samba stays: the two run side by side on
+the same directory.
+
+```bash
+sudo apt install nfs-kernel-server     # nfs-common and rpcbind are already there
+sudo cp /etc/exports /etc/exports.bak-$(date +%Y%m%d-%H%M%S)
+echo '/mnt/External4T <lan-subnet>(rw,async,insecure,no_subtree_check,all_squash,anonuid=1000,anongid=1000)' | sudo tee -a /etc/exports
+sudo exportfs -ra
+sudo exportfs -v                       # the export with the options above
+```
+
+`<lan-subnet>` is the home LAN in CIDR form (`192.168.x.0/22`). The options:
+
+- `all_squash,anonuid=1000,anongid=1000` — every client acts as `pi`, like
+  `force user = pi` in Samba. The Mac user has uid 502, so without this the files
+  would belong to a user that does not exist on the Pi. Access is controlled
+  only by the client address; there is no password.
+- `insecure` — the macOS client connects from a port above 1024 unless mounted
+  with `resvport`, and a Finder mount (`nfs://…`) does not use it.
+- `async` — the server confirms a write before it is on the disk, as Samba does
+  by default. The dirty page limits of section 9 apply to NFS writes too.
+
+NFSv3 is enough: the macOS client speaks NFSv4.0 and 4.1 (`man mount_nfs`),
+but not 4.2, and those give it nothing here. The kernel server runs 8 `nfsd`
+threads (the default in `/etc/nfs.conf`); they cost almost no memory.
+
+Mount on the Mac (no `sudo` needed for a directory the user owns):
+
+```bash
+mkdir -p ~/mnt/External4T
+mount -t nfs -o ro,vers=3,tcp,nfc,rwsize=1048576,locallocks,intr pi.local:/mnt/External4T ~/mnt/External4T
+```
+
+- `ro` — the Mac only browses and reads over NFS, so no `._*` files appear
+  (see the caveat below); writes go over Samba or `rsync`.
+- `nfc` — the Mac sends file names in NFC, the form Samba and the Linux tools
+  use. Without it names with diacritics are written decomposed (NFD) and look
+  the same but do not match.
+- `rwsize=1048576` — the default 32 KB block reads a large file at about half
+  the speed (measured below).
+- `locallocks` — file locks stay on the Mac; `rpc.statd`/NLM are not needed.
+
+Caveat — AppleDouble files: NFSv3 has no extended attributes, so whenever the
+Mac sets one on a file over NFS it stores it in a second file `._<name>` next
+to it. That happens when a file is written by a process under a third-party
+app (IntelliJ, Claude Code and every shell or tool started from them get
+`com.apple.provenance` on every file they create; Finder and screenshots do
+not), when a file that already carries attributes is copied (quarantine of
+downloads, Finder tags, `FinderInfo`, screenshot metadata, resource forks),
+and when an attribute is set later (a Finder tag or comment). Reading and
+browsing create none. The Mac renames and deletes `._<name>` together with
+the file; a rename or delete done on the Pi leaves it orphaned. Such a write
+costs twice the round trips, and the `._*` files stay on the disk where
+`photoFrame.py`, MPD and the backups see them. Samba stores the same
+attribute in an ext4 xattr (`streams_xattr`), so no `._*` files come from
+there. There is no way around it from either side: `mount_nfs` has no option
+for it on NFSv3; its `namedattr` (NFSv4 named attributes) needs `OPENATTR`,
+which the Linux server does not implement; and the Linux server's own xattr
+support (RFC 8276) is NFSv4.2 only, which macOS does not speak. Use NFS for
+browsing and reading; write many files with
+`rsync -a <src>/ pi@pi.local:/mnt/External4T/<dst>/` over ssh. Stray `._*`
+files are listed with `find /mnt/External4T -name '._*'` on the Pi.
+
+Measured on 2026-12-12 from the Mac over Wi-Fi (round trip to the Pi ~3 ms),
+the same share mounted over SMB 3.1.1 and NFSv3 with the options above; 1000
+files of 1–64 KB in 20 directories (32 MB) and one 256 MB file, median of 3
+rounds. The server page cache was warm for reads, so the disk is left out.
+
+| Test | SMB | NFS | |
+|------|-----|-----|---|
+| `stat` of every file (cold client cache) | 7.1 s | 0.2 s | NFS 35× faster: `READDIRPLUS` brings the attributes with the listing |
+| read every small file | 24.5 s | 9.6 s | NFS 2.6× faster |
+| write the small files | 53.7 s | 54.7 s | the same; NFS writes a `._*` file for each |
+| delete them | 28.6 s | 37.2 s | NFS slower; it deletes the `._*` files too |
+| read the large file | 77 MB/s | 61 MB/s | |
+| write the large file (with `fsync`) | 69 MB/s | 36 MB/s | the same with client `async` or `wsize=131072` |
+| small files, `rsync -a` over ssh | — | — | 5.3 s, 10× faster than either mount |
+| small files, `tar \| ssh` | — | — | 3.3 s |
+
+A small-file write costs about 54 ms on either protocol, ~18 round trips. For
+the large file the 32 KB default block read at 36 MB/s, 64 KB at 50 MB/s,
+128 KB at 64 MB/s and 1 MB at 68 MB/s.
+
+Kernel panic on the Mac (macOS 26.7.3), 2026-12-12 15:05: `Kernel data abort`
+(null pointer) in `kernel_task`, with `com.apple.filesystems.nfs` the only
+kext in the backtrace. No NFS share was mounted at that moment. In the
+hour before, the share had been mounted and unmounted about ten times for
+the measurements, once with `umount` failing on `Resource busy` and the next
+`mount` failing on `Operation not permitted`. The likely cause is the Mac's
+NFS client tripping over a mount left half torn down. The cause is not
+proven, but it counts against using NFS on the Mac.
+
+Not yet verified: that the export comes up after a reboot. `/mnt/External4T`
+is an automount (section 5), and `exportfs` at boot should trigger it.
+
 ## Change log
 
 | Date | Change | Reason |
@@ -657,6 +755,7 @@ view (todo 008, step 6 of the camera plan).
 | 2026-11-25 | §5: recovery of a drive that dropped out; `External1T` (dead since 2026-11-03, `fsck -n` clean) and `External4T` (unplugged by hand) remounted that way | `backup_external.sh` had failed every night since 2026-11-04 with `Input/output error` |
 | 2026-11-26 | §16: `tablet.api.url`, `tablet.api.key`, `tablet.page.url` in `cfg/app.properties` | Photo frame (todo 008), step 7: screen control of the wall tablet |
 | 2026-12-06 | §16: `doorCamera.streamUrl` in `cfg/app.properties` described; not set on the Pi yet | Door camera view on the wall tablet (todo 008, camera plan); the option is set with its deploy |
+| 2026-12-12 | §17: `nfs-kernel-server` installed, `/mnt/External4T` exported to the LAN over NFSv3 | Samba is slow for the Mac on many small files; measured against NFS |
 
 ## Open hardware issue
 
