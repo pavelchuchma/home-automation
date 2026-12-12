@@ -22,7 +22,11 @@ owner on the way: the settle delay of item 4 is dropped, the fast bridge is hard
 application and the bridge (B5) is not wanted. Still nothing implemented.
 
 **Status 2026-12-12, evening:** the application steps A1–A4 are implemented and their unit tests
-pass (commits `fe05081`, `8938253`, `6d8c596`); not deployed yet. Every installation stays on `LEGACY`. The firmware steps
+pass (commits `fe05081`, `8938253`, `6d8c596`); not deployed yet.
+
+**Status 2026-12-12, night:** the firmware steps B1–B4 are written in `pic/node` and the source
+builds with XC8 3.00 (commit `da5d2c0`). Nothing was flashed and nothing was tested on hardware: the
+bench tests of "Verification and rollout" decide whether the firmware is right. Every installation stays on `LEGACY`. The firmware steps
 B1–B4, the bench tests and the rollout are open. See the status lines in "Implementation plan".
 
 ## Summary
@@ -294,6 +298,9 @@ caveats, lifecycle).
 **Status 2026-12-12, evening:** A1–A4 implemented: A1 and A2 in `fe05081`, A3 in `8938253`, A4 in
 `6d8c596`. Not deployed. B1–B4 and the rollout are open.
 
+**Status 2026-12-12, night:** B1–B4 written and compiled (XC8 3.00, 5967 bytes of program, 5653
+before) in `da5d2c0`, not flashed, not tested on the bench.
+
 Order: the application first (steps A1–A4, deployable to all three deployments at any time, the
 bridge switch on `LEGACY` everywhere), then the firmware on the bench (B1–B4), then the flash of the
 bridge at home together with the deploy that switches `PiConfigurator` to `FAST`.
@@ -352,11 +359,19 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
 
 ### Firmware (bridge at home, one flash)
 
-- ⬜ **B1: `uart_readPacket`** (`pic/node/uart.c:89`). Accept a terminator only at index 3 to 8; keep
+- ⏳ **B1: `uart_readPacket`** (`pic/node/uart.c:89`).
+  - 2026-12-12: written. The expectations of `testUart01` in `UnitTest1.c` still hold by reading;
+    the test was not run. Accept a terminator only at index 3 to 8; keep
   the eighth-bits byte in a local variable and write nothing past `bytes[6]`; decrement `packetCount`
   whenever a terminator is consumed; count everything else as a receive error. A cheap correction,
   not the cause of the hang. Only the bridge runs this code.
-- ⬜ **B2 (item 2): timeout in `can_sendPacket`** (`pic/node/uart.c:226`).
+- ⏳ **B2 (item 2): timeout in `can_sendPacket`** (`pic/node/uart.c:226`).
+  - 2026-12-12: written. A pass of the wait loop takes 15 instruction cycles in the listing, so
+    1700 passes per MHz give about 100 ms. After the abort the code waits up to about 5 ms for
+    `TXREQ` to clear and starts the CAN module again when it does not. The prescaler is kept in
+    `canBaudRatePrescaler` by `setupCanBus`, not read from `BRGCON1`. How the ECAN module behaves
+    after the abort and in the restart is not verified; the bench test with the bus disconnected
+    decides.
   - Bound the `TXREQ` wait to about 100 ms with a loop counter scaled by `getCpuFrequency()`.
   - On a timeout abort the stuck frame (clear `TXREQ`), increment `canSendTimeoutCount` and send the
     new frame. The counter is a RAM variable, readable with `ReadRam` at the address from the map
@@ -364,7 +379,11 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
   - After 3 timeouts in a row call `setupCanBus()` with the current prescaler. Not a reset of the
     PIC: on a dead bus the bridge would reset in a loop and lose its own state.
   - The wait in `switchCanBusToConfigMode` stays without a timeout; the watchdog covers it.
-- ⬜ **B3 (item 1): watchdog.**
+- ⏳ **B3 (item 1): watchdog.**
+  - 2026-12-12: written. `CONFIG2H` in the built hex is `0x26` (controlled by `SWDTEN`, 1:512).
+    The copy of `RCON` is `resetCause`; `CM` is set back too. Expected values in `OnReboot`: 60
+    power-on, 55 watchdog, 47 `ResetRequest`, 63 reset pin. The watchdog is not enabled in a debug
+    build and with `RUN_TESTS`. The reset cause in the application log is not done.
   - `WDTEN = ON` (controlled by software, so a debug build can leave it off), `WDTPS = 512` (about
     2 s), `SWDTEN = 1` as the first statement of `main`; remove `SWDTEN = 0` in `InitApp`
     (`pic/node/user.c:71`).
@@ -374,7 +393,10 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
     the `TO` bit goes back to 1 with the first `CLRWDT()` and a watchdog reset would not show. Then
     set the `POR`, `BOR` and `RI` bits, so the next reset shows its own cause.
   - Optional, application: decode the reset cause in the `Reboot received` log line.
-- ⬜ **B4 (item 8): fast bridge**, in the `nodeId == NODE_ROUTER` branches, with no build switch.
+- ⏳ **B4 (item 8): fast bridge**, in the `nodeId == NODE_ROUTER` branches, with no build switch.
+  - 2026-12-12: written. `BRIDGE_CPU_MHZ 16` in `system.h`; `setupCanBus(getCpuFrequency() - 1)`
+    for every node, which is 0 at 1 MHz as before. The LED counter stays a `char` and is set to 255
+    (a shorter blink than at 1 MHz) instead of getting a wider type.
   - `configureOscillator(16)`, `setupCanBus(15)`, `setupUart(0, 31)` (125000 Bd).
   - `heartBeatPeriod = 20 * getCpuFrequency()` in `InitApp` (`pic/node/user.c:85` sets a fixed 20,
     which would be 0.6 s at 16 MHz).
@@ -419,3 +441,6 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
    bridge, and the note about a replaced bridge on `petr` or `pioa`.
    - 2026-12-12: the baud rate per generation, the serial reader and the lifecycle after a failed
      initialization are written. The firmware parts wait for B1–B4.
+   - 2026-12-12, night: the firmware parts are written too (watchdog, send timeout, reset cause,
+     16 MHz bridge, debounce, replaced bridge), as a description of the source and with the note
+     that the bridges in the field run older builds.

@@ -8,7 +8,7 @@ project in `pic/node` (repo root); the boards are described in
 ## Topology
 
 ```
-home-controller (Pi)  --USB/serial 19200 Bd-->  node 1 (bridge)  --CAN 62.5 kb/s-->  nodes 2..n
+home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  nodes 2..n
 ```
 
 - Every node is the same [generic PIC board](../../pcb/pic-board/pic-board.md):
@@ -20,15 +20,18 @@ home-controller (Pi)  --USB/serial 19200 Bd-->  node 1 (bridge)  --CAN 62.5 kb/s
 - The serial port is `system.bridge.port` in `cfg/app.properties`. The baud
   rate follows the firmware generation of the bridge, which the configurator
   of the installation gives (`AbstractConfigurator.getBridgeFirmware()`):
-  `LEGACY` is 19200 Bd, `FAST` is 125000 Bd. Every installation is on `LEGACY`;
-  the fast bridge firmware is planned in
-  [`todo/013`](todo/013-bridge-hangs-after-power-outage.md). A wrong generation
-  leaves the bridge silent.
+  `LEGACY` is 19200 Bd (bridge at 1 MHz), `FAST` is 125000 Bd (bridge at
+  16 MHz). A wrong generation leaves the bridge silent.
+- The source in `pic/node` builds a `FAST` bridge. Every bridge in the field
+  still runs an older `LEGACY` build, so every installation is on `LEGACY`;
+  see [`todo/013`](todo/013-bridge-hangs-after-power-outage.md) for the flash
+  of the bridge at home. A bridge board replaced on another installation gets
+  the fast firmware, and its configurator is switched in the same step.
 
 ## Firmware (`pic/node`)
 
-- MPLAB X project (`nbproject/`), XC8 compiler, internal RC oscillator, 1 MHz
-  by default.
+- MPLAB X project (`nbproject/`), XC8 compiler, internal RC oscillator: 1 MHz
+  by default, 16 MHz on the bridge (`BRIDGE_CPU_MHZ` in `system.h`).
 - One source for all nodes. The node ID is compiled in: `#define NODE_ID` in
   `system.h`, so each node gets its own build. The `NodeId` enum lists only
   1..26, but nodes with higher IDs exist (see the configurators); the enum
@@ -41,8 +44,18 @@ home-controller (Pi)  --USB/serial 19200 Bd-->  node 1 (bridge)  --CAN 62.5 kb/s
   the UART, handles packets addressed to node 1 itself, forwards everything
   else UART -> CAN and CAN -> UART, sends its own messages straight to the UART
   and blinks the packet LED on RB1 (active low) on forwarded packets.
-- Start-up is staggered by `2000 * (nodeId - 1)` NOPs so the nodes do not boot
-  in the same instant.
+- Start-up is staggered by `2000 * (nodeId - 1)` loop passes so the nodes do
+  not boot in the same instant.
+- Watchdog of about 2 s, enabled in software at the start of `main` (not in a
+  debug build) and cleared once per pass of the main loop. A node whose main
+  loop stops resets itself and asks for initialization again.
+- `can_sendPacket` waits at most about 100 ms for the previous frame to be
+  sent. Then it drops that frame, counts it in `canSendTimeoutCount` (a RAM
+  variable, readable with `ReadRam` at the address from the map file) and
+  sends the new one. After 3 timeouts in a row it starts the CAN module again.
+- The watchdog, the send timeout and the 16 MHz bridge are in the source since
+  todo 013. A node keeps the build it was flashed with: its build time is on
+  the node info page.
 
 ## Protocol
 
@@ -69,15 +82,19 @@ its own ID. Message types are in `Constants.h` and mirrored in
 
 - Standard ID with `SIDH = nodeId`, `D0 = messageType`, `D1..D5 = data`,
   `DLC = length - 1`.
-- 62.5 kb/s at 1 MHz. `MSG_SetFrequencyRequest` changes the CPU clock and the
-  CAN prescaler together so the bus rate stays the same.
+- 62.5 kb/s, with the CAN prescaler `clock in MHz - 1`. `MSG_SetFrequencyRequest`
+  changes the CPU clock and the CAN prescaler together so the bus rate stays
+  the same.
 - Enhanced FIFO mode with 8 receive buffers and one accept-all filter: every
   node sees all traffic and filters by `nodeId` in software.
 
 ## Node lifecycle
 
 1. After reset a node sends `MSG_OnReboot` (heartbeat counter, `RCON`) every
-   10 s until it is initialized.
+   10 s until it is initialized. A build since todo 013 sends `RCON` as it was
+   at the start and so tells the cause of the reset: 60 power-on, 55 watchdog,
+   47 `MSG_ResetRequest`, 63 the reset pin. An older build sends the current
+   `RCON`, which stays 60 after a power-on.
 2. `Node.packetReceivedImpl` calls the `onReboot` listeners;
    `NodeListener.onReboot` runs `Node.initialize()`: heartbeat period 60 s,
    `SetPort` with value, event mask and TRIS for each used port, and
@@ -134,12 +151,17 @@ bus traffic and the debounce (counted in loop passes) gets longer.
   linker map. They move whenever the firmware is rebuilt, and some
   (`displaySegments`, `displayValue`) no longer exist, so treat
   `readMemory` / `dumpMemory` output with care.
-- `can_sendPacket` busy-waits on `TXREQ` with no timeout. If no node
-  acknowledges a frame (broken bus, all nodes unpowered) the bridge hangs and
-  stops serving the UART as well.
-- The bridge has a single UART send buffer and 19200 Bd (~4.7 ms per 9-byte
-  frame) is slower than the CAN bus. A burst of more than ~8 CAN frames can
-  overflow the CAN FIFO.
+- In a build older than todo 013 `can_sendPacket` busy-waits on `TXREQ` with
+  no timeout and there is no watchdog. If no node acknowledges a frame (broken
+  bus, all nodes unpowered) such a bridge hangs and stops serving the UART as
+  well, and only a power cycle helps.
+- The bridge has a single UART send buffer. On a `LEGACY` bridge 19200 Bd
+  (~4.7 ms per 9-byte frame) is slower than the CAN bus, and a burst of more
+  than ~8 CAN frames can overflow the CAN FIFO. On a `FAST` bridge a frame
+  takes 0.72 ms, less than on the CAN bus.
+- The debounce of inputs is counted in passes of the main loop, so it is about
+  16 times shorter on a 16 MHz bridge. Check it before attaching buttons or
+  PIRs to a `FAST` bridge.
 - The protocol and `Pin` know ports A..D, but the 28-pin PIC18F26K80 has no
   PORTD; `SetPortD` would write to an address that is not PORTD.
 - A misconfigured bridge cuts off the whole bus, and `MSG_ResetRequest` cannot
