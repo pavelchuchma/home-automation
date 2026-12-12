@@ -68,6 +68,41 @@ public class NodeInfoDetailPage extends AbstractPage {
         appendButton(builder, "btnEndTest", "End Test", "testNode('" + id + "', '" + NodeTestRunner.Mode.endTest + "')", true);
 
         appendNodeDebugInfo(builder, id);
+        appendMemoryValues(builder, node, requestParameters);
+    }
+
+    /**
+     * Parses the addresses of the request parameter 'memory': a comma separated list, decimal or 0x hex.
+     */
+    static int[] parseAddresses(String value) {
+        String[] items = value.split(",");
+        int[] addresses = new int[items.length];
+        for (int i = 0; i < items.length; i++) {
+            addresses[i] = Integer.decode(items[i].trim());
+            Validate.inclusiveBetween(0, 0xFFF, addresses[i], "address out of range: " + items[i]);
+        }
+        return addresses;
+    }
+
+    // RAM addresses of firmware variables differ per build, so they come with the request
+    private void appendMemoryValues(StringBuilder builder, Node node, Map<String, String[]> requestParameters) {
+        String[] values = requestParameters.get("memory");
+        if (values == null || values.length == 0 || values[0].trim().isEmpty()) {
+            return;
+        }
+        builder.append("<br/><table class='nodeInfoTable' id='memoryValues'><tr><th>Address<th>Value");
+        for (int address : parseAddresses(values[0])) {
+            String value;
+            try {
+                int v = node.readMemory(address);
+                value = (v < 0) ? "no response" : String.valueOf(v);
+            } catch (IOException e) {
+                log.error("Failed to read node memory", e);
+                value = "failed";
+            }
+            builder.append(String.format("<tr><td>0x%03X<td>%s", address, value));
+        }
+        builder.append("</table>");
     }
 
     private void appendButton(StringBuilder builder, String id, String title, String onClick, boolean hidden) {
