@@ -30,7 +30,9 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
 ## Firmware (`pic/node`)
 
 - MPLAB X project (`nbproject/`), XC8 compiler, internal RC oscillator: 1 MHz
-  by default, 16 MHz on the bridge (`BRIDGE_CPU_MHZ` in `system.h`).
+  by default, 16 MHz on the bridge (`BRIDGE_CPU_MHZ` in `system.h`). The
+  application switches a node to 2, 4, 8, 16 or 64 MHz (16 MHz with the PLL)
+  with `MSG_SetFrequencyRequest`, when a device on it asks for that.
 - One source for all nodes. The node ID is compiled in: `#define NODE_ID` in
   `system.h`, so each node gets its own build. The `NodeId` enum lists only
   1..26, but nodes with higher IDs exist (see the configurators); the enum
@@ -39,12 +41,22 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
   CAN FIFO; process it if `nodeId` matches; send the heartbeat / reboot
   message when the timer fires; run the software PWM; check inputs every 4th
   iteration. The NOPs keep both branches the same length for the software PWM.
+- Software PWM (`MSG_SetManualPwmValueRequest`, LDD boards and dimmed switch
+  indicators): 48 steps. The main loop steps it, so its frequency follows the
+  length of the loop: about 500 Hz at 16 MHz with pins on all three ports. At
+  64 MHz Timer2 steps it in the interrupt routine instead: 1004 Hz, fixed, at
+  the cost of about 28 % of the CPU time. The 64 MHz clock and the Timer2 step
+  are in the source since todo 014 and run on the three LDD nodes at home; a
+  build older than that falls back to 1 MHz when asked for 64 MHz and leaves
+  the bus. `LddBoardDevice` asks for 64 MHz.
 - Bridge behaviour is just `if (nodeId == NODE_ROUTER)` branches: it sets up
   the UART, handles packets addressed to node 1 itself, forwards everything
   else UART -> CAN and CAN -> UART, sends its own messages straight to the UART
   and blinks the packet LED on RB1 (active low) on forwarded packets.
-- Start-up is staggered by `2000 * (nodeId - 1)` loop passes so the nodes do
-  not boot in the same instant.
+- Start-up is staggered by about 136 ms per node ID (node 29 waits 3.8 s) so
+  the nodes do not boot in the same instant. In a build older than todo 014
+  the delay was `2000 * (nodeId - 1)` loop passes in a 16-bit `int`, which
+  overflows from node 18 up: those nodes start with no delay at all.
 - Watchdog of about 2 s, enabled in software at the start of `main` (not in a
   debug build) and cleared once per pass of the main loop. A node whose main
   loop stops resets itself and asks for initialization again.

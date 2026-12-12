@@ -1,0 +1,281 @@
+---
+id: 014
+title: Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
+type: enhancement
+status: in-progress
+priority: low
+component: firmware
+created: 2026-12-12
+---
+
+# Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
+
+**Status 2026-12-12:** open, analysis only. The frequencies below are counted from compiler listings,
+nothing was measured on a node. Two variants were compiled in a scratch copy of `pic/node` to count
+their cycles; no source in the repository has changed and nothing was flashed.
+
+**Status 2026-12-13:** variant A is written, in the firmware and in the application, and is not
+committed. The firmware builds with XC8 3.00 (a scratch copy with `NODE_ID` 29 and the flags of the
+production configuration); the application compiles and `LddBoardDeviceTest` passes. Nothing is
+flashed, nothing is deployed and nothing is tested on hardware. The owner has a spare chip: it is
+flashed as node 29 (`LDD-ActorC`) and tried first, so the application asks only that node for 64 MHz.
+Open: the trial on node 29 (step 9), then the other two LDD nodes and the removal of the exception
+in `PiConfigurator` (step 8).
+
+**Status 2026-12-13, 00:25:** node 29 runs at 64 MHz. The owner flashed the spare chip (build time
+2026-12-13 00:14, with the start-up delay fix) and put it in at about 00:17; with the application of
+that time it ran at 16 MHz without a problem. The application was deployed at home at 00:20 from the
+working tree (nothing is committed) and node 29 was reset through the application at 00:23; it
+initialized at 64 MHz. Seen so far: the response to `MSG_SetFrequencyRequest`, the heartbeat period
+and no error in the log (details in step 9). Not checked yet: the lights at the lowest steps and
+while dimming, the PWM frequency on a pin, the registers and the CAN error counters of the node.
+Nodes 19 and 24 keep the old firmware and 16 MHz.
+
+**Status 2026-12-13, 00:47:** all three LDD nodes run the new firmware at 64 MHz. The owner flashed
+nodes 19 and 24 (build times 00:37 and 00:40; node 29 was flashed again with a build of 00:32). The
+application without the exception for node 29 was deployed at 00:45 from the working tree and nodes
+19 and 24 were reset through it; both initialized at 64 MHz. Nothing is committed. Open: the look
+of the lights and the PWM frequency on a pin (the owner), the CAN error counters after some time,
+and the commit.
+
+**Status 2026-12-13, 00:55:** committed, not pushed: `b30ff1e` (firmware and application) and
+`19aae51` (the start-up delay). `system.h` is back at `NODE_ID NODE_ROUTER`; the builds for nodes 19,
+24 and 29 differed only in that line. Open: the look of the lights and the PWM frequency on a pin
+(the owner), and the CAN error counters after some time.
+
+## Summary
+
+The LDD boards (Mean Well LDD-H drivers, `LddBoardDevice`) are dimmed by the software PWM of the node
+firmware (`doManualPwm()` in `pic/node/user.c`). On the three LDD nodes at home (19, 24, 29 in
+`PiConfigurator`) the PWM runs at about 514 Hz with 48 duty steps. Wanted: about 1 kHz, the upper end
+of the dimming range of the LDD-H, with the 48 steps kept.
+
+## Current behavior
+
+- `LddBoardDevice` asks for `CpuFrequency.sixteenMHz`; `Node` sets it with `MSG_SetFrequencyRequest`
+  during initialization. The clock is the internal oscillator without PLL, so one instruction cycle
+  is 0.25 µs.
+- `doManualPwm()` is called once per pass of the main loop (`main.c:255`) and moves one position in a
+  table of 48 entries per port (`PWM_RESOLUTION` in `system.h`, `MAX_PWM_VALUE` in `Packet.java`).
+  No timer is involved: the PWM frequency is the length of the main loop times 48.
+- Length of an idle pass, counted from `dist/PIC18F26K80/production/node.production.lst` (XC8 3.00,
+  `-O0`, source of commit `da5d2c0`), for a node that is not the bridge:
+
+  | Part | Cycles |
+  | --- | --- |
+  | main loop without `doManualPwm()` (watchdog, empty UART queue, empty CAN FIFO, no ping, loop counter, balanced tail) | 65 |
+  | `doManualPwm()`, port A active | 27 |
+  | `doManualPwm()`, port B or C active | 29 each |
+  | `doManualPwm()`, a port that is not active | 6 |
+  | `doManualPwm()`, the rest (bank select, position, return) | 12 |
+
+- Each LDD node has LDD boards on connectors 1 to 3, which use pins of ports A, B and C, so all three
+  ports are active: 65 + 97 = 162 cycles per step, 40.5 µs, 48 steps = 1.94 ms, about 514 Hz.
+  With one active port it would be about 706 to 718 Hz, with two about 591 to 599 Hz.
+- The period is not fixed. Every received packet (a `MSG_SetManualPwmValueRequest` and its response
+  above all) and every heartbeat makes one step longer by hundreds of cycles, so the period wobbles
+  while a light is being dimmed.
+- The LDD nodes keep the build they were flashed with, which is older than `da5d2c0`. That build was
+  not looked up; the difference is expected to be a few cycles per step (no `CLRWDT`, for example).
+- The same software PWM dims the indicators of wall switches (`WallSwitch` with an indicator intensity
+  other than 1, also at 16 MHz). Those nodes are out of scope and are not flashed again.
+
+## Options
+
+For 1 kHz with 48 steps a step may take at most 83 instruction cycles at 16 MHz.
+
+| Variant | Cycles per step | PWM | How the number was obtained |
+| --- | --- | --- | --- |
+| today (`-O0`, 16 MHz) | 162 | 514 Hz | counted from the listing |
+| `-O2` only | 136 | 613 Hz | compiled, counted |
+| `-O2` and one write to `LATx` per port (below) | 108 | 772 Hz | compiled, counted |
+| the same with `doManualPwm()` in assembler and a few cycles saved in the loop | about 75 to 80 | about 1.0 to 1.1 kHz | estimate, not compiled |
+| PLL, 64 MHz, code as today | 162 | about 2.06 kHz | calculated |
+| PLL, 64 MHz, step driven by Timer2 | – | 1004 Hz, fixed | design |
+
+The compiled variant of the third row (XC8 3.00 in free mode accepts `-O2`):
+
+```c
+#define SET_PORT_MANUAL_PWM(lat, index) \
+    if (manualPwmPortData[index].mask) { \
+        lat = (unsigned char) ((lat & ~manualPwmPortData[index].mask) | manualPwmPortData[index].data[position]); \
+    }
+```
+
+### A. PLL to 64 MHz and a Timer2 step (recommended)
+
+The PIC18F26K80 has a 4x PLL that works with the internal oscillator; it is switched on by `PLLEN`
+(`OSCTUNE<6>`), `PLLCFG` in the configuration bits stays off. 16 MHz becomes 64 MHz, four times the
+clock of today. The loop alone would then give about 2 kHz, which is above the 100 Hz to 1 kHz the
+LDD-H is specified for, so the step is taken from Timer2 instead of the loop length.
+
+- Fixed frequency, independent of what the main loop does: the wobble during packets goes away and
+  later changes of the loop do not move the PWM.
+- The interrupt runs 48 000 times a second and is expected to take a quarter to a third of the CPU
+  time. The LDD nodes have no inputs, so nothing else needs that time.
+
+### B. Shorter loop at 16 MHz
+
+`-O2`, `doManualPwm()` written by hand in assembler and the balancing NOPs tuned again.
+
+- No change of the clock, of the CAN timing or of the Java side.
+- It reaches 1 kHz only just, the frequency still depends on the loop length (any later change of the
+  loop moves it) and the wobble during packets stays.
+- `-O2` changes timing elsewhere: the wait loops of `can_sendPacket` and the input debounce are
+  counted in passes, so they have to be measured again. The two branches at the end of the main loop
+  are no longer balanced with `-O2` (13 and 10 cycles; 8 NOPs become 5).
+
+## Proposed fix
+
+Variant A, decided by the owner on 2026-12-13.
+
+Markers: ✅ done · ⏳ in progress · ⬜ open · ❌ decided otherwise.
+
+Firmware (`pic/node`):
+
+1. ✅ `configureOscillator()`: a 64 MHz branch (16 MHz and `PLLEN`, wait for the PLL), and
+   `getCpuFrequency()` has to return 64 when the PLL is on.
+   - 2026-12-13: written. `OSCCON = 0x70` selects 16 MHz as the primary oscillator (`SCS = 00`,
+     not `1x` as the other branches), then `PLLEN` is set; a fixed wait of 8000 loop passes follows
+     (the family has no PLL ready bit). `PLLEN` is cleared before the clock changes to any other
+     frequency. That the PLL needs `SCS = 00` comes from extracts of the data sheet, see
+     "Open questions".
+   - 2026-12-13, later: checked against the data sheet (DS30009977G), which the owner supplied, and
+     the order changed to the one of its figure 4-4: 16 MHz, then `PLLEN`, then `SCS = 00`, so the
+     node runs from the internal oscillator until the PLL has locked and the clock switches by
+     itself. The fixed wait stays (5.5 ms at 64 MHz, 22 ms at 16 MHz; the lock time is 2 ms at
+     most). A request for 64 MHz on a node already at 64 MHz leaves the oscillator alone. On the
+     way to another frequency `PLLEN` is now cleared after the clock has left the PLL.
+2. ✅ `can_waitForTransmitBuffer()`: `loopsPerMHz * getCpuFrequency()` is an `unsigned short` and
+   overflows at 64 MHz (1700 × 64). Make it wide enough or count differently.
+   - 2026-12-13: the wait is counted per MHz in two nested loops. The length of a pass was not
+     counted again, so the 100 ms and 5 ms of todo 013 are approximate.
+3. ✅ CAN bit timing: the baud rate prescaler for 64 MHz is 63, the maximum of the 6-bit field, so
+   62.5 kb/s still fits. Check the heartbeat period and the Timer0 reload at 64 MHz as well.
+   - 2026-12-13: checked by reading, no change needed. The Timer0 interrupt comes 128 times a
+     second at 64 MHz, and the longest heartbeat period (255 s) counts to 32640, which fits.
+4. ✅ Timer2 with prescaler 4 and `PR2 = 82`: 16 MHz / 4 / 83 = 48.19 kHz, PWM 1004 Hz. The port
+   writes of `doManualPwm()` move into the interrupt routine (interrupt priorities are not used, so
+   it is the one routine in `interrupts.c`), written with one `LATx` write per port.
+   - 2026-12-13: written. `configureOscillator()` starts Timer2 and its interrupt at 64 MHz; the
+     step is the first branch of `high_isr`. Counted from the listing of the build: 93 cycles from
+     the interrupt to the return with three ports, of the 332 between two steps, so about 28 % of
+     the CPU time.
+5. ✅ Timer2 is also the time base of the hardware PWM on CCP1 (`processEnablePwmRequest`,
+   `PR2 = 15`). A node cannot use both; reject the second one or document it.
+   - 2026-12-13: `processEnablePwmRequest` switches the Timer2 interrupt off, so the main loop
+     steps the software PWM again. No device of the application uses the hardware PWM.
+6. ✅ Decide what a node at another frequency does: keep the loop-driven PWM there (wall switch
+   indicators) and use Timer2 only at 64 MHz, or drive the step from Timer2 everywhere.
+   - 2026-12-13: Timer2 only at 64 MHz; `doManualPwm()` is unchanged and the main loop calls it
+     when the Timer2 interrupt is off. That test adds 5 cycles to a pass, so a node flashed with
+     this source and left at 16 MHz gets about 499 Hz instead of 514 Hz.
+   - 2026-12-13, later: with the start-up delay fix (see "Found on the way") the compiler drops
+     the bridge branches from a node build, so a pass of the node 29 build is 160 cycles and the
+     loop-driven PWM at 16 MHz is about 521 Hz, not 499 Hz. That is what node 29 does with the
+     application of today, which asks it for 16 MHz.
+
+Application:
+
+7. ✅ `CpuFrequency`: a 64 MHz value; `LddBoardDevice` asks for it. `Packet.createMsgSetFrequency`
+   already sends the frequency and `frequency - 1` as the CAN prescaler, which gives 64 and 63.
+   - 2026-12-13: `CpuFrequency.sixtyFourMHz`, and a second constructor of `LddBoardDevice` that
+     takes the frequency; the old constructor keeps 16 MHz.
+8. ⬜ A node with an old build does not know 64 MHz: `configureOscillator()` falls to its default
+   branch, 1 MHz, while the CAN prescaler is set to 63, so the node leaves the bus. The application
+   must not ask an old build for it: order the flash and the deploy, or decide by the build time of
+   the node.
+   - ⏳ 2026-12-13: for the trial `PiConfigurator` asks for 64 MHz only on the three boards of
+     `LDD-ActorC` (`lddActorCFrequency`); `LDD-ActorA` and `LDD-ActorB` stay at 16 MHz. The chip
+     of node 29 is flashed before the application is deployed. To go back to the old chip, deploy
+     the application without the exception first. When all three nodes have the firmware, the
+     exception goes and `LddBoardDevice` asks for 64 MHz by default.
+   - ⏳ 2026-12-13, 00:30: the owner flashes nodes 19 and 24 next. The exception is removed in
+     the source and `LddBoardDevice` asks every LDD node for 64 MHz; `PiConfigurator` is back as
+     it was and the second constructor is gone. Not deployed: the application running at home
+     still has the exception. Deploy only when both chips are in, then reset nodes 19 and 24
+     through the application, because a restart of the application does not initialize them.
+   - ✅ 2026-12-13, 00:45: deployed at home after all three nodes had the new firmware.
+
+Rollout:
+
+9. ⬜ Flash one LDD node first and check one light at the lowest steps, then the other two nodes. Each
+   node needs its own build (`NODE_ID` in `system.h`).
+   - 2026-12-13: the first one is a spare chip flashed as node 29. To check on it:
+     - the node initializes (`Initialization of node: ... succeeded`). If the PLL does not start,
+       the node runs at 16 MHz with the CAN prescaler of 64 MHz and goes silent after
+       `MSG_SetFrequencyRequest`;
+     - the heartbeat comes with the configured period, which shows the clock is what
+       `getCpuFrequency()` says;
+     - `OSCCON`, `OSCTUNE` (bit 6) and `T2CON` on the node detail page;
+     - the lights of the three boards at the lowest steps and while dimming, and the PWM frequency
+       on a pin, if a scope or a meter is at hand.
+   - ⏳ 2026-12-13, 00:25, trial on node 29 at home:
+     - a restart of the application does not initialize a node again, so after the deploy the node
+       was still at 16 MHz. It was reset with `/rest/nodes/action?id=29&action=reset` (the reset
+       button of the node detail page). The same holds for the rollout: a node changes its frequency
+       only when it reboots;
+     - `MSG_OnReboot` came 3.85 s after the reset request, which is the new start-up delay of
+       node 29;
+     - the node answered `MSG_SetFrequencyRequest [64, 63]` in 15 ms and the initialization
+       succeeded. With the CAN prescaler of 63 the answer can only arrive when the clock is 64 MHz,
+       so the PLL runs;
+     - the heartbeat came exactly a minute apart (the owner, on the `/nodes` page), as configured
+       (60 s);
+     - `MSG_SetManualPwmValueRequest` is answered in 7 ms and the log has no error or warning about
+       the node since the reset;
+     - still open: the look of the lights, the PWM frequency on a pin, the registers and the CAN
+       error counters, and then nodes 19 and 24.
+   - ⏳ 2026-12-13, 00:47, nodes 19 and 24: with the new firmware and the application of that
+     time both ran at 16 MHz (initialized at 00:38 and 00:41). After the deploy of 00:45 they were
+     reset through the application: `MSG_OnReboot` after 2.5 s (node 19) and 3.2 s (node 24), the
+     answer to `MSG_SetFrequencyRequest [64, 63]` in 15 ms, initialization succeeded. Nodes 19 and
+     29 sent heartbeats 60 s apart; node 24 answered PWM requests the whole time. The log since
+     the start has no error but the two reset requests, which are never answered, and one build
+     time request sent to node 24 during its reset. Still open: the look of the lights, the PWM
+     frequency on a pin and the CAN error counters.
+10. ✅ Update `doc/nodes.md` (clock, software PWM frequency) with the change.
+    - 2026-12-13: done, with a note that it is not tried on hardware yet.
+
+## Found on the way
+
+### ✅ The start-up delay overflows from node 18 up
+
+`main.c` delayed the start by `2000 * (nodeId - 1)` loop passes, counted in an `int`, which is 16
+bits wide in XC8. From node 18 up the product is above 32767 and negative, so the loop did not run:
+nodes 2 to 17 started 136 ms apart (17 cycles a pass at 1 MHz) and every node from 18 up at once.
+
+- 2026-12-13, fixed in the source, not committed: the delay is counted per node ID in two nested
+  loops, 3100 passes of 11 cycles each, which keeps the 136 ms a step. Node 29 now waits 3.8 s
+  before its first `MSG_OnReboot`, node 54 would wait 7.2 s. The watchdog is cleared in the loop.
+  Only a node that is flashed again gets the fix.
+  - 2026-12-13: committed as `19aae51`.
+- Side effect, seen in the listing: without the old `int` expression XC8 treats `nodeId` as a
+  constant (nothing writes it) and removes the code of the other role, so a node build no longer
+  holds the bridge branches and the bridge build no longer the node ones. The node 29 build is 330
+  bytes smaller and its main loop 7 cycles shorter. The comparisons use the right ID (29 in that
+  build); a node keeps needing its own build, as before.
+- Possible link to todo 013, a hypothesis that is not checked against the log: a node that is not
+  initialized repeats `MSG_OnReboot` every 10 s from its start, so after a power outage all nodes
+  from 18 up repeat it at the same instant. That would make the burst the bridge has to forward
+  denser than the stagger was meant to allow.
+
+## Open questions
+
+- ✅ The PLL with the internal oscillator. Resolved on 2026-12-13 from the data sheet
+  ([DS30009977G](https://www.microchip.com/content/dam/mchp/documents/OTH/ProductDocuments/DataSheets/PIC18F66K80FAMILYEnhancedFlashMCUwithECANXLPTechnology30009977G.pdf)):
+  - the PLL is available to the internal oscillator only as the primary clock source, and `SCS = 00`
+    selects "HF-INTOSC with or without PLL" (register 3-1, sections 3.5.3.2 and 3.6.2); with
+    `SCS = 1x`, which the firmware uses for the other frequencies, the clock bypasses the PLL;
+  - the input may be 4, 8 or 16 MHz (`IRCF` = 101, 110, 111), so 32 MHz is possible too;
+  - 64 MHz needs VDD of 3.0 V or more (figure 31-1, table 31-7); the nodes run from 5 V (the
+    owner, 2026-12-13);
+  - the lock time is 2 ms at most and the jitter of the PLL clock is up to 2 % (table 31-7, F12 and
+    F13). Whether the CAN bus minds the jitter shows in the trial (CAN error counters of the node).
+- The dimming range of the LDD-H, 100 Hz to 1 kHz, comes from a Mean Well catalog and from copies at
+  distributors; the official LDD-H specification was not opened. Confirm it for the models used
+  (LDD-350H to LDD-1500H).
+- At 1 kHz the shortest pulse is about 21 µs. Whether the LDD-H passes it without making the lowest
+  steps darker or uneven is not known; step 9 answers it.
+- Is 1 kHz worth a quarter of the CPU time in an interrupt, or is about 770 Hz of the compiled
+  `-O2` variant enough? The owner decides.
