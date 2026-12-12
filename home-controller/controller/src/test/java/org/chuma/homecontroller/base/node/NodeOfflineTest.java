@@ -1,13 +1,20 @@
 package org.chuma.homecontroller.base.node;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import org.chuma.homecontroller.base.packet.Packet;
 import org.chuma.homecontroller.base.packet.PacketUartIOMock;
@@ -137,6 +144,112 @@ public class NodeOfflineTest {
         assertEquals(0b00001111, packetUartIO.getTris(33, 'C'));
     }
 
+    @Test
+    public void initializeReturnsResult() {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+        assertTrue(a.initialize());
+
+        packetUartIO.answer = false;
+        assertFalse(a.initialize());
+        assertEquals(1 + Node.INITIALIZATION_ATTEMPTS, packetUartIO.count(MessageType.MSG_SetPortC));
+    }
+
+    @Test
+    public void rebootInitializesAndFinishes() {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+        InitializingListener listener = new InitializingListener();
+        a.addListener(listener);
+
+        a.packetReceived(reboot(0));
+
+        assertEquals(1, packetUartIO.count(MessageType.MSG_SetPortC));
+        assertEquals(1, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(1, listener.initialized.get());
+    }
+
+    @Test
+    public void failedInitializationIsNotFinishedAndNextRebootRetries() {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+        InitializingListener listener = new InitializingListener();
+        a.addListener(listener);
+
+        packetUartIO.answer = false;
+        a.packetReceived(reboot(0));
+
+        assertEquals(Node.INITIALIZATION_ATTEMPTS, packetUartIO.count(MessageType.MSG_SetPortC));
+        assertEquals(0, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(0, listener.initialized.get());
+
+        packetUartIO.answer = true;
+        a.packetReceived(reboot(1));
+
+        assertEquals(1, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(1, listener.initialized.get());
+    }
+
+    @Test
+    public void repeatedRebootDuringInitializationStartsNothing() throws Exception {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+        InitializingListener listener = new InitializingListener();
+        a.addListener(listener);
+
+        Thread initialization = packetUartIO.receiveRebootAndBlockInSetPort(a, 3);
+        a.packetReceived(reboot(4));
+        packetUartIO.unblock(initialization);
+
+        assertEquals(1, listener.rebooted.get());
+        assertEquals(1, packetUartIO.count(MessageType.MSG_SetPortC));
+        assertEquals(1, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(1, listener.initialized.get());
+    }
+
+    @Test
+    public void nodeRebootedDuringInitializationIsNotFinished() throws Exception {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+        InitializingListener listener = new InitializingListener();
+        a.addListener(listener);
+
+        Thread initialization = packetUartIO.receiveRebootAndBlockInSetPort(a, 3);
+        // the counter starts from 0 again
+        a.packetReceived(reboot(0));
+        packetUartIO.unblock(initialization);
+
+        assertEquals(0, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(0, listener.initialized.get());
+
+        a.packetReceived(reboot(1));
+
+        assertEquals(2, packetUartIO.count(MessageType.MSG_SetPortC));
+        assertEquals(1, packetUartIO.count(MessageType.MSG_InitializationFinished));
+        assertEquals(1, listener.initialized.get());
+    }
+
+    @Test
+    public void rebootIsFinishedForListenerWithoutInitialization() {
+        ScriptedPacketUartIO packetUartIO = new ScriptedPacketUartIO();
+        Node a = createNodeWithOutputs(packetUartIO);
+
+        a.packetReceived(reboot(0));
+
+        assertEquals(0, packetUartIO.count(MessageType.MSG_SetPortC));
+        assertEquals(1, packetUartIO.count(MessageType.MSG_InitializationFinished));
+    }
+
+    private static Node createNodeWithOutputs(ScriptedPacketUartIO packetUartIO) {
+        Node a = new Node(33, "testA", packetUartIO);
+        a.addDevice(new TestDevice(3, 0, connectorMask(3) & 0x00FF0000));
+        return a;
+    }
+
+    private static Packet reboot(int pingCounter) {
+        return new Packet(33, MessageType.MSG_OnReboot, new int[]{pingCounter, 60});
+    }
+
     private static int connectorMask(int connectorNumber) {
         int mask = 0;
         for (Pin pin : AbstractConnectedDevice.layouts[connectorNumber - 1]) {
@@ -171,6 +284,90 @@ public class NodeOfflineTest {
             }
             assertNotNull("No SetPort" + port + " sent", setPort);
             return setPort.data[3];
+        }
+    }
+
+    /**
+     * Answers requests or leaves them without response, and can hold the first SetPort request.
+     */
+    private static class ScriptedPacketUartIO extends PacketUartIOMock {
+        final List<Packet> sent = Collections.synchronizedList(new ArrayList<>());
+        final CountDownLatch blocked = new CountDownLatch(1);
+        final CountDownLatch released = new CountDownLatch(1);
+        volatile boolean answer = true;
+        volatile boolean blockNextSetPort;
+
+        @Override
+        public void send(Packet packet) {
+            sent.add(packet);
+        }
+
+        @Override
+        public Packet send(Packet packet, int responseType, int timeout) {
+            sent.add(packet);
+            if (blockNextSetPort) {
+                blockNextSetPort = false;
+                blocked.countDown();
+                try {
+                    assertTrue(released.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return answer ? new Packet(packet.nodeId, responseType, null) : null;
+        }
+
+        Thread receiveRebootAndBlockInSetPort(Node node, int pingCounter) throws InterruptedException {
+            blockNextSetPort = true;
+            Thread thread = new Thread(() -> node.packetReceived(reboot(pingCounter)));
+            thread.start();
+            assertTrue(blocked.await(5, TimeUnit.SECONDS));
+            return thread;
+        }
+
+        void unblock(Thread thread) throws InterruptedException {
+            released.countDown();
+            thread.join(5000);
+            assertFalse(thread.isAlive());
+        }
+
+        int count(int messageType) {
+            int count = 0;
+            synchronized (sent) {
+                for (Packet p : sent) {
+                    if (p.messageType == messageType) {
+                        count++;
+                    }
+                }
+            }
+            return count;
+        }
+    }
+
+    /**
+     * Initializes the node on reboot, as the listener of the node registry does.
+     */
+    private static class InitializingListener extends AbstractNodeListener {
+        final AtomicInteger rebooted = new AtomicInteger();
+        final AtomicInteger initialized = new AtomicInteger();
+
+        @Override
+        public void onInputLow(Node node, Pin pin, int highDuration) {
+        }
+
+        @Override
+        public void onInputHigh(Node node, Pin pin, int lowDuration) {
+        }
+
+        @Override
+        public void onReboot(Node node, int pingCounter, int rconValue) throws IOException {
+            rebooted.incrementAndGet();
+            node.initialize();
+        }
+
+        @Override
+        public void onInitialized(Node node) {
+            initialized.incrementAndGet();
         }
     }
 

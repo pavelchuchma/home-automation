@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
@@ -38,6 +39,8 @@ public class Node implements PacketReceivedListener {
     public static final int FAST_RESPONSE_TIMEOUT = 100;
     public static final int SLOW_RESPONSE_TIMEOUT = 300;
     public static final int GET_BUILD_TIME_TIMEOUT = 500;
+    static final int INITIALIZATION_ATTEMPTS = 5;
+    static final int INITIALIZATION_RETRY_PAUSE = 100;
     private static final Object typeInitializationLock = new Object();
     private static final Logger log = LoggerFactory.getLogger(Node.class.getName());
 
@@ -53,6 +56,12 @@ public class Node implements PacketReceivedListener {
     private final String name;
     private final IPacketUartIO packetUartIO;
     private final List<ConnectedDevice> devices = new ArrayList<>(3);
+    // an initialization started by a reboot message is queued or running
+    private final AtomicBoolean initializationPending = new AtomicBoolean();
+    private volatile boolean initializationRunning;
+    private volatile boolean initializationFailed;
+    private volatile boolean rebootedDuringInitialization;
+    private volatile int lastRebootCounter = -1;
 
     public Node(int nodeId, IPacketUartIO packetUartIO) {
         this(nodeId, "unknown" + nodeId, packetUartIO);
@@ -447,14 +456,44 @@ public class Node implements PacketReceivedListener {
             }
             // on reboot
         } else if (packet.messageType == MessageType.MSG_OnReboot) {
-            log.info("#{}: Reboot received", nodeId);
-            try {
-                listenerManager.callListenersWithException(listener -> listener.onReboot(this, packet.data[0], packet.data[1]));
-                setInitializationFinished();
-                listenerManager.callListenersWithException(listener -> listener.onInitialized(this));
-            } catch (RuntimeException e) {
-                log.error("Exception caught from onReboot call of node #" + nodeId, e);
+            onRebootReceived(packet.data[0], packet.data[1]);
+        }
+    }
+
+    /**
+     * The node asks for initialization, every 10 s until it gets {@link MessageType#MSG_InitializationFinished}.
+     * The message is sent only after a successful initialization, so a node that failed asks again.
+     */
+    private void onRebootReceived(int pingCounter, int rconValue) throws IOException {
+        int previousCounter = lastRebootCounter;
+        lastRebootCounter = pingCounter;
+
+        if (!initializationPending.compareAndSet(false, true)) {
+            // the counter grows with every repeated message and starts from 0 after a reboot
+            if (initializationRunning && pingCounter <= previousCounter) {
+                rebootedDuringInitialization = true;
+                log.warn("#{}: Reboot received during its initialization, the node rebooted again", nodeId);
+            } else {
+                log.debug("#{}: Reboot received, initialization already pending", nodeId);
             }
+            return;
+        }
+
+        log.info("#{}: Reboot received", nodeId);
+        try {
+            initializationFailed = false;
+            rebootedDuringInitialization = false;
+            listenerManager.callListenersWithException(listener -> listener.onReboot(this, pingCounter, rconValue));
+            if (initializationFailed || rebootedDuringInitialization) {
+                log.warn("#{}: not initialized, waiting for its next reboot message", nodeId);
+                return;
+            }
+            setInitializationFinished();
+            listenerManager.callListenersWithException(listener -> listener.onInitialized(this));
+        } catch (RuntimeException e) {
+            log.error("Exception caught from onReboot call of node #" + nodeId, e);
+        } finally {
+            initializationPending.set(false);
         }
     }
 
@@ -465,8 +504,10 @@ public class Node implements PacketReceivedListener {
 
     /**
      * Initialize PIC for connected devices. Asks each device for properties and configures the PIC accordingly.
+     *
+     * @return true if the node confirmed its configuration
      */
-    public void initialize() {
+    public boolean initialize() {
         log.info("Initialization of node: {} started", this);
 
         int aggregatedOutputMask = aggregatePortMask(ConnectedDevice::getOutputMask);
@@ -481,14 +522,37 @@ public class Node implements PacketReceivedListener {
             }
         }
 
-        for (int attempt = 0; attempt < 20; attempt++) {
-            if (doInitialization(aggregatedOutputMask, aggregatedEventMask, aggregatedInitialOutputValues, reqFrequency)) {
-                log.info("Initialization of node: {} succeeded", this);
-                return;
+        try {
+            for (int attempt = 0; attempt < INITIALIZATION_ATTEMPTS; attempt++) {
+                if (attempt > 0 && !pauseBeforeRetry(attempt)) {
+                    break;
+                }
+                if (doInitialization(aggregatedOutputMask, aggregatedEventMask, aggregatedInitialOutputValues, reqFrequency)) {
+                    log.info("Initialization of node: {} succeeded", this);
+                    return true;
+                }
             }
+        } finally {
+            initializationRunning = false;
         }
         log.error("Initialization of node: {} FAILED", this);
-        //todo: reboot device and try it again in case of failure!
+        initializationFailed = true;
+        return false;
+    }
+
+    /**
+     * Waits before the given retry, each time twice as long. Other nodes can be initialized meanwhile.
+     *
+     * @return false if interrupted
+     */
+    private boolean pauseBeforeRetry(int attempt) {
+        try {
+            Thread.sleep((long) INITIALIZATION_RETRY_PAUSE << (attempt - 1));
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     /**
@@ -504,6 +568,7 @@ public class Node implements PacketReceivedListener {
 
     private boolean doInitialization(int aggregatedOutputMask, int aggregatedEventMask, int aggregatedInitialOutputValues, CpuFrequency reqFrequency) {
         synchronized (typeInitializationLock) {
+            initializationRunning = true;
             try {
                 setHeartBeatPeriod(HEART_BEAT_PERIOD);
 
