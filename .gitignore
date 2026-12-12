@@ -1,6 +1,7 @@
 .vs
 workspace.xml
 pic/node/nbproject/private
+pic/node/nbproject/Makefile-genesis.properties
 build
 dist
 !/home-controller/app/src/main/dist/
