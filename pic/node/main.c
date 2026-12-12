@@ -64,10 +64,11 @@ void main(void) {
     return;
 #else
 
-    // delay initialization to don't start all nodes at one time
-    int delayCount = 2000 * (nodeId - 1);
-    for (int i = 0; i < delayCount; i++) {
-        CLRWDT();
+    // delay initialization to don't start all nodes at one time: about 136 ms per node ID at 1 MHz
+    for (char n = nodeId - 1; n; n--) {
+        for (unsigned short i = 3100; i; i--) {
+            CLRWDT();
+        }
     }
 
     PIE1bits.RCIE = 1; //enable interrupts after setup
