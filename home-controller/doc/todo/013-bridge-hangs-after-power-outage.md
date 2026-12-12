@@ -454,6 +454,36 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
      included) got a `GetBuildTimeRequest` after their first heartbeat and all 36 answered. In the first minute the log has two `Damaged packet
      dropped` lines right after the port was opened, no `Read failed` and no `No response`. Not
      known here: whether the old firmware was read out first.
+   - 2026-12-12, 23:15: the owner switched off the Pi (after `poweroff`), the bus and all nodes and
+     switched them on together. All 36 nodes were initialized, none `FAILED`, no `Read failed`; the
+     bridge reported reset cause 60. 35 nodes were initialized within 2 s of the first `OnReboot`.
+     Node 31 followed 10 s later with its next `OnReboot` (counter 8): its first one did not
+     arrive, and two `Damaged packet dropped` lines stand at the start of that burst. One
+     `GetBuildTimeRequest` to node 61 got no answer and its retry did. Where these two packets
+     were lost (UART at 125000 Bd, CAN FIFO of the bridge) is not known; the counters of the
+     bridge were not read.
+   - Same start, not caused by the bridge: `SetPin triak1:3.out4(node32.pinC4) failed` five times.
+     An action set that pin 0.2 s after the `OnReboot` of node 32 and before its initialization,
+     so the pin was still an input and read back 1. Its first attempt got `No response` while a
+     second request to node 32 waited for the same `SetPortResponse`.
+   - 2026-12-12, 23:24: counters of the bridge read through the new `memory` parameter of the node
+     detail page (commit `0b3ef28`, deployed at 23:23, the bridge was not reset by it), 10 minutes after the start:
+     `uartReceiveBufferErrCount` 0, `uartReceiveCrcErrCount` 17, `canSendTimeoutCount` 0,
+     `canReceiveMismatch` 0, `canReceiveLongMsgCount` 0, `resetCause` 60, `COMSTAT` 0,
+     `RXERRCNT` 0, `TXERRCNT` 30. Over the next minute and about 100 forwarded requests no counter
+     grew and `TXERRCNT` fell to 0. So the bridge had no UART overrun, no CAN receive overflow and
+     no send timeout. The 17 damaged frames from the Pi are not explained: the port was opened
+     twice and closed once in that time, and no value from before is known.
+   - Same reading on the other nodes (`COMSTAT`, `RXERRCNT`, `TXERRCNT`): node 61 had `TXERRCNT`
+     124 with the transmit warning set, node 18 had 83; both fall by one with every frame they
+     send and did not grow during the reading. Every other node had 0. This is the state of those
+     two nodes on the CAN bus, not of the bridge; whether it was the same before the new bridge
+     firmware is not known. Node 61 is the node whose `GetBuildTimeResponse` was missing.
+   - Nodes 2–17, 34, 35 and 39 have the receive overflow flag set in `COMSTAT` (64), nodes 18–33
+     and 61 do not. The split matches the start-up delay in `main.c`: `2000 * (nodeId - 1)` is
+     computed in a 16-bit `int`, so for node 18 and above it overflows and nodes 18–33 and 61 start
+     with no delay, while the others wait with the CAN module already receiving. A reading, not
+     tested. The old firmware of those nodes has the same code.
 4. ⏳ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
    timeout in the caveats, the lifecycle after a failed initialization, the debounce on the fast
    bridge, and the note about a replaced bridge on `petr` or `pioa`.

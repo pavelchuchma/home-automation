@@ -50,8 +50,7 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
   loop stops resets itself and asks for initialization again.
 - `can_sendPacket` waits at most about 100 ms for the previous frame to be
   sent. Then it drops that frame, counts it in `canSendTimeoutCount` (a RAM
-  variable, readable with `ReadRam` at the address from the map file) and
-  sends the new one. After 3 timeouts in a row it starts the CAN module again.
+  variable, see "Reading node memory") and sends the new one. After 3 timeouts in a row it starts the CAN module again.
 - The watchdog, the send timeout and the 16 MHz bridge are in the source since
   todo 013. A node keeps the build it was flashed with: its build time is on
   the node info page.
@@ -114,6 +113,29 @@ its own ID. Message types are in `Constants.h` and mirrored in
    records boot and last-ping time, and asks for the build time
    (`MSG_GetBuildTimeRequest`) on the first heartbeat.
 5. Diagnostics: `ReadRam` / `WriteRam`, `ReadProgram`, `Echo`, `Reset`.
+
+### Reading node memory
+
+The node detail page reads the bytes at the addresses given in the parameter
+`memory` (comma separated, decimal or `0x` hex) with `ReadRam` and lists them
+under the pin tables:
+
+```
+/nodes/detail?id=1&memory=0x006,0x007,0x016,0xF71,0xE41,0xE42
+```
+
+- Registers have fixed addresses (`Pic.java`): `COMSTAT` `0xF71` (64 = a
+  receive overflow happened, 1/2/4 = error, receive and transmit warning),
+  `RXERRCNT` `0xE41`, `TXERRCNT` `0xE42`, `RCSTA1` `0xFAB`.
+- Firmware variables move with every build. Take the address from the map file
+  of the build that is in the node (`dist/.../node.production.map`, symbol with
+  a leading underscore). `appFlags` is 4 bytes: the flag bits,
+  `uartReceiveBufferErrCount`, `uartReceiveCrcErrCount`, `enabledPwmModules`.
+- In the bridge build of 2026-12-12 22:56: `appFlags` `0x005`,
+  `canSendTimeoutCount` `0x016`, `canReceiveMismatch` `0x017`,
+  `canReceiveLongMsgCount` `0x018`, `resetCause` `0x04B`.
+- The counters are single bytes and start at 0 with every reset of the node.
+  A restart of the application does not reset the bridge.
 
 ## Connectors and reserved pins
 
