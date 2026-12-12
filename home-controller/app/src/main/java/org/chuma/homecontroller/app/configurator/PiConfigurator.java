@@ -52,6 +52,7 @@ import org.chuma.homecontroller.app.servlet.rest.WaterPumpHandler;
 import org.chuma.homecontroller.app.servlet.rest.WaterTankHandler;
 import org.chuma.homecontroller.app.servlet.ws.DoorCameraWebSocketHandler;
 import org.chuma.homecontroller.app.servlet.ws.WebSocketHandler;
+import org.chuma.homecontroller.base.node.BridgeFirmware;
 import org.chuma.homecontroller.base.node.Node;
 import org.chuma.homecontroller.base.node.OutputNodePin;
 import org.chuma.homecontroller.base.utils.OptionsSingleton;
@@ -138,6 +139,11 @@ public class PiConfigurator extends AbstractConfigurator {
 
     public PiConfigurator(NodeInfoRegistry nodeInfoRegistry, StateMap stateMap) {
         super(nodeInfoRegistry, stateMap);
+    }
+
+    @Override
+    public BridgeFirmware getBridgeFirmware() {
+        return BridgeFirmware.FAST;
     }
 
     @Override

@@ -19,7 +19,7 @@ public class BridgeFirmwareTest {
     // a wrong generation leaves the bridge silent, so each installation is listed here
     @Test
     public void generationOfEachInstallation() {
-        assertEquals(BridgeFirmware.LEGACY, new PiConfigurator(nodeInfoRegistry, null).getBridgeFirmware());
+        assertEquals(BridgeFirmware.FAST, new PiConfigurator(nodeInfoRegistry, null).getBridgeFirmware());
         assertEquals(BridgeFirmware.LEGACY, new PiPeConfigurator(nodeInfoRegistry, null).getBridgeFirmware());
         assertEquals(BridgeFirmware.LEGACY, new MartinConfigurator(nodeInfoRegistry, null).getBridgeFirmware());
         assertEquals(BridgeFirmware.LEGACY, new OndraConfigurator(nodeInfoRegistry, null).getBridgeFirmware());
