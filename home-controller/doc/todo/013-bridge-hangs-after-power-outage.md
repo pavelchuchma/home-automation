@@ -15,6 +15,12 @@ created: 2026-12-12
 the other deployments keep the old firmware (see "Proposed fix"). Nothing in the code or firmware has changed yet. The root cause is a hypothesis (see
 "Root cause"); the fixes in "Proposed fix" do not depend on it.
 
+**Status 2026-12-12, later:** the implementation is planned, see "Implementation plan": application
+steps A1–A4 (all deployments) and bridge firmware steps B1–B4 (one flash at home). Decided with the
+owner on the way: the settle delay of item 4 is dropped, the fast bridge is hard-coded in the firmware
+(no build switch), the serial reader fix (A3) belongs to this issue, and a keepalive between the
+application and the bridge (B5) is not wanted. Still nothing implemented.
+
 ## Summary
 
 Deployment `chuma` (`PiConfigurator`). A power outage of a fraction of a second on 2026-12-12 rebooted
@@ -107,6 +113,33 @@ Application side, found while reading the code:
   (`//todo: reboot device and try it again in case of failure!`, `Node.java:490`).
 - The read timeout set in `PacketUartIO.initializePort` is 3600 s, yet the log shows a timeout every
   ~16 s. Not harmful, but worth understanding while touching the reader.
+  - 2026-12-12, explained (not verified in the jSerialComm source): on Linux the timeout goes to the
+    termios `VTIME`, one byte in tenths of a second. 3600 s = 36000 tenths, and 36000 mod 256 = 160,
+    which is exactly 16.0 s.
+  - The reader treats every `IOException` of `readImpl` as a broken port and closes and reopens it
+    (`AbstractSerialPortConnection.java:64`). That covers the timeout (so a quiet bus, as on
+    `pi-petr`, gets its port reopened after every 16 s of silence) and also every CRC failure of
+    `PacketSerializer` (one damaged frame, as at 09:12:06.935). While the port is being reopened
+    `outputStream` is null and a send from another thread ends in a `NullPointerException`.
+    Fixed by step A3.
+
+Firmware side, found while planning (2026-12-12). None of it is shown to be the cause of the hang:
+
+- `uart_readPacket` (`pic/node/uart.c:95`) does not validate what it reads from the receive queue:
+  - It stores up to 9 bytes into `receivedPacket.bytes[7]`. When a terminating byte is lost (UART
+    overrun, full queue) two frames merge, and a ninth byte without a terminator is written one byte
+    past `receivedPacket`. In the local build (XC8 3.00) that byte is a parameter of the interrupt
+    routine and the write is harmless; the layout of the build in the bridge is not known.
+  - A terminator at index 0 gives `dataLen = 255` (`char` is unsigned), which is not rejected before
+    the CRC check.
+  - A terminator at index 1 is consumed without `packetCount--`. The counter then stays above the
+    number of frames in the queue, and the next call reads old bytes of the ring buffer as a frame.
+- "The main loop stopped" is inferred from the silence on the UART. A bridge whose loop runs but which
+  no longer acts as node 1 or no longer transmits would look the same. The owner rates such states
+  as very unlikely (2026-12-12); they are not pursued, see B5.
+- Receiving one UART byte costs about 100 instruction cycles (estimate from the local `-O0` build:
+  the interrupt routine has 143 instruction words, `uart_putReceiveQueue` 44). This limits the baud
+  rate of the fast bridge, see item 8.
 
 ## Proposed fix
 
@@ -135,6 +168,7 @@ What this means for the items below:
    then resets itself; a bridge reset is followed by `OnReboot` and a normal initialization. Check that
    no legitimate path (frequency change in `processSetFrequencyRequest`, start-up delay) runs longer
    than the period.
+   - 2026-12-12: planned as step B3.
 2. ⬜ **Firmware: timeout in `can_sendPacket`.** Bound the `TXREQ` wait (a loop counter scaled by
    `getCpuFrequency()`), then abort the frame (`TXABT` / clear `TXREQ`), count it in a diagnostic
    counter and go on. The bridge then drops a frame instead of stopping. Keep it even with the
@@ -142,6 +176,8 @@ What this means for the items below:
    After N timeouts in a row, reinitialize the CAN module (`setupCanBus`) or reset the PIC: a CAN
    module stuck in an error state would otherwise drop every frame while the main loop keeps
    clearing the watchdog.
+   - 2026-12-12: planned as step B2, with a reinitialization of the CAN module and not a reset of
+     the PIC.
 3. ❌ **Application: bridge silence alarm.** With 28 nodes and a 60 s heartbeat a packet arrives every
    ~2 s. When nothing arrives from the bridge for about 2 minutes, log one ERROR, show it in the UI /
    metrics and send a notification; log recovery once. Optional: send `EchoRequest` to node 1 first to
@@ -152,6 +188,14 @@ What this means for the items below:
    node whose initialization is queued or running; wait a few seconds after the first `OnReboot` burst
    before initializing; consider a longer response timeout (e.g. `SLOW_RESPONSE_TIMEOUT`) or a small
    back-off between attempts while many nodes are pending, so the retries do not flood the bridge.
+   - 2026-12-12: the duplicate `OnReboot` handling is planned as part of step A1, the retry policy as
+     step A2.
+   - ❌ 2026-12-12, decided with the owner: no wait after the `OnReboot` burst. It would delay the
+     restart of a single node too, unless the application learns to tell a burst from one reboot.
+     It would help only partly: the nodes repeat `OnReboot` every 10 s all at once and the
+     initialization of 36 nodes took 12 s, so the next burst arrives in the middle anyway. The
+     benefit is not shown: 28 `OnReboot` frames take about 90 ms of the 1.1 s on the UART. Steps A1
+     and A2 already lower the load.
 5. ⬜ **Application: do not mark a failed node initialized.** Send `InitializationFinished` only after
    a successful `doInitialization`; after `FAILED`, try `reset()` on the node (it reboots and asks
    again) or leave it uninitialized so its next `OnReboot` triggers a new attempt.
@@ -174,6 +218,7 @@ What this means for the items below:
    - Together with item 4: a repeated `OnReboot` must not queue another initialization while one is
      queued or running.
    - Application only, works with the old firmware: all three deployments get it.
+   - 2026-12-12: planned as step A1.
 6. ❌ **Protocol (longer term):** separate the identifiers of requests and of node packets (e.g. one
    bit of `SIDL` or of the extended ID for the direction), so a request and a node packet never share
    an identifier. Needs every node reflashed together with the bridge, plus a Java change; decide after
@@ -218,6 +263,16 @@ What this means for the items below:
      after a power outage).
    - Does not fix the hang itself; items 1 and 2 do. It removes the overload that came before it.
      Do it in the same flash of the bridge as items 1 and 2.
+   - 2026-12-12, baud rate: 125000 Bd (`SPBRG = 31`) is planned instead of 250000 Bd. At 16 MHz and
+     250000 Bd a byte arrives every 160 instruction cycles and the receive interrupt takes about 100
+     of them, so receiving and sending at once would leave nothing for the main loop. At 125000 Bd
+     the divider is exact on the PIC and on the CH340, and a 9-byte frame takes 0.72 ms, less than a
+     frame on the CAN bus, so the UART is no longer the bottleneck. To be confirmed on the bench.
+   - 2026-12-12, decided by the owner: the bridge firmware is fast always, with no build switch. The
+     firmware of the other deployments is not rebuilt, so the source needs no slow variant; it stays
+     in the git history. The switch in the application stays. A bridge board replaced on `petr` or
+     `pioa` would get the fast firmware, and their configurator is switched in the same step.
+   - Planned as steps A4 and B4.
 
 Testing: items 4 and 5 can be tested with a fake `IPacketUartIO` in unit tests, item 8 on the
 application side by a test that each configurator gives the expected generation (only
@@ -227,3 +282,109 @@ application sends a request through it. Never test by switching off the power of
 
 Docs to update with the fix: `doc/nodes.md` (topology and baud rate per firmware generation,
 caveats, lifecycle).
+
+## Implementation plan
+
+**Status 2026-12-12:** planned with the owner, nothing implemented yet.
+
+Order: the application first (steps A1–A4, deployable to all three deployments at any time, the
+bridge switch on `LEGACY` everywhere), then the firmware on the bench (B1–B4), then the flash of the
+bridge at home together with the deploy that switches `PiConfigurator` to `FAST`.
+
+### Application (all deployments)
+
+- ⬜ **A1 (items 5 and 4): initialization result and duplicate `OnReboot`** (`Node.java:449`, `:469`).
+  - `Node.initialize()` returns `boolean` and records a failure in a flag of `Node`. The `OnReboot`
+    branch clears the flag, calls the `onReboot` listeners and, when the flag is set, ends without
+    `setInitializationFinished()` and without the `onInitialized` listeners. `Listener.onReboot`
+    keeps its signature; a listener that does not call `initialize()` behaves as before.
+  - After `FAILED` nothing is sent to the node. One WARN says that the node waits for its next
+    `OnReboot`.
+  - A flag in `Node` (`AtomicBoolean`) marks an initialization that is queued or running. An
+    `OnReboot` that arrives meanwhile starts nothing.
+  - Such an `OnReboot` is still checked: when the initialization is running and the counter in
+    `data[0]` did not grow since the previous `OnReboot`, the node rebooted again. The result of the
+    running initialization is then thrown away and `InitializationFinished` is not sent. The counter
+    wraps after 256 messages; a false hit costs one more round 10 s later.
+  - Optional: after `InitializationFinished` wait for the heartbeat that the node sends at once
+    (`pic/node/main.c:149`) and repeat the message up to twice when it does not come. Never a
+    failure: the firmware of the other deployments is not known to send it.
+  - Tests with a fake `AbstractPacketUartIO` that answers from a script: success; every `SetPort`
+    unanswered (no `InitializationFinished`, no `onInitialized`, the next `OnReboot` starts a new
+    attempt); a duplicate `OnReboot` during a running initialization (one initialization only); an
+    `OnReboot` with a counter that did not grow (no `InitializationFinished`).
+- ⬜ **A2 (item 4): retry policy** (`Node.java:484`). 5 attempts instead of 20, with a growing pause
+  between them (about 100 ms doubling), slept outside `typeInitializationLock` so other nodes go
+  on. A node that still fails is tried again at its next `OnReboot` (A1).
+- ⬜ **A3: serial reader** (`AbstractSerialPortConnection`, `PacketUartIO`, `PacketSerializer`).
+  - A CRC failure gets its own exception type; the reader logs it and reads on. `PacketSerializer`
+    already clears its buffer.
+  - A read timeout is not an error: read on. Set a timeout that fits `VTIME` (at most 25 s) or none.
+  - The port is closed and reopened only after another `IOException` (USB unplugged).
+  - A send while no port is open throws an `IOException`, not a `NullPointerException`.
+  - Test: a stream with a damaged frame followed by a good one gives the good packet.
+  - After the deploy check `pi-petr`: the regular `Read failed` lines are gone and packets arrive.
+- ⬜ **A4 (item 8): bridge firmware generation.**
+  - `enum BridgeFirmware { LEGACY(19200), FAST(125000) }`; `AbstractConfigurator.getBridgeFirmware()`
+    returns `LEGACY`.
+  - `PacketUartIO.setBaudRate()`, called by `Main` after the configurator is chosen and before
+    `packetUartIO.start()`; one INFO line with the generation and the baud rate.
+  - `PiConfigurator` returns `FAST` only in the commit that is deployed with the flash of the bridge.
+  - Test: every configurator gives the expected generation.
+
+### Firmware (bridge at home, one flash)
+
+- ⬜ **B1: `uart_readPacket`** (`pic/node/uart.c:89`). Accept a terminator only at index 3 to 8; keep
+  the eighth-bits byte in a local variable and write nothing past `bytes[6]`; decrement `packetCount`
+  whenever a terminator is consumed; count everything else as a receive error. A cheap correction,
+  not the cause of the hang. Only the bridge runs this code.
+- ⬜ **B2 (item 2): timeout in `can_sendPacket`** (`pic/node/uart.c:226`).
+  - Bound the `TXREQ` wait to about 100 ms with a loop counter scaled by `getCpuFrequency()`.
+  - On a timeout abort the stuck frame (clear `TXREQ`), increment `canSendTimeoutCount` and send the
+    new frame. The counter is a RAM variable, readable with `ReadRam` at the address from the map
+    file.
+  - After 3 timeouts in a row call `setupCanBus()` with the current prescaler. Not a reset of the
+    PIC: on a dead bus the bridge would reset in a loop and lose its own state.
+  - The wait in `switchCanBusToConfigMode` stays without a timeout; the watchdog covers it.
+- ⬜ **B3 (item 1): watchdog.**
+  - `WDTEN = ON` (controlled by software, so a debug build can leave it off), `WDTPS = 512` (about
+    2 s), `SWDTEN = 1` as the first statement of `main`; remove `SWDTEN = 0` in `InitApp`
+    (`pic/node/user.c:71`).
+  - `CLRWDT()` once per pass of the main loop and inside the start-up delay loop
+    (`pic/node/main.c:60`).
+  - Copy `RCON` at the start of `main`, before the first `CLRWDT()`, and send the copy in `OnReboot`:
+    the `TO` bit goes back to 1 with the first `CLRWDT()` and a watchdog reset would not show. Then
+    set the `POR`, `BOR` and `RI` bits, so the next reset shows its own cause.
+  - Optional, application: decode the reset cause in the `Reboot received` log line.
+- ⬜ **B4 (item 8): fast bridge**, in the `nodeId == NODE_ROUTER` branches, with no build switch.
+  - `configureOscillator(16)`, `setupCanBus(15)`, `setupUart(0, 31)` (125000 Bd).
+  - `heartBeatPeriod = 20 * getCpuFrequency()` in `InitApp` (`pic/node/user.c:85` sets a fixed 20,
+    which would be 0.6 s at 16 MHz).
+  - `switchBridgeLedOffCounter` (`pic/node/main.c:241`) is a `char`; 23 scaled by 16 does not fit.
+  - The debounce of inputs is counted in passes of the main loop, so it is about 16 times shorter
+    on the fast bridge. The bridge at home has no device; write it to `doc/nodes.md`.
+- ❌ **B5: keepalive between the application and the bridge** (an `Echo` to node 1 every 30 s, the
+  bridge resets itself after 2 minutes without a packet for node 1).
+  - 2026-12-12, decided by the owner: not wanted. It guards against a bridge whose main loop runs
+    but which is deaf or mute, and such states are very unlikely; there is no evidence of one.
+
+### Verification and rollout
+
+1. ⬜ Application: unit tests of A1–A4, none of them touching a real device. Deploy to the three
+   deployments when the owner asks; it does not depend on the firmware.
+2. ⬜ Firmware on the bench (a bridge board, one node, the CH340 on a computer):
+   - CAN bus disconnected: the bridge keeps answering `Echo` to node 1, `canSendTimeoutCount` grows,
+     and the traffic continues after the bus is connected again, without a reset.
+   - A test build that stops in a loop on `MSG_OnDebug`: the bridge comes back with `OnReboot` and
+     `TO = 0` in the reset cause.
+   - Damaged frames sent to the UART (a lost terminator, a lone byte, 9 and more bytes without a
+     terminator): the bridge stays in sync and answers the next `Echo`.
+   - A flood of `Echo` requests at 125000 Bd: no UART overrun (`uartReceiveBufferErrCount`), no CRC
+     failure in the application log.
+3. ⬜ At home: read the current firmware out of the bridge with the PICkit first (code protection
+   is off) and keep it as the `.hex` to roll back to. Flash the bridge and deploy the application
+   with `PiConfigurator` on `FAST` together. Check the build time of node 1 and that every node logs
+   `Initialization of node: ... succeeded`.
+4. ⬜ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
+   timeout in the caveats, the lifecycle after a failed initialization, the debounce on the fast
+   bridge, and the note about a replaced bridge on `petr` or `pioa`.
