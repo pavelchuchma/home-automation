@@ -646,6 +646,19 @@ camera within 30 s without a reload.
 2026-12-06: not set on the Pi yet; it comes with the deploy of the door camera
 view (todo 008, step 6 of the camera plan).
 
+2026-12-07: set on the Pi to the Ethernet address of the camera Pi, and
+home-controller restarted. The value was saved through the application, which
+checks the URL and writes the file itself:
+
+```shell
+cp -p cfg/app.properties cfg/app.properties.bak.$(date +%Y%m%d-%H%M%S)
+curl -X POST --data-urlencode 'doorCamera.streamUrl=http://<camera-ip>:8080/stream' http://localhost/rest/options/save
+sudo /etc/init.d/homeAutomation restart
+```
+
+That address is reserved on the router, like the address of the tablet (owner,
+2026-12-07).
+
 ## 17. NFS server
 
 `External4T` is exported over NFS next to Samba (section 6), as a faster way for
@@ -755,6 +768,7 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-11-25 | §5: recovery of a drive that dropped out; `External1T` (dead since 2026-11-03, `fsck -n` clean) and `External4T` (unplugged by hand) remounted that way | `backup_external.sh` had failed every night since 2026-11-04 with `Input/output error` |
 | 2026-11-26 | §16: `tablet.api.url`, `tablet.api.key`, `tablet.page.url` in `cfg/app.properties` | Photo frame (todo 008), step 7: screen control of the wall tablet |
 | 2026-12-06 | §16: `doorCamera.streamUrl` in `cfg/app.properties` described; not set on the Pi yet | Door camera view on the wall tablet (todo 008, camera plan); the option is set with its deploy |
+| 2026-12-07 | §16: `doorCamera.streamUrl` set in `cfg/app.properties` (saved over `/rest/options/save`), home-controller restarted | The door camera view is turned on; the build with it was deployed on 2026-12-06 |
 | 2026-12-12 | §17: `nfs-kernel-server` installed, `/mnt/External4T` exported to the LAN over NFSv3 | Samba is slow for the Mac on many small files; measured against NFS |
 
 ## Open hardware issue
