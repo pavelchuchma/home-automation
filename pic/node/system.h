@@ -48,6 +48,8 @@ enum NodeId {
 };
 
 #define NODE_ID NODE_ROUTER
+// CPU clock of the bridge; other nodes start at 1 MHz
+#define BRIDGE_CPU_MHZ 16
 #define RUN_TESTS 0
 #define PWM_RESOLUTION 48
 #define PIN_CHANGE_LOOP_COUNT 37
@@ -86,6 +88,11 @@ extern volatile __uint24 receivedPacketCountOld;
 
 extern volatile char canReceiveLongMsgCount;
 extern volatile char canReceiveMismatch;
+// frames dropped because the previous one was not sent in time
+extern volatile char canSendTimeoutCount;
+extern char canBaudRatePrescaler;
+// RCON as it was at the start, see MSG_OnReboot
+extern char resetCause;
 
 extern volatile char switchBridgeLedOffCounter;
 

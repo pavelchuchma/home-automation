@@ -37,6 +37,9 @@ volatile __uint24 receivedPacketCountOld;
 
 volatile char canReceiveLongMsgCount;
 volatile char canReceiveMismatch;
+volatile char canSendTimeoutCount;
+char canBaudRatePrescaler;
+char resetCause;
 
 volatile char switchBridgeLedOffCounter;
 

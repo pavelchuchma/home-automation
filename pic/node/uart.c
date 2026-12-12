@@ -19,6 +19,7 @@
 
 #include "uart.h"
 #include "system.h"
+#include "user.h"
 
 volatile RWBuffer receiveQueue;
 volatile Packet receivedPacket;
@@ -91,26 +92,29 @@ void uart_readPacket() {
     if (!receiveQueue.packetCount) return;
 
     char dataLen = 0;
-    char i, crcByte, eighthBits;
+    char terminated = 0;
+    char i, crcByte = 0, eighthBits = 0;
     for (i = 0; i < 9; i++) {
         // read char from buffer
         char c = receiveQueue.buff[receiveQueue.r];
         receiveQueue.r = (receiveQueue.r + 1) & 31;
         if (c & 128) {
-            //data byte
-            receivedPacket.bytes[i] = c;
+            //data byte; the 8th one can only be the eighth-bits byte
+            if (i < 7) receivedPacket.bytes[i] = c;
             eighthBits = c;
         } else {
-            dataLen = i - 1;
+            terminated = 1;
             crcByte = c;
             break;
         }
     }
-    // set length to 0 (can be rewritten by loop above
     receivedPacket.length = 0;
-    if (dataLen) {
-        // complete packet is read
-        receiveQueue.packetCount--;
+    // every terminator in the queue is counted once
+    if (terminated) receiveQueue.packetCount--;
+
+    // a frame has 2 to 7 packet bytes, the eighth-bits byte and the terminator
+    if (terminated && i >= 3) {
+        dataLen = i - 1;
 
         char crc = dataLen + eighthBits;
         // compute CRC & set 8th bits
@@ -153,7 +157,7 @@ eighthBitsDone:
             appFlags.uartReceiveCrcErrCount++;
         }
     } else {
-        //too long packet, report CRC error
+        //too short or too long packet, report CRC error
         appFlags.uartReceiveCrcErrCount++;
     }
 }
@@ -217,13 +221,48 @@ void can_readPacket() {
     *rxCon &= 0b01111111;
 }
 
-char can_sendPacket(Packet *source) {
-    if (!source->length) return 1;
+// passes of the wait loop per MHz of the CPU clock; a pass takes 15 instruction cycles
+#define CAN_SEND_TIMEOUT_LOOPS 1700u // about 100 ms
+#define CAN_ABORT_LOOPS 85u // about 5 ms, longer than one frame
+#define CAN_SEND_TIMEOUTS_TO_REINIT 3
 
+static void can_selectTransmitBuffer(void) {
     //Select transmit buffer 0
     ECANCON = (ECANCON & 0b11100000) | 0b00000011;
+}
 
-    while (MAPPED_CONbits.MAPPED_TXREQ); // wait for transmit buffer is ready
+/**
+ * Waits until the previous frame is sent. Returns 0 if it was not sent in time.
+ */
+static char can_waitForTransmitBuffer(unsigned short loopsPerMHz) {
+    unsigned short loopsLeft = loopsPerMHz * getCpuFrequency();
+    while (MAPPED_CONbits.MAPPED_TXREQ) {
+        if (--loopsLeft == 0) return 0;
+    }
+    return 1;
+}
+
+char can_sendPacket(Packet *source) {
+    static char timeoutsInRow = 0;
+    if (!source->length) return 1;
+
+    can_selectTransmitBuffer();
+
+    if (can_waitForTransmitBuffer(CAN_SEND_TIMEOUT_LOOPS)) {
+        timeoutsInRow = 0;
+    } else {
+        // nobody acknowledges the previous frame: drop it, do not stop the main loop
+        canSendTimeoutCount++;
+        MAPPED_CONbits.MAPPED_TXREQ = 0;
+        if (++timeoutsInRow >= CAN_SEND_TIMEOUTS_TO_REINIT || !can_waitForTransmitBuffer(CAN_ABORT_LOOPS)) {
+            // the module does not give the buffer back: start it again
+            timeoutsInRow = 0;
+            setupCanBus(canBaudRatePrescaler);
+            can_selectTransmitBuffer();
+            MAPPED_CONbits.MAPPED_TXREQ = 0;
+        }
+    }
+
     RXB0SIDH = source->nodeId;
     RXB0SIDL = 0;
     RXB0D0 = source->messageType;

@@ -63,25 +63,23 @@ void InitApp(void) {
         // packet signal LED only
         TRISB1 = 0;
 
-        // 832 (0x0340) for 300 Bauds @ 1 MHz clock (250 kHz clock cycle)
-        // 12 (0x000C) for 19230 Bauds @ 1 MHz clock (250 kHz clock cycle)
-        setupUart(0x00, 0x0C);
+        // baud rate = clock / (4 * (n + 1)): 31 for 125000 Bauds @ 16 MHz clock
+        setupUart(0x00, 31);
     }
-
-    WDTCONbits.SWDTEN = 0; // disable watchdog
 
     INTCON = 0b11100000; //GIE/GIEH PEIE/GIEL TMR0IE INT0IE RBIE TMR0IF INT0IF RBIF
     INTCON2 = 0b11111111; //RBPU INTEDG0 INTEDG1 INTEDG2 ? TMR0IP ? RBIP
     PIE1 = 0b00000000; //PSPIE ADIE RCIE TXIE SSPIE CCP1IE TMR2IE TMR1IE
     IPR1 = 0b11111111; //PSPIP ADIP RCIP TXIP SSPIP CCP1IP TMR2IP TMR1IP
 
-    setupCanBus(0);
+    // keeps the CAN bus at 62.5 kb/s
+    setupCanBus(getCpuFrequency() - 1);
 
     // init flags
     appFlags.isInitialized = 0;
     appFlags.onPingTimer = 1; // to send onReboot message immediately
     heartBeatCounter = 0;
-    heartBeatPeriod = 20; // 10s
+    heartBeatPeriod = 20 * getCpuFrequency(); // 10s
     receivedPacketCount = 0;
     receivedPacketCountOld = 0xFFFFFF;
 
@@ -131,6 +129,7 @@ void switchCanBusToConfigMode() {
 }
 
 void setupCanBus(char baudRatePrescaller) {
+    canBaudRatePrescaler = baudRatePrescaller;
     TRISB3 = 1; //CAN RX
     TRISB2 = 0; //CAN TX
 

@@ -45,8 +45,16 @@ void sendResponse() {
 }
 
 void main(void) {
+    // the first CLRWDT() sets the TO bit again, so keep RCON as it is now
+    resetCause = RCON;
+    // CM, RI, POR and BOR stay 0 until set, so set them for the next reset to show its own cause
+    RCON |= 0b00110011;
+#if !RUN_TESTS && !defined(__DEBUG)
+    WDTCONbits.SWDTEN = 1;
+#endif
+
     /* Configure the oscillator for the device */
-    configureOscillator(1);
+    configureOscillator(nodeId == NODE_ROUTER ? BRIDGE_CPU_MHZ : 1);
 
     /* Initialize I/O and Peripherals for application */
     InitApp();
@@ -59,7 +67,7 @@ void main(void) {
     // delay initialization to don't start all nodes at one time
     int delayCount = 2000 * (nodeId - 1);
     for (int i = 0; i < delayCount; i++) {
-        NOP();
+        CLRWDT();
     }
 
     PIE1bits.RCIE = 1; //enable interrupts after setup
@@ -73,6 +81,7 @@ void main(void) {
 
     int loopCounter = 0;
     while (1) {
+        CLRWDT();
         // invalidate current packet
         receivedPacket.length = 0;
         // an UART packet received
@@ -210,7 +219,7 @@ void main(void) {
             outPacket.data[0] = heartBeatCounter;
             if (!appFlags.isInitialized) {
                 outPacket.messageType = MSG_OnReboot;
-                outPacket.data[1] = RCON;
+                outPacket.data[1] = resetCause;
                 outPacket.length = 4;
             } else {
                 outPacket.messageType = MSG_OnHeartBeat;
@@ -238,7 +247,7 @@ void main(void) {
                     receivedPacketCountOld = receivedPacketCount;
                     // turn packet LED ON
                     PORTBbits.RB1 = 0;
-                    switchBridgeLedOffCounter = 23; // approx 10 ms
+                    switchBridgeLedOffCounter = 255; // the longest blink the counter holds
                 }
             }
         }
