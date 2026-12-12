@@ -22,11 +22,10 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
   of the installation gives (`AbstractConfigurator.getBridgeFirmware()`):
   `LEGACY` is 19200 Bd (bridge at 1 MHz), `FAST` is 125000 Bd (bridge at
   16 MHz). A wrong generation leaves the bridge silent.
-- The source in `pic/node` builds a `FAST` bridge. Every bridge in the field
-  still runs an older `LEGACY` build, so every installation is on `LEGACY`;
-  see [`todo/013`](todo/013-bridge-hangs-after-power-outage.md) for the flash
-  of the bridge at home. A bridge board replaced on another installation gets
-  the fast firmware, and its configurator is switched in the same step.
+- The source in `pic/node` builds a `FAST` bridge. The bridge at home
+  (`PiConfigurator`) runs it; the bridges of the other installations still run
+  an older `LEGACY` build. A bridge board replaced there gets the fast
+  firmware, and its configurator is switched in the same step.
 
 ## Firmware (`pic/node`)
 

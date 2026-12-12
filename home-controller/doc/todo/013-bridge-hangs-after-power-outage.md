@@ -29,6 +29,12 @@ builds with XC8 3.00 (commit `da5d2c0`). Nothing was flashed and nothing was tes
 bench tests of "Verification and rollout" decide whether the firmware is right. Every installation stays on `LEGACY`. The firmware steps
 B1–B4, the bench tests and the rollout are open. See the status lines in "Implementation plan".
 
+**Status 2026-12-12, 23:05:** the owner flashed the bridge at home with the firmware of `da5d2c0`
+(build time 2026-12-12 22:56) and the application with `PiConfigurator` on `FAST` is deployed there
+(started 23:02, commit `adac69b`). The bridge answers at 125000 Bd and the
+nodes answer through it. The bench tests were skipped, so the watchdog, the send timeout and the
+handling of damaged frames are still not tested. `petr` and `pioa` are untouched.
+
 ## Summary
 
 Deployment `chuma` (`PiConfigurator`). A power outage of a fraction of a second on 2026-12-12 rebooted
@@ -301,6 +307,10 @@ caveats, lifecycle).
 **Status 2026-12-12, night:** B1–B4 written and compiled (XC8 3.00, 5967 bytes of program, 5653
 before) in `da5d2c0`, not flashed, not tested on the bench.
 
+**Status 2026-12-12, 23:05:** different from the order below: the bridge at home was flashed and the
+application deployed with `FAST` before any bench test (rollout step 3 before step 2). B1–B4 stay ⏳
+until the cases of step 2 are tested.
+
 Order: the application first (steps A1–A4, deployable to all three deployments at any time, the
 bridge switch on `LEGACY` everywhere), then the firmware on the bench (B1–B4), then the flash of the
 bridge at home together with the deploy that switches `PiConfigurator` to `FAST`.
@@ -346,7 +356,9 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
   - A send while no port is open throws an `IOException`, not a `NullPointerException`.
   - Test: a stream with a damaged frame followed by a good one gives the good packet.
   - After the deploy check `pi-petr`: the regular `Read failed` lines are gone and packets arrive.
-- ⏳ **A4 (item 8): bridge firmware generation.**
+- ✅ **A4 (item 8): bridge firmware generation.**
+  - 2026-12-12, 23:02: `PiConfigurator` returns `FAST`, `BridgeFirmwareTest` expects it; deployed
+    at home, log line `Bridge firmware: FAST, 125000 Bd`. Commit `adac69b`.
   - 2026-12-12: the switch is done (`BridgeFirmware`, `AbstractConfigurator.getBridgeFirmware()`,
     `PacketUartIO.setBaudRate()`, `Main`), test `BridgeFirmwareTest`. Open: `PiConfigurator` on
     `FAST`, together with the flash of the bridge; the test then expects `FAST` for it.
@@ -436,6 +448,12 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
    is off) and keep it as the `.hex` to roll back to. Flash the bridge and deploy the application
    with `PiConfigurator` on `FAST` together. Check the build time of node 1 and that every node logs
    `Initialization of node: ... succeeded`.
+   - ⏳ 2026-12-12, 23:02: flashed by the owner and deployed. Node 1 reports the build time
+     2026-12-12 22:56 and reset cause 60 (power-on); its initialization succeeded. The other nodes
+     were not rebooted, so they logged no initialization; within a minute 36 nodes (the bridge
+     included) got a `GetBuildTimeRequest` after their first heartbeat and all 36 answered. In the first minute the log has two `Damaged packet
+     dropped` lines right after the port was opened, no `Read failed` and no `No response`. Not
+     known here: whether the old firmware was read out first.
 4. ⏳ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
    timeout in the caveats, the lifecycle after a failed initialization, the debounce on the fast
    bridge, and the note about a replaced bridge on `petr` or `pioa`.
