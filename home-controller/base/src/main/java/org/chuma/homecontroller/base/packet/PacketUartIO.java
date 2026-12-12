@@ -13,13 +13,15 @@ public class PacketUartIO extends AbstractPacketUartIO {
     private static final int READ_TIMEOUT_MS = 10_000;
     PacketSerializer packetSerializer;
     AbstractSerialPortConnection serialPortConnection;
+    private volatile int baudRate;
 
     public PacketUartIO(String portName, int baudRate) {
+        this.baudRate = baudRate;
         packetSerializer = new PacketSerializer();
         serialPortConnection = new AbstractSerialPortConnection(portName) {
             @Override
             protected void initializePort() throws IOException {
-                if (serialPort.setComPortParameters(baudRate, 8, SerialPort.ONE_STOP_BIT, SerialPort.NO_PARITY)
+                if (serialPort.setComPortParameters(PacketUartIO.this.baudRate, 8, SerialPort.ONE_STOP_BIT, SerialPort.NO_PARITY)
                         && serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, READ_TIMEOUT_MS, 0)) {
                     log.debug("Serial port '[{}] {}' configured.", serialPort.getSystemPortPath(), serialPort.getDescriptivePortName());
                 } else {
@@ -32,6 +34,13 @@ public class PacketUartIO extends AbstractPacketUartIO {
                 readPacket(inputStream);
             }
         };
+    }
+
+    /**
+     * Sets the baud rate used when the port is opened; call it before {@link #start()}.
+     */
+    public void setBaudRate(int baudRate) {
+        this.baudRate = baudRate;
     }
 
     /**

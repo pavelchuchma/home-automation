@@ -14,6 +14,7 @@ import org.chuma.homecontroller.app.servlet.pages.Page;
 import org.chuma.homecontroller.app.servlet.simulation.SimulationPage;
 import org.chuma.homecontroller.app.servlet.simulation.SimulationWebSocketHandler;
 import org.chuma.homecontroller.app.servlet.ws.WebSocketHandler;
+import org.chuma.homecontroller.base.node.BridgeFirmware;
 import org.chuma.homecontroller.base.node.NodePin;
 import org.chuma.homecontroller.base.node.OutputNodePin;
 import org.chuma.homecontroller.base.packet.IPacketUartIO;
@@ -135,6 +136,13 @@ public abstract class AbstractConfigurator {
     }
 
     public abstract void configure();
+
+    /**
+     * Firmware generation of the bridge of this installation.
+     */
+    public BridgeFirmware getBridgeFirmware() {
+        return BridgeFirmware.LEGACY;
+    }
 
     public Servlet getServlet() {
         return servlet;

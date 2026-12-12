@@ -13,6 +13,7 @@ import org.chuma.homecontroller.base.utils.OptionsSingleton;
 import org.chuma.homecontroller.app.configurator.PiConfigurator;
 import org.chuma.homecontroller.app.configurator.PiPeConfigurator;
 import org.chuma.homecontroller.app.servlet.Servlet;
+import org.chuma.homecontroller.base.node.BridgeFirmware;
 import org.chuma.homecontroller.base.packet.IPacketUartIO;
 import org.chuma.homecontroller.base.packet.PacketUartIO;
 import org.chuma.homecontroller.base.packet.PacketUartIOException;
@@ -36,7 +37,7 @@ public class Main {
             if ("simulator".equals(bridgePortName)) {
                 packetUartIO = new SimulatedPacketUartIO();
             } else {
-                packetUartIO = new PacketUartIO(bridgePortName, 19200);
+                packetUartIO = new PacketUartIO(bridgePortName, BridgeFirmware.LEGACY.getBaudRate());
             }
 
             NodeInfoRegistry nodeInfoRegistry = new NodeInfoRegistry(packetUartIO);
@@ -44,6 +45,11 @@ public class Main {
             String hostName = InetAddress.getLocalHost().getHostName();
             AbstractConfigurator configurator = getConfigurator(nodeInfoRegistry);
             log.info("Hostname: {}, using configurator: {}", hostName, configurator.getClass());
+            if (packetUartIO instanceof PacketUartIO) {
+                BridgeFirmware bridgeFirmware = configurator.getBridgeFirmware();
+                log.info("Bridge firmware: {}, {} Bd", bridgeFirmware, bridgeFirmware.getBaudRate());
+                ((PacketUartIO) packetUartIO).setBaudRate(bridgeFirmware.getBaudRate());
+            }
             configurator.configure();
 
             nodeInfoRegistry.start();
