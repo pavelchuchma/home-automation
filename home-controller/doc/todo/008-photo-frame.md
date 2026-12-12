@@ -116,6 +116,10 @@ button with a door icon. 37 checks pass in headless Chrome.
 `tablet/doc/integration-design.md`, `tablet/README.md`; committed ("Document the door camera
 view on the tablet"). Open: step 6, the deploy and the checks on the tablet, on the owner's
 request. Nothing of the camera view is deployed and `doorCamera.streamUrl` is not set on the Pi.
+2026-12-12: ✅ the camera button of the frame shows 🎥 instead of 📷, and the console got 📷
+(photo frame) and 🎥 (door camera) below its widgets, shown only inside `/tablet`; see "Photo
+frame and camera buttons in the console". Checked in headless Chrome, not deployed, not tried on
+the tablet.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1635,6 +1639,24 @@ on the tablet" below, and by hand: a ring with the screen on, a ring with the sc
 in the quiet hours, movement, leaving the house through the vestibule (no camera), coming home,
 Home, Bzučák.
 
+⏳ 2026-12-07: the build with the door camera view and the review fixes runs on the Pi since
+2026-12-06 17:56, and `doorCamera.streamUrl` is set since 2026-12-07 (Ethernet address of the
+camera Pi; `Door camera control started` in the log, `GET /rest/doorcamera` names the stream).
+That address and the address of the tablet are reserved on the router (owner, 2026-12-07).
+Still open: nothing is tried on the tablet. FreeKiosk on the tablet did not answer (port 8080
+closed, the tablet answers a ping), so the screen control is parked since 2026-12-05 19:23 and
+after both restarts.
+
+⏳ 2026-12-07 (13:00): first try on the tablet by the owner. The screen control resumed with the
+sign of life of the page. 📷 shows the camera, and the door opener of the view opens the door.
+The log shows the rest of that try: `Door camera shown (door opener)`, so home-controller took
+the view on demand over, and 6 s later `Door camera hidden after 6 s (home)`, so Home ended it
+there. Afterwards the camera reported no client. Still to try by hand: a ring with the screen
+on and off, a ring in the quiet hours, movement, leaving through the vestibule, coming home.
+
+✅ 2026-12-12 (owner): leaving the house through the vestibule shows no camera. Still to try by
+hand: a ring with the screen on and off, a ring in the quiet hours, movement, coming home.
+
 ### To check on the tablet
 
 - ⬜ The WebSocket after a screen off: does it stay connected, or reconnect within about a second
@@ -1642,20 +1664,51 @@ Home, Bzučák.
   2026-12-06 (after the review): home-controller now pings the page every 60 s (finding 6 of
   `_012-door-camera-review-findings.md`). To see: whether the tablet answers with its screen
   off, i.e. whether the connection outlives 5 minutes of a dark screen.
-- ⬜ Removing the `<img>` really ends the stream (`clients` in `/state` of the camera back to 0).
+- ✅ Removing the `<img>` really ends the stream (`clients` in `/state` of the camera back to 0).
+  2026-12-07: `clients` was 0 a few minutes after the first view on the tablet.
 - ⬜ How long `pirVchH` stays active and how often it fires without a person (wind, sun, cats);
   from the log with `script/sensor_events.py`. It decides how often the camera shows.
 - ⬜ Delay of the picture at 30 fps ("slightly behind" on 2026-12-05); try 15 fps on the camera.
-- ⬜ A fixed address for the camera Pi's Ethernet interface (reservation on the router).
-- ⬜ The real stream in the FreeKiosk WebView: it plays in the `<img>`, the message goes away, and
+- ✅ A fixed address for the camera Pi's Ethernet interface (reservation on the router).
+  2026-12-07 (owner): reserved on the router; the tablet's address is reserved too.
+- ⏳ The real stream in the FreeKiosk WebView: it plays in the `<img>`, the message goes away, and
   what happens when the camera Pi drops out during a view (an `error` with the message and the
   retries, or a frozen picture).
+  2026-12-07 (owner): the stream shows in the view opened with 📷. A camera that drops out
+  during a view is not tried.
 - ⬜ The buttons over the video: size and place of Home and Bzučák, 📷 among the frame buttons.
 - ⬜ 2026-12-06 (after the review): the stream replaced every 5 s in the FreeKiosk WebView: no flicker at
   the change, `clients` in `/state` of the camera stays at 1 (2 for a moment) and is 0 after the
   view; the camera Pi unplugged during a view gives "Kamera nedostupná" within about 9 s.
 - ⬜ 2026-12-06 (after the review): the buttons dimmed for the first second: long enough against a stray
   tap, not annoying in a view opened with 📷.
+
+## Photo frame and camera buttons in the console (2026-12-12)
+
+Owner, 2026-12-12: 📷 reads as a camera for photos, so the door camera button of the frame
+shows 🎥. The console in `/tablet` gets two buttons below its widgets: 📷 starts the slideshow,
+🎥 shows the door camera.
+
+- ✅ `tablet.html`: the camera button of the frame shows 🎥 (`&#x1F3A5;`).
+- ✅ `floorPlan.js` adds a row with the two buttons after the widgets (`widgetTable` in the wide
+  view, `toolbarTable` otherwise). `floorPlan.css` hides the row without the body class
+  `in-tablet` and 🎥 without `has-camera`, so phones and computers that open `/` see nothing new,
+  and 📷 takes the whole width when there is no door camera.
+- ✅ `tablet.js` marks the console document at every load of the iframe and at every camera
+  state (`markConsole()`), and gives it `window.tabletShell` with `showFrame()` and
+  `openCamera()`. The shell pushes the classes, so it does not matter whether the console builds
+  its widgets before or after the shell's `onload`.
+- ✅ 📷 does what the idle timer does, at once. 🎥 opens a view on demand as from the frame: local
+  to the page, back to the console after `cameraSeconds` without a touch or by Home, taken over
+  by a view of home-controller.
+- ✅ Docs: `doc/photo-frame.md`, `doc/door-camera.md`.
+
+2026-12-12: checked in headless Chrome (1920 × 1200, over the DevTools protocol) against a small
+Python server with the static content, a fake `/rest/doorcamera` and a minimal web socket that
+sends one state; 18 checks pass: with a door camera both buttons below the last widget, 🎥 opens
+the camera and Home brings the console back, 📷 starts the frame; without a door camera only 📷;
+`/` opened on its own shows no buttons. ⬜ Deploy and a look on the tablet (size and place of the
+buttons).
 
 ## Open points
 

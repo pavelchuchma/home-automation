@@ -47,6 +47,29 @@ body.wide #widgetTable svg {
     margin-bottom: var(--gap);
 }
 
+/* photo frame and door camera buttons, shown only in the wall tablet shell, which sets the body classes */
+body:not(.in-tablet) .tabletButtons,
+body:not(.has-camera) .tabletButtons button[data-action="camera"] {
+    display: none;
+}
+
+.tabletButtons {
+    display: flex;
+    gap: 4px;
+    width: 110px;
+}
+
+.tabletButtons button {
+    flex: 1;
+    height: 50px;
+    padding: 0;
+    border: 1px solid black;
+    background: lightgray;
+    font-size: 28px;
+    line-height: 1;
+    cursor: pointer;
+}
+
 div.gray {
     color: gray;
     font-size: .5em;

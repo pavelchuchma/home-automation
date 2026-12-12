@@ -5,7 +5,9 @@
  * door camera as a layer above both.
  * The frame starts after a time without a touch; the console is hidden meanwhile, so it does not poll.
  * The camera covers the view that is shown, and that view comes back after it. home-controller says over a web
- * socket when to show it (door bell, movement at the entrance); the camera button of the frame opens it on demand.
+ * socket when to show it (door bell, movement at the entrance); the camera button of the frame or of the console
+ * opens it on demand. The console shows its photo frame and camera buttons only here: the page marks the console
+ * document with body classes and gives it window.tabletShell to call.
  * The page reports itself to home-controller (sign of life: loaded, visible again, touched), which keeps the screen
  * on and resumes the screen control.
  */
@@ -27,7 +29,7 @@ let photoFrame;
 let doorCamera;
 let idleTimer = null;
 let lastTouchReport = 0;
-// null = no camera view; 'server' = shown by home-controller; 'demand' = opened by the camera button
+// null = no camera view; 'server' = shown by home-controller; 'demand' = opened by a camera button
 let cameraView = null;
 // the view the camera covers: true = the photo frame, false = the console
 let frameUnderCamera = false;
@@ -42,6 +44,8 @@ window.onload = function () {
     photoFrame = new PhotoFrame(document.getElementById('photoFrame'), config, showConsole, reloadForNewSet,
         () => openCamera('demand'));
     doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: onCameraHome});
+    // called by the buttons of the console
+    window.tabletShell = {showFrame, openCamera: () => openCamera('demand')};
 
     ACTIVITY_EVENTS.forEach(type => document.addEventListener(type, onActivity, {passive: true}));
     // the first console document is already loaded here (window.onload waits for the iframe), and the document
@@ -72,6 +76,20 @@ window.onload = function () {
             ACTIVITY_EVENTS.forEach(type => consoleFrame.contentDocument.addEventListener(type, onActivity, {passive: true}));
         } catch (e) {
             console.error('Tablet: cannot watch the console for touches', e);
+        }
+        markConsole();
+    }
+
+    /** Body classes of the console document: in-tablet shows its tablet buttons, has-camera the camera one. */
+    function markConsole() {
+        try {
+            const body = consoleFrame.contentDocument.body;
+            if (body !== null) {
+                body.classList.add('in-tablet');
+                body.classList.toggle('has-camera', cameraStreamUrl !== null);
+            }
+        } catch (e) {
+            console.error('Tablet: cannot mark the console', e);
         }
     }
 
@@ -195,6 +213,7 @@ window.onload = function () {
     function onCameraState(state) {
         cameraStreamUrl = state.streamUrl;
         document.getElementById('photoFrame').classList.add('has-camera');
+        markConsole();
         if (state.show) {
             openCamera('server');
         } else if (cameraView === 'server') {

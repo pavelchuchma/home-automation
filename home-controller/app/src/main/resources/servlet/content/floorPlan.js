@@ -60,6 +60,7 @@ function onLoadContinue(floors) {
             td.id = 'td-' + additionalToolbar.canvasId;
             additionalToolbar.onCanvasCreated();
         }
+        addTabletButtons(widgetTable);
 
         status = new Status('/rest/all/status', 750, function () {
             drawItems();
@@ -67,6 +68,30 @@ function onLoadContinue(floors) {
         status.startRefresh();
     } catch (e) {
         printException(e);
+    }
+}
+
+/** Photo frame and door camera buttons below the widgets; visible only in the wall tablet shell, see tablet.js. */
+function addTabletButtons(table) {
+    const buttons = table.appendChild(document.createElement('tr')).appendChild(document.createElement('td'))
+        .appendChild(document.createElement('div'));
+    buttons.className = 'tabletButtons';
+    const definitions = [
+        {action: 'frame', label: '\u{1F4F7}', title: 'Fotky', run: shell => shell.showFrame()},
+        {action: 'camera', label: '\u{1F3A5}', title: 'Kamera u dveří', run: shell => shell.openCamera()},
+    ];
+    for (const definition of definitions) {
+        const button = buttons.appendChild(document.createElement('button'));
+        button.type = 'button';
+        button.dataset.action = definition.action;
+        button.title = definition.title;
+        button.textContent = definition.label;
+        button.addEventListener('click', () => {
+            const shell = window.parent.tabletShell;
+            if (shell !== undefined) {
+                definition.run(shell);
+            }
+        });
     }
 }
 

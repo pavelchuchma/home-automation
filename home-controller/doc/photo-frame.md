@@ -71,7 +71,7 @@ not shown. Example in `Install.md` §16.
 Page timings in `getPhotoFrameConfig()`: `idleSeconds` (60, without a touch before the
 console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
 `dayRefillDistance` (5), `dayReturnSeconds` (60), `cameraSeconds` (60, a door camera opened
-by its button closes without a touch).
+by a button closes without a touch).
 
 ## Files on the flash drive
 
@@ -133,8 +133,13 @@ Phones and computers open `/` and never see the frame.
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
   ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`; `/tablet#frame`
   starts in the frame.
-- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 📷 door camera
+- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 🎥 door camera
   (only when home-controller has one), home, next.
+- Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
+  (only when home-controller has one). The console shows them only inside `/tablet`: the
+  shell sets the body classes `in-tablet` and `has-camera` of the console document at every
+  load of the iframe, and the buttons call `window.tabletShell` of the shell
+  (`addTabletButtons()` in `floorPlan.js`).
 - The door camera covers the console or the frame and gives the view back afterwards
   ([door-camera.md](door-camera.md#page)). The frame is paused meanwhile (`pause()`,
   `resume()`): it keeps its photo and its day view, and the time of the photo, or the time

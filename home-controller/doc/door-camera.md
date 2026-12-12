@@ -183,6 +183,11 @@ stream. Not deployed, not turned on on the Pi (the option is empty) and not trie
 tablet yet. The findings of its code review are in
 `todo/_012-door-camera-review-findings.md`.
 
+Status 2026-12-07: deployed on the Pi (the build of 2026-12-06) and turned on: the option is
+set and the log says `Door camera control started`. First try on the tablet (owner): 📷 shows
+the camera and the door opener of the view opens the door. A ring, movement and the wake of the
+screen for a view are not tried yet; the list is in todo 008, "To check on the tablet".
+
 The tablet page `/tablet` ([photo-frame.md](photo-frame.md)) has the camera as a layer above
 the console and the photo frame. `DoorCameraController` in home-controller decides when it
 shows; the page only follows. Only the Pi deployment (`PiConfigurator`) has it, and only
@@ -205,7 +210,7 @@ The view is on while one of its parts holds:
 - **Limit:** after a movement view ran into its 3 minutes, the PIR starts a view again only
   when it was inactive for 60 s before the activation.
 - **Home** ends the whole view and mutes the PIR; a ring right after it shows the camera again.
-  Home in a view on demand (📷) only closes that view and mutes nothing.
+  Home in a view on demand (🎥) only closes that view and mutes nothing.
 - Accepted: somebody coming home is seen by the entrance PIR first, so the camera shows for
   the few seconds until a vestibule PIR mutes it.
 - The times are constants in `PiConfigurator.createDoorCameraController()`.
@@ -243,12 +248,13 @@ The view is on while one of its parts holds:
   bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no confirmation, and stays
   green for those 5 s. Both ignore taps for the first second after the view appears and are
   dimmed meanwhile, so a tap aimed at the console or the frame below opens no door.
-- 📷 among the photo frame buttons opens the view on demand. It is local to the page: closed
-  after 60 s without a touch (`cameraSeconds` in `getPhotoFrameConfig()`), back to the frame.
-  A view of home-controller takes it over and then ends it.
+- 🎥 among the photo frame buttons, or below the widgets of the console, opens the view on
+  demand. It is local to the page: closed after 60 s without a touch (`cameraSeconds` in
+  `getPhotoFrameConfig()`), back to the frame or the console it covered. A view of
+  home-controller takes it over and then ends it.
 - The page asks `GET /rest/doorcamera` at its load and opens the web socket when the answer
   names a stream. While home-controller has no door camera it asks again every 30 s, and
-  there is no 📷 button.
+  there is no 🎥 button.
 - When the socket is closed for 10 s, a view shown by home-controller is closed, so a stopped
   home-controller does not leave the camera on. The socket reconnects every second. The page
   asks for the state again when it becomes visible.
