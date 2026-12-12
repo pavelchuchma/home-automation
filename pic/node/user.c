@@ -271,6 +271,8 @@ void processEnablePwmRequest() {
         configureOscillator(receivedPacket.data[1]);
         setupCanBus(receivedPacket.data[2]);
 
+        // Timer2 is the time base of CCP1 now: the main loop steps the software PWM
+        PIE1bits.TMR2IE = 0;
         // PWM Period = (PR2) + 1] * 4 * TOSC
         PR2 = 15;
         // start timer

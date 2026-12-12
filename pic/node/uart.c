@@ -235,11 +235,13 @@ static void can_selectTransmitBuffer(void) {
  * Waits until the previous frame is sent. Returns 0 if it was not sent in time.
  */
 static char can_waitForTransmitBuffer(unsigned short loopsPerMHz) {
-    unsigned short loopsLeft = loopsPerMHz * getCpuFrequency();
-    while (MAPPED_CONbits.MAPPED_TXREQ) {
-        if (--loopsLeft == 0) return 0;
+    // counted per MHz: the product does not fit 16 bits at 64 MHz
+    for (char mhz = getCpuFrequency(); mhz; mhz--) {
+        for (unsigned short loopsLeft = loopsPerMHz; loopsLeft; loopsLeft--) {
+            if (!MAPPED_CONbits.MAPPED_TXREQ) return 1;
+        }
     }
-    return 1;
+    return 0;
 }
 
 char can_sendPacket(Packet *source) {

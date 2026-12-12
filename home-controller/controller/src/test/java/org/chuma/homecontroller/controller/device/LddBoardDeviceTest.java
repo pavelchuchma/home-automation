@@ -5,14 +5,33 @@ import java.io.IOException;
 import junit.framework.TestCase;
 import org.junit.Assert;
 
+import org.chuma.homecontroller.base.node.CpuFrequency;
 import org.chuma.homecontroller.base.node.Node;
 import org.chuma.homecontroller.base.node.Pin;
+import org.chuma.homecontroller.base.packet.Packet;
 import org.chuma.homecontroller.base.packet.simulation.SimulatedNode;
 import org.chuma.homecontroller.base.packet.simulation.SimulatedPacketUartIO;
 import org.chuma.homecontroller.controller.actor.LddActor;
 
 @SuppressWarnings("PointlessArithmeticExpression")
 public class LddBoardDeviceTest extends TestCase {
+    public void testRequiredCpuFrequency() throws IOException {
+        try (SimulatedPacketUartIO sim = new SimulatedPacketUartIO()) {
+            sim.start();
+            Node n = new Node(-1, "testA", sim);
+            sim.registerNode(n);
+            assertEquals(CpuFrequency.sixtyFourMHz,
+                    new LddBoardDevice("test1", n, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0).getRequiredCpuFrequency());
+        }
+    }
+
+    public void testSetFrequencyPacket() {
+        Packet packet = Packet.createMsgSetFrequency(29, CpuFrequency.sixtyFourMHz.getValue());
+        // the frequency and the CAN baud rate prescaler, which is the maximum of its 6 bits
+        Assert.assertArrayEquals(new int[]{64, 63}, packet.data);
+        assertEquals(CpuFrequency.sixtyFourMHz, CpuFrequency.get(64));
+    }
+
     public void testSwitching() throws IOException {
         try (SimulatedPacketUartIO sim = new SimulatedPacketUartIO()) {
             sim.start();
@@ -46,8 +65,8 @@ public class LddBoardDeviceTest extends TestCase {
             exp.setTrisZeroes(Pin.pinA5, Pin.pinA3, Pin.pinA2, Pin.pinA0, Pin.pinB4, Pin.pinB5);
             exp.assetState();
 
-            Assert.assertEquals("Use switchOn(double value, Object actionData)",
-                    Assert.assertThrows(IllegalStateException.class, () -> ldd11.switchOn(null)).getMessage());
+            ldd11.switchOn(null);
+            Assert.assertEquals(maxPwm11, sn.getManualPwm(Pin.pinB5));
 
             Assert.assertEquals("The value 5.0 is not in the specified inclusive range of 0.0 to 1.0",
                     Assert.assertThrows(IllegalArgumentException.class, () -> ldd11.switchOn(5, null)).getMessage());

@@ -252,7 +252,10 @@ void main(void) {
             }
         }
 
-        doManualPwm();
+        // at 64 MHz Timer2 steps the software PWM
+        if (!PIE1bits.TMR2IE) {
+            doManualPwm();
+        }
 
         if (loopCounter++ == 3) {
             loopCounter = 0;

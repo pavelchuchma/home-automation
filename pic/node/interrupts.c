@@ -27,6 +27,13 @@
 /* High-priority service */
 
 volatile static unsigned short timerEventPrescaler = 0;
+volatile static char manualPwmPosition = 0;
+
+// one step of the software PWM on a port: its PWM pins get the table values, the other pins stay
+#define MANUAL_PWM_STEP(lat, index) \
+    if (manualPwmPortData[index].mask) { \
+        lat = (unsigned char) ((lat & ~manualPwmPortData[index].mask) | manualPwmPortData[index].data[manualPwmPosition]); \
+    }
 
 #if defined(__XC) || defined(HI_TECH_C)
 void __interrupt(high_priority) high_isr(void)
@@ -48,7 +55,16 @@ void high_isr(void)
       /* High Priority interrupt routine code here. */
 
       /* Determine which flag generated the interrupt */
-    if (PIR1bits.RCIF && PIE1bits.RCIE) {
+    if (PIR1bits.TMR2IF && PIE1bits.TMR2IE) {
+        // software PWM step
+        PIR1bits.TMR2IF = 0;
+        MANUAL_PWM_STEP(LATA, 0);
+        MANUAL_PWM_STEP(LATB, 1);
+        MANUAL_PWM_STEP(LATC, 2);
+        if (++manualPwmPosition == PWM_RESOLUTION) {
+            manualPwmPosition = 0;
+        }
+    } else if (PIR1bits.RCIF && PIE1bits.RCIE) {
         // UART Receive
         if (RCSTAbits.OERR) {
             // An "overrun error" occurs when the receiver cannot process the character that just came in before the next one arrives.

@@ -12,7 +12,8 @@ import org.chuma.homecontroller.base.node.PwmOutputNodePin;
 public class LddBoardDevice extends AbstractConnectedDevice {
     public LddBoardDevice(String id, Node node, int connectorNumber, double ldd1Current, double ldd2Current,
                           double ldd3Current, double ldd4Current, double ldd5Current, double ldd6Current) {
-        super(id, node, connectorNumber, true, CpuFrequency.sixteenMHz);
+        // at 64 MHz the node steps the software PWM by a timer, 1 kHz
+        super(id, node, connectorNumber, true, CpuFrequency.sixtyFourMHz);
 
         pins[5] = new LddNodePin(this, "ldd1", node, getPin(connectorNumber, 6), ldd1Current);
         pins[4] = new LddNodePin(this, "ldd2", node, getPin(connectorNumber, 5), ldd2Current);

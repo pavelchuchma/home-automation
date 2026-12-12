@@ -50,7 +50,7 @@ volatile char checkInput;
  * Returns CPU Frequency in MHz
  */
 char getCpuFrequency(void) {
-    if ((OSCCON & 0b01110000) == 0b01110000) return 16;
+    if ((OSCCON & 0b01110000) == 0b01110000) return OSCTUNEbits.PLLEN ? 64 : 16;
     if ((OSCCON & 0b01110000) == 0b01100000) return 8;
     if ((OSCCON & 0b01110000) == 0b01010000) return 4;
     if ((OSCCON & 0b01110000) == 0b01000000) return 2;
@@ -64,8 +64,18 @@ void configureOscillator(char freqMHz) {
     heartBeatPeriod = heartBeatPeriod / getCpuFrequency() * freqMHz;
 
     // Oscillator setup
-    OSCTUNE = 0b00000000; //INTSRC PLLEN ? TUN4 TUN3 TUN2 TUN1 TUN0
-    if (freqMHz == 16) {
+    if (freqMHz == 64) {
+        if (getCpuFrequency() != 64) {
+            // 16 MHz, then the PLL, then the primary oscillator (SCS = 00): only that one goes through the PLL
+            OSCCON = 0b01110010; //IDLEN IRCF2 IRCF1 IRCF0 OSTS IOFS SCS1 SCS0
+            OSCTUNE = 0b01000000; //INTSRC PLLEN ? TUN4 TUN3 TUN2 TUN1 TUN0
+            OSCCON = 0b01110000; //IDLEN IRCF2 IRCF1 IRCF0 OSTS IOFS SCS1 SCS0
+            // the clock switches to the PLL when it has locked, 2 ms at most
+            for (unsigned short i = 8000; i; i--) {
+                CLRWDT();
+            }
+        }
+    } else if (freqMHz == 16) {
         OSCCON = 0b01110010; //IDLEN IRCF2 IRCF1 IRCF0 OSTS IOFS SCS1 SCS0
     } else if (freqMHz == 8) {
         OSCCON = 0b01100010; //IDLEN IRCF2 IRCF1 IRCF0 OSTS IOFS SCS1 SCS0
@@ -77,11 +87,25 @@ void configureOscillator(char freqMHz) {
         //set 1 MHz
         OSCCON = 0b00110010; //IDLEN IRCF2 IRCF1 IRCF0 OSTS IOFS SCS1 SCS0
     }
+    if (freqMHz != 64) {
+        // PLL off, after the clock has left it
+        OSCTUNE = 0b00000000; //INTSRC PLLEN ? TUN4 TUN3 TUN2 TUN1 TUN0
+    }
 
     // wait until new clock source is stable
 #if !defined (__DEBUG)
     while (!OSCCONbits.HFIOFS);
 #endif
+
+    if (freqMHz == 64) {
+        // Timer2 steps the software PWM: 16 MHz / 4 / 83 = 48.2 kHz, 48 steps = 1004 Hz
+        PR2 = 82;
+        T2CON = 0b00000101; // ? T2OUTPS3 T2OUTPS2 T2OUTPS1 T2OUTPS0 TMR2ON T2CKPS1 T2CKPS0
+        PIE1bits.TMR2IE = 1;
+    } else {
+        // the main loop steps the software PWM
+        PIE1bits.TMR2IE = 0;
+    }
 
     /* Typical actions in this function are to tweak the oscillator tuning
     register, select new clock sources, and to wait until new clock sources
