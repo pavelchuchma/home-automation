@@ -17,8 +17,13 @@ home-controller (Pi)  --USB/serial 19200 Bd-->  node 1 (bridge)  --CAN 62.5 kb/s
 - Node 1 is an ordinary board with the
   [USB-CAN bridge](../../pcb/usb-bridge/usb-bridge.md) (CH340E USB/TTL module
   and a packet LED) plugged into `PORT3`. Only `PORT3` carries the PIC UART pins.
-- The serial port is `system.bridge.port` in `cfg/app.properties`; the baud
-  rate is fixed in `Main` (`new PacketUartIO(port, 19200)`).
+- The serial port is `system.bridge.port` in `cfg/app.properties`. The baud
+  rate follows the firmware generation of the bridge, which the configurator
+  of the installation gives (`AbstractConfigurator.getBridgeFirmware()`):
+  `LEGACY` is 19200 Bd, `FAST` is 125000 Bd. Every installation is on `LEGACY`;
+  the fast bridge firmware is planned in
+  [`todo/013`](todo/013-bridge-hangs-after-power-outage.md). A wrong generation
+  leaves the bridge silent.
 
 ## Firmware (`pic/node`)
 
@@ -56,6 +61,9 @@ its own ID. Message types are in `Constants.h` and mirrored in
 - CRC = `length + all bytes + eighth bits`, low 7 bits.
 - At most 9 bytes per frame. The PIC receives into a 32-byte ring buffer in
   the ISR.
+- The application drops a damaged frame with the WARN `Damaged packet dropped`
+  and reads on; a quiet line is no error. `Read failed` means an I/O error of
+  the serial port, after which the port is closed and opened again.
 
 ### CAN mapping (`can_readPacket` / `can_sendPacket`)
 
@@ -74,6 +82,15 @@ its own ID. Message types are in `Constants.h` and mirrored in
    `NodeListener.onReboot` runs `Node.initialize()`: heartbeat period 60 s,
    `SetPort` with value, event mask and TRIS for each used port, and
    `SetFrequency` if a device needs it. Then `MSG_InitializationFinished` is sent.
+   - An initialization is tried 5 times with a growing pause. When it still
+     fails (`Initialization of node: ... FAILED`), nothing is sent: the node
+     keeps asking and its next `MSG_OnReboot` starts a new attempt. A node that
+     got `MSG_InitializationFinished` never asks again, so it must not get it
+     with its ports not configured.
+   - A repeated `MSG_OnReboot` starts nothing while the initialization of that
+     node is queued or running. When its counter did not grow, the node
+     rebooted again during the initialization, and that initialization is not
+     finished either.
 3. From then on the node sends `MSG_OnHeartBeat` and, for pins in the event
    mask, `MSG_OnPortXPinChange` (changed-bits mask + values). Debounce is
    `PIN_CHANGE_LOOP_COUNT` (37) main-loop passes per pin.

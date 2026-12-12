@@ -21,6 +21,10 @@ owner on the way: the settle delay of item 4 is dropped, the fast bridge is hard
 (no build switch), the serial reader fix (A3) belongs to this issue, and a keepalive between the
 application and the bridge (B5) is not wanted. Still nothing implemented.
 
+**Status 2026-12-12, evening:** the application steps A1–A4 are implemented and their unit tests
+pass (commits `fe05081`, `8938253`, `6d8c596`); not deployed yet. Every installation stays on `LEGACY`. The firmware steps
+B1–B4, the bench tests and the rollout are open. See the status lines in "Implementation plan".
+
 ## Summary
 
 Deployment `chuma` (`PiConfigurator`). A power outage of a fraction of a second on 2026-12-12 rebooted
@@ -287,13 +291,20 @@ caveats, lifecycle).
 
 **Status 2026-12-12:** planned with the owner, nothing implemented yet.
 
+**Status 2026-12-12, evening:** A1–A4 implemented: A1 and A2 in `fe05081`, A3 in `8938253`, A4 in
+`6d8c596`. Not deployed. B1–B4 and the rollout are open.
+
 Order: the application first (steps A1–A4, deployable to all three deployments at any time, the
 bridge switch on `LEGACY` everywhere), then the firmware on the bench (B1–B4), then the flash of the
 bridge at home together with the deploy that switches `PiConfigurator` to `FAST`.
 
 ### Application (all deployments)
 
-- ⬜ **A1 (items 5 and 4): initialization result and duplicate `OnReboot`** (`Node.java:449`, `:469`).
+- ✅ **A1 (items 5 and 4): initialization result and duplicate `OnReboot`** (`Node.java:449`, `:469`).
+  - 2026-12-12: done in `Node` (`onRebootReceived`, `initialize()`), tests in `NodeOfflineTest`.
+    The optional wait for the heartbeat after `InitializationFinished` is not done: a firmware that
+    does not send it would add an ERROR `No response` to every initialization, and the firmware of
+    the other deployments cannot be checked.
   - `Node.initialize()` returns `boolean` and records a failure in a flag of `Node`. The `OnReboot`
     branch clears the flag, calls the `onReboot` listeners and, when the flag is set, ends without
     `setInitializationFinished()` and without the `onInitialized` listeners. `Listener.onReboot`
@@ -313,10 +324,14 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
     unanswered (no `InitializationFinished`, no `onInitialized`, the next `OnReboot` starts a new
     attempt); a duplicate `OnReboot` during a running initialization (one initialization only); an
     `OnReboot` with a counter that did not grow (no `InitializationFinished`).
-- ⬜ **A2 (item 4): retry policy** (`Node.java:484`). 5 attempts instead of 20, with a growing pause
+- ✅ **A2 (item 4): retry policy** (`Node.java:484`).
+  - 2026-12-12: done, `INITIALIZATION_ATTEMPTS = 5`, pauses of 100, 200, 400 and 800 ms. 5 attempts instead of 20, with a growing pause
   between them (about 100 ms doubling), slept outside `typeInitializationLock` so other nodes go
   on. A node that still fails is tried again at its next `OnReboot` (A1).
-- ⬜ **A3: serial reader** (`AbstractSerialPortConnection`, `PacketUartIO`, `PacketSerializer`).
+- ✅ **A3: serial reader** (`AbstractSerialPortConnection`, `PacketUartIO`, `PacketSerializer`).
+  - 2026-12-12: done. `PacketFormatException` for a damaged frame (logged as the WARN
+    `Damaged packet dropped`), read timeout 10 s and ignored, test `PacketUartIOReaderTest` in the
+    `base` module. The check on `pi-petr` waits for the deploy.
   - A CRC failure gets its own exception type; the reader logs it and reads on. `PacketSerializer`
     already clears its buffer.
   - A read timeout is not an error: read on. Set a timeout that fits `VTIME` (at most 25 s) or none.
@@ -324,7 +339,10 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
   - A send while no port is open throws an `IOException`, not a `NullPointerException`.
   - Test: a stream with a damaged frame followed by a good one gives the good packet.
   - After the deploy check `pi-petr`: the regular `Read failed` lines are gone and packets arrive.
-- ⬜ **A4 (item 8): bridge firmware generation.**
+- ⏳ **A4 (item 8): bridge firmware generation.**
+  - 2026-12-12: the switch is done (`BridgeFirmware`, `AbstractConfigurator.getBridgeFirmware()`,
+    `PacketUartIO.setBaudRate()`, `Main`), test `BridgeFirmwareTest`. Open: `PiConfigurator` on
+    `FAST`, together with the flash of the bridge; the test then expects `FAST` for it.
   - `enum BridgeFirmware { LEGACY(19200), FAST(125000) }`; `AbstractConfigurator.getBridgeFirmware()`
     returns `LEGACY`.
   - `PacketUartIO.setBaudRate()`, called by `Main` after the configurator is chosen and before
@@ -370,8 +388,19 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
 
 ### Verification and rollout
 
-1. ⬜ Application: unit tests of A1–A4, none of them touching a real device. Deploy to the three
+1. ⏳ Application: unit tests of A1–A4, none of them touching a real device. Deploy to the three
    deployments when the owner asks; it does not depend on the firmware.
+   - 2026-12-12: `NodeOfflineTest`, `PacketUartIOReaderTest` and `BridgeFirmwareTest` pass.
+     Three older tests failed before the change and still fail:
+     `PacketSerializerTest.testReadPacketByParts` (expects `null` at the end of the stream, gets an
+     `EOFException`) and `PacketUartIOTest.testRequestResponse` and `testListeners` in the
+     `controller` module (they send without an open port and expect listeners to be called in the
+     calling thread). Not deployed.
+   - 2026-12-12: `testReadPacketByParts` described a behaviour the serializer has not had since at
+     least 2022 (`null` at the end of the stream, the unfinished packet kept). Rewritten as
+     `testEndOfStreamInsidePacket`: the end of the stream throws an `EOFException` and the next
+     packet is read from its beginning. `PacketSerializerTest` passes; the two `PacketUartIOTest`
+     tests still fail.
 2. ⬜ Firmware on the bench (a bridge board, one node, the CH340 on a computer):
    - CAN bus disconnected: the bridge keeps answering `Echo` to node 1, `canSendTimeoutCount` grows,
      and the traffic continues after the bus is connected again, without a reset.
@@ -385,6 +414,8 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
    is off) and keep it as the `.hex` to roll back to. Flash the bridge and deploy the application
    with `PiConfigurator` on `FAST` together. Check the build time of node 1 and that every node logs
    `Initialization of node: ... succeeded`.
-4. ⬜ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
+4. ⏳ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
    timeout in the caveats, the lifecycle after a failed initialization, the debounce on the fast
    bridge, and the note about a replaced bridge on `petr` or `pioa`.
+   - 2026-12-12: the baud rate per generation, the serial reader and the lifecycle after a failed
+     initialization are written. The firmware parts wait for B1–B4.
