@@ -65,7 +65,8 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
   variable, see "Reading node memory") and sends the new one. After 3 timeouts in a row it starts the CAN module again.
 - The watchdog, the send timeout and the 16 MHz bridge are in the source since
   todo 013. A node keeps the build it was flashed with: its build time is on
-  the node info page.
+  the node info page. Neither the watchdog nor the send timeout has been
+  triggered on hardware yet.
 
 ## Protocol
 

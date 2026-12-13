@@ -2,10 +2,11 @@
 id: 013
 title: The bridge node hangs after a power outage and the node bus stays dead
 type: bug
-status: open
+status: done
 priority: high
 component: controller
 created: 2026-12-12
+resolved: 2026-12-13
 ---
 
 # The bridge node hangs after a power outage and the node bus stays dead
@@ -34,6 +35,11 @@ B1–B4, the bench tests and the rollout are open. See the status lines in "Impl
 (started 23:02, commit `adac69b`). The bridge answers at 125000 Bd and the
 nodes answer through it. The bench tests were skipped, so the watchdog, the send timeout and the
 handling of damaged frames are still not tested. `petr` and `pioa` are untouched.
+
+**Status 2026-12-13, closed:** closed by the owner without the bench tests. The watchdog, the send
+timeout and the handling of damaged frames have never been triggered on hardware; real operation
+is the test, and the owner comes back to this issue if a problem shows. What runs where and what
+is unchecked is in "Resolution".
 
 ## Summary
 
@@ -177,13 +183,14 @@ What this means for the items below:
 | 8 | bridge firmware and application | needs the switch in the configurator |
 | 6 | every node | dropped |
 
-1. ⬜ **Firmware: watchdog.** Enable the watchdog in software (`WDTEN = SWDTDIS` or `ON`, `SWDTEN = 1`
+1. ✅ **Firmware: watchdog.** Enable the watchdog in software (`WDTEN = SWDTDIS` or `ON`, `SWDTEN = 1`
    after init) with a period of a few seconds and `CLRWDT()` once per main loop pass. Any stuck node
    then resets itself; a bridge reset is followed by `OnReboot` and a normal initialization. Check that
    no legitimate path (frequency change in `processSetFrequencyRequest`, start-up delay) runs longer
    than the period.
    - 2026-12-12: planned as step B3.
-2. ⬜ **Firmware: timeout in `can_sendPacket`.** Bound the `TXREQ` wait (a loop counter scaled by
+   - 2026-12-13: in the bridge at home and in nodes 19, 24 and 29. Never triggered.
+2. ✅ **Firmware: timeout in `can_sendPacket`.** Bound the `TXREQ` wait (a loop counter scaled by
    `getCpuFrequency()`), then abort the frame (`TXABT` / clear `TXREQ`), count it in a diagnostic
    counter and go on. The bridge then drops a frame instead of stopping. Keep it even with the
    watchdog: a dropped frame is cheaper than a reset.
@@ -192,13 +199,14 @@ What this means for the items below:
    clearing the watchdog.
    - 2026-12-12: planned as step B2, with a reinitialization of the CAN module and not a reset of
      the PIC.
+   - 2026-12-13: in the bridge at home and in nodes 19, 24 and 29. Never triggered.
 3. ❌ **Application: bridge silence alarm.** With 28 nodes and a 60 s heartbeat a packet arrives every
    ~2 s. When nothing arrives from the bridge for about 2 minutes, log one ERROR, show it in the UI /
    metrics and send a notification; log recovery once. Optional: send `EchoRequest` to node 1 first to
    tell a silent bus from a dead bridge.
    - 2026-12-12, decided by the owner: not wanted. A dead bus is obvious at once in the house, and
      the log already holds plenty of errors when it happens.
-4. ⬜ **Application: gentler start-up after a mass reboot.** Drop duplicate `OnReboot` handling for a
+4. ✅ **Application: gentler start-up after a mass reboot.** Drop duplicate `OnReboot` handling for a
    node whose initialization is queued or running; wait a few seconds after the first `OnReboot` burst
    before initializing; consider a longer response timeout (e.g. `SLOW_RESPONSE_TIMEOUT`) or a small
    back-off between attempts while many nodes are pending, so the retries do not flood the bridge.
@@ -210,7 +218,7 @@ What this means for the items below:
      initialization of 36 nodes took 12 s, so the next burst arrives in the middle anyway. The
      benefit is not shown: 28 `OnReboot` frames take about 90 ms of the 1.1 s on the UART. Steps A1
      and A2 already lower the load.
-5. ⬜ **Application: do not mark a failed node initialized.** Send `InitializationFinished` only after
+5. ✅ **Application: do not mark a failed node initialized.** Send `InitializationFinished` only after
    a successful `doInitialization`; after `FAILED`, try `reset()` on the node (it reboots and asks
    again) or leave it uninitialized so its next `OnReboot` triggers a new attempt.
    - Why it matters: a node sends `OnReboot` every 10 s until it gets `InitializationFinished`, then
@@ -246,7 +254,7 @@ What this means for the items below:
    - 2026-12-12, decided by the owner: dropped. The watchdog (item 1) resets a stuck bridge by
      itself, and a bridge whose loop runs but whose CAN is stuck is handled in firmware (item 2).
      A hardware change is not possible on the remote deployments anyway.
-8. ⬜ **Faster bridge, selected per deployment.** The UART at 19200 Bd (~4.7 ms per frame) is 3–4
+8. ✅ **Faster bridge, selected per deployment.** The UART at 19200 Bd (~4.7 ms per frame) is 3–4
    times slower than the CAN bus (~1–1.8 ms per frame), so a burst like the 28 reboot frames fills
    the 8-buffer CAN FIFO of the bridge and the bridge falls behind.
    - Firmware, bridge only (`nodeId == NODE_ROUTER`): run at 16 MHz from the internal oscillator
@@ -371,13 +379,17 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
 
 ### Firmware (bridge at home, one flash)
 
-- ⏳ **B1: `uart_readPacket`** (`pic/node/uart.c:89`).
+- ✅ **B1: `uart_readPacket`** (`pic/node/uart.c:89`).
+  - 2026-12-13: runs in the bridge at home. Damaged frames were not sent to it on purpose; closed
+    without that test.
   - 2026-12-12: written. The expectations of `testUart01` in `UnitTest1.c` still hold by reading;
     the test was not run. Accept a terminator only at index 3 to 8; keep
   the eighth-bits byte in a local variable and write nothing past `bytes[6]`; decrement `packetCount`
   whenever a terminator is consumed; count everything else as a receive error. A cheap correction,
   not the cause of the hang. Only the bridge runs this code.
-- ⏳ **B2 (item 2): timeout in `can_sendPacket`** (`pic/node/uart.c:226`).
+- ✅ **B2 (item 2): timeout in `can_sendPacket`** (`pic/node/uart.c:226`).
+  - 2026-12-13: runs in the bridge at home; `canSendTimeoutCount` was 0 on 2026-12-12, so the
+    timeout has never fired. Closed without the test with the bus disconnected.
   - 2026-12-12: written. A pass of the wait loop takes 15 instruction cycles in the listing, so
     1700 passes per MHz give about 100 ms. After the abort the code waits up to about 5 ms for
     `TXREQ` to clear and starts the CAN module again when it does not. The prescaler is kept in
@@ -391,7 +403,9 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
   - After 3 timeouts in a row call `setupCanBus()` with the current prescaler. Not a reset of the
     PIC: on a dead bus the bridge would reset in a loop and lose its own state.
   - The wait in `switchCanBusToConfigMode` stays without a timeout; the watchdog covers it.
-- ⏳ **B3 (item 1): watchdog.**
+- ✅ **B3 (item 1): watchdog.**
+  - 2026-12-13: runs in the bridge at home; no reset with cause 55 has been seen, so the watchdog
+    has never fired. Closed without a test.
   - 2026-12-12: written. `CONFIG2H` in the built hex is `0x26` (controlled by `SWDTEN`, 1:512).
     The copy of `RCON` is `resetCause`; `CM` is set back too. Expected values in `OnReboot`: 60
     power-on, 55 watchdog, 47 `ResetRequest`, 63 reset pin. The watchdog is not enabled in a debug
@@ -405,7 +419,8 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
     the `TO` bit goes back to 1 with the first `CLRWDT()` and a watchdog reset would not show. Then
     set the `POR`, `BOR` and `RI` bits, so the next reset shows its own cause.
   - Optional, application: decode the reset cause in the `Reboot received` log line.
-- ⏳ **B4 (item 8): fast bridge**, in the `nodeId == NODE_ROUTER` branches, with no build switch.
+- ✅ **B4 (item 8): fast bridge**, in the `nodeId == NODE_ROUTER` branches, with no build switch.
+  - 2026-12-13: in operation at home since 2026-12-12, 23:02, at 125000 Bd.
   - 2026-12-12: written. `BRIDGE_CPU_MHZ 16` in `system.h`; `setupCanBus(getCpuFrequency() - 1)`
     for every node, which is 0 at 1 MHz as before. The LED counter stays a `char` and is set to 255
     (a shorter blink than at 1 MHz) instead of getting a wider type.
@@ -422,8 +437,10 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
 
 ### Verification and rollout
 
-1. ⏳ Application: unit tests of A1–A4, none of them touching a real device. Deploy to the three
+1. ✅ Application: unit tests of A1–A4, none of them touching a real device. Deploy to the three
    deployments when the owner asks; it does not depend on the firmware.
+   - 2026-12-13: deployed at home only. `petr` and `pioa` get A1–A4 with their next deploy, on
+     `LEGACY`.
    - 2026-12-12: `NodeOfflineTest`, `PacketUartIOReaderTest` and `BridgeFirmwareTest` pass.
      Three older tests failed before the change and still fail:
      `PacketSerializerTest.testReadPacketByParts` (expects `null` at the end of the stream, gets an
@@ -435,7 +452,10 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
      `testEndOfStreamInsidePacket`: the end of the stream throws an `EOFException` and the next
      packet is read from its beginning. `PacketSerializerTest` passes; the two `PacketUartIOTest`
      tests still fail.
-2. ⬜ Firmware on the bench (a bridge board, one node, the CH340 on a computer):
+2. ❌ Firmware on the bench (a bridge board, one node, the CH340 on a computer):
+   - 2026-12-13, decided by the owner: not done. No further firmware is flashed for a test, and
+     the test with the bus disconnected from the powered bridge (the send timeout) was not done
+     either. Real operation shows whether the firmware holds.
    - CAN bus disconnected: the bridge keeps answering `Echo` to node 1, `canSendTimeoutCount` grows,
      and the traffic continues after the bus is connected again, without a reset.
    - A test build that stops in a loop on `MSG_OnDebug`: the bridge comes back with `OnReboot` and
@@ -444,11 +464,11 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
      terminator): the bridge stays in sync and answers the next `Echo`.
    - A flood of `Echo` requests at 125000 Bd: no UART overrun (`uartReceiveBufferErrCount`), no CRC
      failure in the application log.
-3. ⬜ At home: read the current firmware out of the bridge with the PICkit first (code protection
+3. ✅ At home: read the current firmware out of the bridge with the PICkit first (code protection
    is off) and keep it as the `.hex` to roll back to. Flash the bridge and deploy the application
    with `PiConfigurator` on `FAST` together. Check the build time of node 1 and that every node logs
    `Initialization of node: ... succeeded`.
-   - ⏳ 2026-12-12, 23:02: flashed by the owner and deployed. Node 1 reports the build time
+   - ✅ 2026-12-12, 23:02: flashed by the owner and deployed. Node 1 reports the build time
      2026-12-12 22:56 and reset cause 60 (power-on); its initialization succeeded. The other nodes
      were not rebooted, so they logged no initialization; within a minute 36 nodes (the bridge
      included) got a `GetBuildTimeRequest` after their first heartbeat and all 36 answered. In the first minute the log has two `Damaged packet
@@ -484,7 +504,7 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
      computed in a 16-bit `int`, so for node 18 and above it overflows and nodes 18–33 and 61 start
      with no delay, while the others wait with the CAN module already receiving. A reading, not
      tested. The old firmware of those nodes has the same code.
-4. ⏳ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
+4. ✅ `doc/nodes.md`: topology and baud rate per firmware generation, the watchdog and the send
    timeout in the caveats, the lifecycle after a failed initialization, the debounce on the fast
    bridge, and the note about a replaced bridge on `petr` or `pioa`.
    - 2026-12-12: the baud rate per generation, the serial reader and the lifecycle after a failed
@@ -492,3 +512,42 @@ bridge at home together with the deploy that switches `PiConfigurator` to `FAST`
    - 2026-12-12, night: the firmware parts are written too (watchdog, send timeout, reset cause,
      16 MHz bridge, debounce, replaced bridge), as a description of the source and with the note
      that the bridges in the field run older builds.
+   - 2026-12-13: added that the watchdog and the send timeout have not been triggered on hardware.
+
+## Resolution
+
+Closed on 2026-12-13 by the owner, without the bench tests.
+
+What runs:
+
+- Application, at home: an initialization that failed is not reported to the node as finished, a
+  repeated `OnReboot` starts no second initialization, the serial reader drops a damaged frame and
+  reads on, and the bridge generation is chosen by the configurator (`fe05081`, `8938253`,
+  `6d8c596`, `adac69b`).
+- Bridge at home: the firmware of `da5d2c0` at 16 MHz and 125000 Bd, with the watchdog and the
+  send timeout. Nodes 19, 24 and 29 got the same watchdog and timeout with todo 014; every other
+  node keeps its old build.
+- One test of the original case passed: on 2026-12-12 at 23:15 the Pi, the bus and all nodes were
+  switched off and on together and all 36 nodes were initialized.
+
+Not tested, accepted by the owner:
+
+- The watchdog has never fired (no reset with cause 55) and the send timeout has never fired
+  (`canSendTimeoutCount` 0). How the ECAN module behaves after the abort of a frame and in the
+  restart of the module is not verified.
+- Damaged frames, a lost terminator and a flood at 125000 Bd were not sent to the bridge on purpose.
+- The root cause of the hang of 2026-12-12 stays a hypothesis.
+
+Left as found:
+
+- 17 CRC errors on the UART of the bridge in its first 10 minutes, `TXERRCNT` 124 on node 61 and
+  83 on node 18, and one lost `OnReboot` of node 31: not explained.
+- `PacketUartIOTest.testRequestResponse` and `testListeners` failed before the change and still
+  fail.
+- `petr` and `pioa` have neither the new application nor a new bridge firmware.
+- Whether the old firmware of the bridge was read out before the flash is not recorded.
+
+If the bus goes dead again: read `resetCause` and `canSendTimeoutCount` of the bridge first
+(`doc/nodes.md`, "Reading node memory") and reopen this issue with them. For a test without a
+flash, disconnect only the data wires of the bus from the powered bridge: it has to keep answering
+and `canSendTimeoutCount` has to grow.
