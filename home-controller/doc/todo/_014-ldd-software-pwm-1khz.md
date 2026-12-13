@@ -2,10 +2,11 @@
 id: 014
 title: Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
 type: enhancement
-status: in-progress
+status: done
 priority: low
 component: firmware
 created: 2026-12-12
+resolved: 2026-12-13
 ---
 
 # Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
@@ -42,6 +43,10 @@ and the commit.
 `19aae51` (the start-up delay). `system.h` is back at `NODE_ID NODE_ROUTER`; the builds for nodes 19,
 24 and 29 differed only in that line. Open: the look of the lights and the PWM frequency on a pin
 (the owner), and the CAN error counters after some time.
+
+**Status 2026-12-13, closed:** the owner looked at the lights and they look good. The PWM frequency
+was not measured on a pin and the CAN error counters of the three nodes were not read; see
+"Resolution".
 
 ## Summary
 
@@ -181,16 +186,16 @@ Application:
    already sends the frequency and `frequency - 1` as the CAN prescaler, which gives 64 and 63.
    - 2026-12-13: `CpuFrequency.sixtyFourMHz`, and a second constructor of `LddBoardDevice` that
      takes the frequency; the old constructor keeps 16 MHz.
-8. ⬜ A node with an old build does not know 64 MHz: `configureOscillator()` falls to its default
+8. ✅ A node with an old build does not know 64 MHz: `configureOscillator()` falls to its default
    branch, 1 MHz, while the CAN prescaler is set to 63, so the node leaves the bus. The application
    must not ask an old build for it: order the flash and the deploy, or decide by the build time of
    the node.
-   - ⏳ 2026-12-13: for the trial `PiConfigurator` asks for 64 MHz only on the three boards of
+   - ✅ 2026-12-13: for the trial `PiConfigurator` asks for 64 MHz only on the three boards of
      `LDD-ActorC` (`lddActorCFrequency`); `LDD-ActorA` and `LDD-ActorB` stay at 16 MHz. The chip
      of node 29 is flashed before the application is deployed. To go back to the old chip, deploy
      the application without the exception first. When all three nodes have the firmware, the
      exception goes and `LddBoardDevice` asks for 64 MHz by default.
-   - ⏳ 2026-12-13, 00:30: the owner flashes nodes 19 and 24 next. The exception is removed in
+   - ✅ 2026-12-13, 00:30: the owner flashes nodes 19 and 24 next. The exception is removed in
      the source and `LddBoardDevice` asks every LDD node for 64 MHz; `PiConfigurator` is back as
      it was and the second constructor is gone. Not deployed: the application running at home
      still has the exception. Deploy only when both chips are in, then reset nodes 19 and 24
@@ -199,7 +204,7 @@ Application:
 
 Rollout:
 
-9. ⬜ Flash one LDD node first and check one light at the lowest steps, then the other two nodes. Each
+9. ✅ Flash one LDD node first and check one light at the lowest steps, then the other two nodes. Each
    node needs its own build (`NODE_ID` in `system.h`).
    - 2026-12-13: the first one is a spare chip flashed as node 29. To check on it:
      - the node initializes (`Initialization of node: ... succeeded`). If the PLL does not start,
@@ -210,7 +215,7 @@ Rollout:
      - `OSCCON`, `OSCTUNE` (bit 6) and `T2CON` on the node detail page;
      - the lights of the three boards at the lowest steps and while dimming, and the PWM frequency
        on a pin, if a scope or a meter is at hand.
-   - ⏳ 2026-12-13, 00:25, trial on node 29 at home:
+   - ✅ 2026-12-13, 00:25, trial on node 29 at home:
      - a restart of the application does not initialize a node again, so after the deploy the node
        was still at 16 MHz. It was reset with `/rest/nodes/action?id=29&action=reset` (the reset
        button of the node detail page). The same holds for the rollout: a node changes its frequency
@@ -226,7 +231,7 @@ Rollout:
        the node since the reset;
      - still open: the look of the lights, the PWM frequency on a pin, the registers and the CAN
        error counters, and then nodes 19 and 24.
-   - ⏳ 2026-12-13, 00:47, nodes 19 and 24: with the new firmware and the application of that
+   - ✅ 2026-12-13, 00:47, nodes 19 and 24: with the new firmware and the application of that
      time both ran at 16 MHz (initialized at 00:38 and 00:41). After the deploy of 00:45 they were
      reset through the application: `MSG_OnReboot` after 2.5 s (node 19) and 3.2 s (node 24), the
      answer to `MSG_SetFrequencyRequest [64, 63]` in 15 ms, initialization succeeded. Nodes 19 and
@@ -234,8 +239,11 @@ Rollout:
      the start has no error but the two reset requests, which are never answered, and one build
      time request sent to node 24 during its reset. Still open: the look of the lights, the PWM
      frequency on a pin and the CAN error counters.
+   - ✅ 2026-12-13, the owner: the lights look good. Not done: the PWM frequency on a pin, the
+     registers (`OSCCON`, `OSCTUNE`, `T2CON`) and the CAN error counters.
 10. ✅ Update `doc/nodes.md` (clock, software PWM frequency) with the change.
     - 2026-12-13: done, with a note that it is not tried on hardware yet.
+    - 2026-12-13, after the rollout: the note now says that it runs on the three LDD nodes.
 
 ## Found on the way
 
@@ -272,10 +280,30 @@ nodes 2 to 17 started 136 ms apart (17 cycles a pass at 1 MHz) and every node fr
     owner, 2026-12-13);
   - the lock time is 2 ms at most and the jitter of the PLL clock is up to 2 % (table 31-7, F12 and
     F13). Whether the CAN bus minds the jitter shows in the trial (CAN error counters of the node).
-- The dimming range of the LDD-H, 100 Hz to 1 kHz, comes from a Mean Well catalog and from copies at
+  - 2026-12-13: the three nodes answer every request and the log has no error about them; their
+    CAN error counters were not read.
+- ❌ The dimming range of the LDD-H, 100 Hz to 1 kHz, comes from a Mean Well catalog and from copies at
   distributors; the official LDD-H specification was not opened. Confirm it for the models used
   (LDD-350H to LDD-1500H).
-- At 1 kHz the shortest pulse is about 21 µs. Whether the LDD-H passes it without making the lowest
+  - 2026-12-13: not confirmed from the specification; the lights work at 1 kHz.
+- ✅ At 1 kHz the shortest pulse is about 21 µs. Whether the LDD-H passes it without making the lowest
   steps darker or uneven is not known; step 9 answers it.
-- Is 1 kHz worth a quarter of the CPU time in an interrupt, or is about 770 Hz of the compiled
+  - 2026-12-13, the owner: the lights look good.
+- ✅ Is 1 kHz worth a quarter of the CPU time in an interrupt, or is about 770 Hz of the compiled
   `-O2` variant enough? The owner decides.
+  - 2026-12-13: 1 kHz, variant A, rolled out to the three LDD nodes.
+
+## Resolution
+
+Closed on 2026-12-13. The three LDD nodes at home (19, 24 and 29) run at 64 MHz and Timer2 steps
+their software PWM: 1004 Hz by the count of cycles, with the 48 steps kept. The owner looked at the
+lights and they look good.
+
+- Firmware and application: `b30ff1e`. `LddBoardDevice` asks for 64 MHz, so every LDD node needs a
+  firmware of this commit or newer before an application of this commit is deployed.
+- Start-up delay of nodes 18 and up, found on the way: `19aae51`.
+- Documentation: `doc/nodes.md`.
+
+Left unchecked: the PWM frequency was not measured on a pin, the CAN error counters of the three
+nodes were not read after the change, and the dimming range of the LDD-H was not confirmed from the
+official specification.
