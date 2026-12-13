@@ -61,8 +61,12 @@ initializes an LDD node.
 **Status 2026-12-13, 21:56:** the three LDD nodes run at 434 Hz. The application that writes
 `PR2 = 191` at the initialization is deployed from the working tree, and the value was written to
 nodes 19, 24 and 29 with the REST action. Committed with this status. Open: a look for visible
-flicker at 434 Hz, and whether the owner hears anything in the other rooms. The REST action is deployed from
-the working tree, nothing is committed. Open: the deploy of the permanent value and node 19.
+flicker at 434 Hz, and whether the owner hears anything in the other rooms.
+
+**Status 2026-12-13, later:** the owner closes the issue after a few days at 434 Hz. One more step
+is planned before that or after it: a message of its own for the PWM frequency instead of the write
+to `PR2`, see the last step of "Reopened: the LED strips are audible at 1 kHz". A driver that dims
+by current is [todo 015](015-ldd-driver-with-current-dimming.md).
 
 ## Summary
 
@@ -405,6 +409,44 @@ The owner chose R3 on 2026-12-13.
     and 29 with the REST action and read back as 191 on each (node 19 came from 82). From the
     next reboot of a node on, the initialization writes it.
 - ⬜ look for visible flicker at 434 Hz.
+- 2026-12-13: a driver that dims by current instead of PWM, for a light that stays audible (the
+  dining table light sounds the most), is a separate issue:
+  [todo 015](015-ldd-driver-with-current-dimming.md).
+- ⬜ A message of its own for the PWM frequency, instead of the write to `PR2` (the owner,
+  2026-12-13).
+  - Why: the write through `MSG_WriteRamRequest` goes around the firmware. Nothing in the node
+    checks the value, and the prescaler of Timer2 stays 4, so 326 Hz is the lowest frequency.
+  - The message carries the wanted PWM frequency in Hz (2 bytes). The node sets Timer2 itself: the
+    smallest prescaler that reaches the frequency and `PR2`. It answers with the frequency it has
+    set, or with an error for a value out of range.
+  - Range 100 Hz to 1 kHz: the lower end is the dimming range of the LDD-H by the catalog, the
+    upper end the CPU time of the interrupt. At 64 MHz prescaler 4 reaches down to 326 Hz and
+    prescaler 16 down to 81 Hz. Near 434 Hz a step of `PR2` is about 2 Hz with prescaler 4 and
+    about 9 Hz with prescaler 16.
+  - ❌ The message does not choose the CPU frequency. Timer2 at 64 MHz covers the whole range, so
+    a lower clock is not needed. A change of the clock also changes the CAN timing and the
+    heartbeat period, the node leaves the bus if it fails, and the PWM stands still while the PLL
+    locks (5.5 to 22 ms), which shows as a blink. `MSG_SetFrequencyRequest` stays as it is.
+  - Application: `Node` sends the message after `MSG_SetFrequencyRequest` when it initializes an
+    LDD node, with 434 Hz; `getRequiredPwmPeriod()` becomes a frequency and the REST action uses
+    the message too.
+  - Remove the workaround of 2026-12-13 (commit `41818dd`) from the application with it, so
+    nothing writes `PR2` directly any more:
+    - `Node.setPwmPeriod()`, which writes `PR2` with `writeMemory()`;
+    - `ConnectedDevice.getRequiredPwmPeriod()` and `LddBoardDevice.PWM_PERIOD` (191), replaced by
+      the frequency in Hz;
+    - the REST action `pwmPeriod` of `NodeHandler` with `validatePwmPeriod()` and its limits 82
+      and 255, replaced by an action that takes the frequency; `NodeHandlerTest` follows;
+    - `LddBoardDeviceTest.testInitializationSetsPwmPeriod`, which reads `PR2` of the simulated
+      node; the simulator has to answer the new message instead;
+    - the sentences about `PR2 = 191` and the `pwmPeriod` action in `doc/nodes.md`.
+
+    `Node.writeMemory()` and the answer of the simulator to `MSG_WriteRamRequest` stay: they are
+    general tools, not part of the workaround.
+  - Rollout: a new firmware for the three LDD nodes, flashed before the application is deployed,
+    because an older firmware does not know the message.
+  - A frequency below about 200 Hz is for a trial only: the flicker gets visible when the eye or
+    the light moves.
 
 Timer2 values at 64 MHz (prescaler 4 unless noted):
 
