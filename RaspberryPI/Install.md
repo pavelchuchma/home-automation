@@ -770,6 +770,23 @@ ssh pi@pi.local 'sudo cp /usr/local/bin/backup_external.sh /usr/local/bin/backup
   sudo install -m 755 /tmp/cleanAppleDouble.py /tmp/backup_external.sh /usr/local/bin/'
 ```
 
+### .DS_Store files
+
+Finder keeps the view settings of a folder (icon layout, sort order, window
+size) in a `.DS_Store` file in it, over SMB and NFS alike. On the Mac it is told
+not to write them on network and USB disks; it then does not remember the view
+of such folders:
+
+```bash
+defaults write com.apple.desktopservices DSDontWriteNetworkStores -bool true
+defaults write com.apple.desktopservices DSDontWriteUSBStores -bool true
+killall Finder
+```
+
+The 16 files already on `External4T` were deleted once on 2026-12-13 (14 with
+the `Bud1` header of the format, 2 empty). Files that still turn up are listed
+on the Pi with `find /mnt/External4T -xdev -name .DS_Store`.
+
 Measured on 2026-12-12 from the Mac over Wi-Fi (round trip to the Pi ~3 ms),
 the same share mounted over SMB 3.1.1 and NFSv3 with the options above; 1000
 files of 1–64 KB in 20 directories (32 MB) and one 256 MB file, median of 3
@@ -830,6 +847,7 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-07 | §16: `doorCamera.streamUrl` set in `cfg/app.properties` (saved over `/rest/options/save`), home-controller restarted | The door camera view is turned on; the build with it was deployed on 2026-12-06 |
 | 2026-12-12 | §17: `nfs-kernel-server` installed, `/mnt/External4T` exported to the LAN over NFSv3 | Samba is slow for the Mac on many small files; measured against NFS |
 | 2026-12-13 | §17: `cleanAppleDouble.py` added as the first step of `backup_external.sh`; both scripts now in the repo | The Mac's NFS client leaves `._*` files on the disk and they went to the backup |
+| 2026-12-13 | §17: Finder on the Mac stops writing `.DS_Store` on network and USB disks; the existing ones on `External4T` deleted | Finder litter on the shared disk and in its backup |
 
 ## Open hardware issue
 
