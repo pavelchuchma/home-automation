@@ -44,11 +44,16 @@ home-controller (Pi)  --USB/serial-->  node 1 (bridge)  --CAN 62.5 kb/s-->  node
 - Software PWM (`MSG_SetManualPwmValueRequest`, LDD boards and dimmed switch
   indicators): 48 steps. The main loop steps it, so its frequency follows the
   length of the loop: about 500 Hz at 16 MHz with pins on all three ports. At
-  64 MHz Timer2 steps it in the interrupt routine instead: 1004 Hz, fixed, at
-  the cost of about 28 % of the CPU time. The 64 MHz clock and the Timer2 step
-  are in the source since todo 014 and run on the three LDD nodes at home; a
-  build older than that falls back to 1 MHz when asked for 64 MHz and leaves
-  the bus. `LddBoardDevice` asks for 64 MHz.
+  64 MHz Timer2 steps it in the interrupt routine instead, at a fixed
+  frequency given by its period register: 4 MHz / (`PR2` + 1) / 48. The
+  firmware sets `PR2 = 82`, 1004 Hz, at the cost of about 28 % of the CPU
+  time. The 64 MHz clock and the Timer2 step are in the source since todo 014
+  and run on the three LDD nodes at home; a build older than that falls back
+  to 1 MHz when asked for 64 MHz and leaves the bus. `LddBoardDevice` asks
+  for 64 MHz and for `PR2 = 191`, 434 Hz, which `Node` writes at the end of
+  the initialization: the LED strips are audible near 500 Hz and 1 kHz.
+  `/rest/nodes/action?id=<node>&action=pwmPeriod&val=<PR2>` (82 to 255)
+  changes the period of a running node until it reboots.
 - Bridge behaviour is just `if (nodeId == NODE_ROUTER)` branches: it sets up
   the UART, handles packets addressed to node 1 itself, forwards everything
   else UART -> CAN and CAN -> UART, sends its own messages straight to the UART

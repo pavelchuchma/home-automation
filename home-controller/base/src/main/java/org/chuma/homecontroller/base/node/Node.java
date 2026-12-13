@@ -414,6 +414,19 @@ public class Node implements PacketReceivedListener {
         return true;
     }
 
+    /**
+     * Set the period register (PR2) of the timer that steps the software PWM at 64 MHz.
+     * The node keeps the value until it reboots.
+     *
+     * @return true if the node holds the value after the write
+     */
+    public synchronized boolean setPwmPeriod(int period) throws IOException {
+        int original = writeMemory(Pic.PR2, 0xFF, period);
+        int current = readMemory(Pic.PR2);
+        log.info("PWM period (PR2) of node {} changed from {} to {}", nodeId, original, current);
+        return current == period;
+    }
+
     @Override
     public void packetReceived(final Packet packet) {
         try {
@@ -514,11 +527,15 @@ public class Node implements PacketReceivedListener {
         int aggregatedEventMask = aggregatePortMask(ConnectedDevice::getEventMask);
         int aggregatedInitialOutputValues = aggregatePortMask(ConnectedDevice::getInitialOutputValues);
         CpuFrequency reqFrequency = CpuFrequency.unknown;
+        int reqPwmPeriod = 0;
 
         // convert all 4 ports into 32-bit values
         for (ConnectedDevice device : devices) {
             if (reqFrequency == CpuFrequency.unknown) {
                 reqFrequency = device.getRequiredCpuFrequency();
+            }
+            if (reqPwmPeriod == 0) {
+                reqPwmPeriod = device.getRequiredPwmPeriod();
             }
         }
 
@@ -527,7 +544,7 @@ public class Node implements PacketReceivedListener {
                 if (attempt > 0 && !pauseBeforeRetry(attempt)) {
                     break;
                 }
-                if (doInitialization(aggregatedOutputMask, aggregatedEventMask, aggregatedInitialOutputValues, reqFrequency)) {
+                if (doInitialization(aggregatedOutputMask, aggregatedEventMask, aggregatedInitialOutputValues, reqFrequency, reqPwmPeriod)) {
                     log.info("Initialization of node: {} succeeded", this);
                     return true;
                 }
@@ -566,7 +583,8 @@ public class Node implements PacketReceivedListener {
         return value;
     }
 
-    private boolean doInitialization(int aggregatedOutputMask, int aggregatedEventMask, int aggregatedInitialOutputValues, CpuFrequency reqFrequency) {
+    private boolean doInitialization(int aggregatedOutputMask, int aggregatedEventMask, int aggregatedInitialOutputValues,
+                                     CpuFrequency reqFrequency, int reqPwmPeriod) {
         synchronized (typeInitializationLock) {
             initializationRunning = true;
             try {
@@ -596,6 +614,10 @@ public class Node implements PacketReceivedListener {
                         log.error("Setting frequency of node {} failed", this);
                         return false;
                     }
+                }
+                if (reqPwmPeriod != 0 && !setPwmPeriod(reqPwmPeriod)) {
+                    log.error("Setting PWM period of node {} failed", this);
+                    return false;
                 }
                 return true;
             } catch (IOException e) {

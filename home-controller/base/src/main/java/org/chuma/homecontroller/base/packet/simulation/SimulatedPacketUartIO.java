@@ -91,6 +91,16 @@ public class SimulatedPacketUartIO extends AbstractPacketUartIO implements AutoC
                 sendSimulatedPacket(new Packet(nodeId, MessageType.MSG_ReadRamResponse, new int[] { v }), 50);
                 break;
             }
+            case MessageType.MSG_WriteRamRequest: {
+                assertLength(packet, 6);
+                int address = data[0] | (data[1] << 8);
+                int original = node.readRam(address);
+                int v = (original & ~data[2]) | (data[3] & data[2]);
+                node.writeRam(address, v);
+                listener.logMessage(node, Level.INFO, "write RAM at %s: 0x%02x -> 0x%02x", Pic.toString(address), original, v);
+                sendSimulatedPacket(new Packet(nodeId, MessageType.MSG_WriteRamResponse, new int[] { original, node.readRam(address) }), 50);
+                break;
+            }
             case MessageType.MSG_SetPortD:
                 // TODO: No address constants for port D - need to add to TRIS_ADDRESS and PORT_ADDRESS and initialize in SimulatedNode constructor
                 throw new IllegalArgumentException("Port D is NOT supported");

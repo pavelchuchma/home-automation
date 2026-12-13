@@ -21,6 +21,14 @@ public interface ConnectedDevice {
     CpuFrequency getRequiredCpuFrequency();
 
     /**
+     * Period register (PR2) of the timer that steps the software PWM of a node at 64 MHz,
+     * or 0 to keep the value of the firmware.
+     */
+    default int getRequiredPwmPeriod() {
+        return 0;
+    }
+
+    /**
      * Event mask - pins for which to receive change notifications. Event and Output masks must be disjunctive.
      * <p>
      * The mask consists of 4x8 bits for ports A-D, where bits 0xFF represent port A and 0xFF000000 represent port D

@@ -10,9 +10,15 @@ import org.chuma.homecontroller.base.node.Pin;
 import org.chuma.homecontroller.base.node.PwmOutputNodePin;
 
 public class LddBoardDevice extends AbstractConnectedDevice {
+    /**
+     * Timer2 period of the software PWM: 4 MHz / (191 + 1) / 48 steps = 434 Hz.
+     * The LED strips are audible near 500 Hz and 1 kHz.
+     */
+    public static final int PWM_PERIOD = 191;
+
     public LddBoardDevice(String id, Node node, int connectorNumber, double ldd1Current, double ldd2Current,
                           double ldd3Current, double ldd4Current, double ldd5Current, double ldd6Current) {
-        // at 64 MHz the node steps the software PWM by a timer, 1 kHz
+        // at 64 MHz the node steps the software PWM by a timer
         super(id, node, connectorNumber, true, CpuFrequency.sixtyFourMHz);
 
         pins[5] = new LddNodePin(this, "ldd1", node, getPin(connectorNumber, 6), ldd1Current);
@@ -47,6 +53,11 @@ public class LddBoardDevice extends AbstractConnectedDevice {
 
     public LddNodePin getLdd6() {
         return (LddNodePin)pins[0];
+    }
+
+    @Override
+    public int getRequiredPwmPeriod() {
+        return PWM_PERIOD;
     }
 
     @Override

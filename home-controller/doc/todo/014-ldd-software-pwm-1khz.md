@@ -2,11 +2,10 @@
 id: 014
 title: Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
 type: enhancement
-status: done
+status: open
 priority: low
 component: firmware
 created: 2026-12-12
-resolved: 2026-12-13
 ---
 
 # Raise the software PWM of the LDD light drivers from about 514 Hz to 1 kHz
@@ -47,6 +46,23 @@ and the commit.
 **Status 2026-12-13, closed:** the owner looked at the lights and they look good. The PWM frequency
 was not measured on a pin and the CAN error counters of the three nodes were not read; see
 "Resolution".
+
+**Status 2026-12-13, reopened:** at 1004 Hz the LED strips are audible. The owner hears the sound from
+the strips in the rooms; the LDD boards are in the switchboard in another room. Nothing is changed
+yet: the three LDD nodes still run at 64 MHz with the 1004 Hz PWM. Open: choose the frequency, see
+"Reopened: the LED strips are audible at 1 kHz".
+
+**Status 2026-12-13, 21:35:** tried on node 29 only, through a new REST action that writes `PR2` of
+a running node: 326, 401 and 801 Hz are silent, 502 and 1004 Hz are audible. After a scan from
+401 to 992 Hz the owner chose 434 Hz (`PR2 = 191`). Nodes 24 and 29 hold it from the trial until
+they reboot; node 19 is at 1004 Hz. The application is changed to write `PR2 = 191` when it
+initializes an LDD node.
+
+**Status 2026-12-13, 21:56:** the three LDD nodes run at 434 Hz. The application that writes
+`PR2 = 191` at the initialization is deployed from the working tree, and the value was written to
+nodes 19, 24 and 29 with the REST action. Committed with this status. Open: a look for visible
+flicker at 434 Hz, and whether the owner hears anything in the other rooms. The REST action is deployed from
+the working tree, nothing is committed. Open: the deploy of the permanent value and node 19.
 
 ## Summary
 
@@ -293,7 +309,121 @@ nodes 2 to 17 started 136 ms apart (17 cycles a pass at 1 MHz) and every node fr
   `-O2` variant enough? The owner decides.
   - 2026-12-13: 1 kHz, variant A, rolled out to the three LDD nodes.
 
+## Reopened: the LED strips are audible at 1 kHz
+
+2026-12-13, the owner: with the 1004 Hz PWM the lights make an audible sound. It comes from the LED
+strips in the rooms, not from the LDD boards, which are in the switchboard in another room.
+
+Not known yet:
+
+- ⬜ whether the strips were audible at about 514 Hz as well and nobody noticed, or were silent;
+- ✅ at which brightness the sound is the loudest;
+  - 2026-12-13, the owner, by ear: at about 40 %. Tried on the ten lights of node 29 in the living
+    room, the dining room and the kitchen (all 0.7 A), with the other lights of those rooms off,
+    at 10, 30, 40, 50, 60, 70 and 90 %.
+- ⬜ whether every strip makes the sound or only some;
+- ⬜ which part of a strip makes the sound.
+
+❌ A hypothesis, not checked: the strip gets the current of the driver in pulses of the PWM frequency,
+and the pulses have harmonics. At 1 kHz the first harmonics fall at 2 to 4 kHz, where the ear is
+the most sensitive; at 514 Hz they fell lower.
+
+- 2026-12-13: wrong, and so is "the way is down" below: 801 Hz is silent and 502 Hz is audible,
+  see the summary of the trial on node 29.
+
+A frequency above the audible range is not possible: 48 steps at 20 kHz need a step every 16
+instruction cycles at 64 MHz, and the LDD-H is specified for dimming up to 1 kHz. The way is down.
+
+Options:
+
+| Option | PWM | Flash | Notes |
+| --- | --- | --- | --- |
+| R1. `LddBoardDevice` asks for 16 MHz again | about 521 Hz, loop-driven | no | Application only: deploy, then reset the three nodes. The firmware of today steps the PWM in the main loop at 16 MHz. The wobble during packets is back. |
+| R2. 64 MHz and Timer2 with `PR2 = 165` | 502 Hz, fixed | three nodes | 16 MHz / 4 / 166 / 48. The interrupt takes about 14 % of the CPU time instead of 28 %. |
+| R3. As R2, with the frequency chosen by ear | 325 Hz to 1004 Hz with prescaler 4 | no, for the trial | `PR2` is a register in the data memory, so `MSG_WriteRamRequest` can change it on a running node (`Node` has the method; no REST handler or page uses it). The value found by ear then goes to the firmware as in R2. A reset of the node brings 82 back. |
+
+The owner chose R3 on 2026-12-13.
+
+- ✅ 2026-12-13: the registers of node 29 read before the trial, through the `memory` parameter of
+  the node detail page (`/nodes/detail?id=29&memory=0xFCB,0xFCA,0xF9B,0xFD3,0xF9D`). All are as
+  the firmware sets them:
+
+  | Register | Value | Meaning |
+  | --- | --- | --- |
+  | `PR2` (0xFCB) | 82 | 1004 Hz |
+  | `T2CON` (0xFCA) | 5 | Timer2 on, prescaler 4 |
+  | `OSCTUNE` (0xF9B) | 0x40 | `PLLEN` set |
+  | `OSCCON` (0xFD3) | 0x7C | 16 MHz, `SCS = 00`, `HFIOFS` set |
+  | `PIE1` (0xF9D) | 0x22 | `TMR2IE` and `RCIE` set |
+
+- ✅ a REST action that writes `PR2` of a node.
+  - 2026-12-13: `/rest/nodes/action?id=<node>&action=pwmPeriod&val=<PR2>` in `NodeHandler`, 82 to
+    255 only, with a read back; `NodeHandlerTest` covers the range. Deployed at home at 21:19 from
+    the working tree, not committed. The start had no new kind of `ERROR`.
+- ✅ the trial by ear on node 29.
+  - 2026-12-13, 21:21: `PR2` of node 29 changed from 82 to 255 (326 Hz), read back as 255. The
+    owner listened to the ten lights from 10 to 100 % in steps of 10: silent.
+  - 2026-12-13, 21:26: `PR2 = 165` (502 Hz): audible, so the strips most likely made the sound at
+    the about 514 Hz before this issue as well.
+  - 2026-12-13, 21:28: `PR2 = 207` (401 Hz), the ten lights from 10 to 100 % in steps of 10, 5 s
+    each, twice: silent.
+  - 2026-12-13, 21:33: `PR2 = 103` (801 Hz), the same sweep: silent.
+  - Summary of node 29, by ear:
+
+    | `PR2` | PWM | Sound |
+    | --- | --- | --- |
+    | 82 | 1004 Hz | audible, the loudest at about 40 % |
+    | 103 | 801 Hz | silent |
+    | 165 | 502 Hz | audible |
+    | 207 | 401 Hz | silent |
+    | 255 | 326 Hz | silent |
+
+    The sound does not fall with the frequency: 801 Hz is silent and 502 Hz is not. A hypothesis
+    that fits the five points, not checked: the strips, or what they are mounted on, resonate
+    near 1 kHz. 1004 Hz hits it directly and 502 Hz with its second harmonic; the harmonics of
+    801 Hz (1602 Hz) and 401 Hz (802, 1203 Hz) miss it. The third harmonic of 326 Hz (978 Hz) is
+    close and was not heard. Only the strips of node 29 were tried; other strips may resonate
+    elsewhere.
+  - 2026-12-13, 21:45 to 21:48: a scan on nodes 24 and 29 together, the ten lights of node 29 and
+    `pwmJdl` (dining table, 1.5 A, node 24): 19 frequencies from 401 to 992 Hz about 33 Hz apart
+    (`PR2` 207, 191, 178, 166, 156, 146, 138, 131, 125, 119, 113, 108, 104, 100, 96, 92, 89, 86,
+    83), each 2 s dark and 3 s at 30 %. Every write was confirmed by the read back. The owner
+    then asked for single frequencies with the lights at 30 %: 466, 430, 499, 401 and 434 Hz.
+    Result: the owner chose 434 Hz (`PR2 = 191`). Which of the scanned frequencies were audible
+    is not recorded. Nodes 19 and 24 are still at 1004 Hz, and node 29 goes back to it when
+    it reboots.
+- ✅ make the value permanent on the three nodes.
+  - 2026-12-13: by the application, no flash. `ConnectedDevice.getRequiredPwmPeriod()` (0 by
+    default); `LddBoardDevice` returns 191 and `Node` writes it to `PR2` at the end of the
+    initialization, after the frequency, and reads it back; a failed write fails the attempt.
+    The REST action uses the same `Node.setPwmPeriod()`. The simulator answers
+    `MSG_WriteRamRequest` now, and `LddBoardDeviceTest` checks `PR2` after the initialization.
+    The firmware keeps `PR2 = 82`, so a node is at 1004 Hz between its reboot and the end of
+    its initialization. `doc/nodes.md` is updated.
+  - ✅ 2026-12-13, 21:56: deployed at home from the working tree, not committed. A restart of
+    the application does not initialize the nodes, so `PR2 = 191` was written to nodes 19, 24
+    and 29 with the REST action and read back as 191 on each (node 19 came from 82). From the
+    next reboot of a node on, the initialization writes it.
+- ⬜ look for visible flicker at 434 Hz.
+
+Timer2 values at 64 MHz (prescaler 4 unless noted):
+
+| `PR2` | PWM |
+| --- | --- |
+| 82 | 1004 Hz (today) |
+| 110 | 751 Hz |
+| 165 | 502 Hz |
+| 207 | 401 Hz |
+| 255 | 326 Hz |
+| 103, prescaler 16 | 200 Hz |
+
+A lower frequency is quieter to the ear but the flicker gets easier to see when the eye or the
+light moves, so the lowest value is not automatically the best one.
+
 ## Resolution
+
+**2026-12-13: reopened, see "Reopened: the LED strips are audible at 1 kHz". The text below is the
+state at the first close.**
 
 Closed on 2026-12-13. The three LDD nodes at home (19, 24 and 29) run at 64 MHz and Timer2 steps
 their software PWM: 1004 Hz by the count of cycles, with the 48 steps kept. The owner looked at the

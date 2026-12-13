@@ -7,6 +7,7 @@ import org.junit.Assert;
 
 import org.chuma.homecontroller.base.node.CpuFrequency;
 import org.chuma.homecontroller.base.node.Node;
+import org.chuma.homecontroller.base.node.Pic;
 import org.chuma.homecontroller.base.node.Pin;
 import org.chuma.homecontroller.base.packet.Packet;
 import org.chuma.homecontroller.base.packet.simulation.SimulatedNode;
@@ -22,6 +23,18 @@ public class LddBoardDeviceTest extends TestCase {
             sim.registerNode(n);
             assertEquals(CpuFrequency.sixtyFourMHz,
                     new LddBoardDevice("test1", n, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0).getRequiredCpuFrequency());
+        }
+    }
+
+    public void testInitializationSetsPwmPeriod() throws IOException {
+        try (SimulatedPacketUartIO sim = new SimulatedPacketUartIO()) {
+            sim.start();
+            Node n = new Node(-1, "testA", sim);
+            sim.registerNode(n);
+            new LddBoardDevice("test1", n, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+
+            assertTrue(n.initialize());
+            assertEquals(191, sim.getSimulatedNode(n.getNodeId()).readRam(Pic.PR2));
         }
     }
 
