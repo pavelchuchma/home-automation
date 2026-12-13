@@ -692,11 +692,11 @@ Mount on the Mac (no `sudo` needed for a directory the user owns):
 
 ```bash
 mkdir -p ~/mnt/External4T
-mount -t nfs -o ro,vers=3,tcp,nfc,rwsize=1048576,locallocks,intr pi.local:/mnt/External4T ~/mnt/External4T
+mount -t nfs -o rw,vers=3,tcp,nfc,rwsize=1048576,locallocks,intr pi.local:/mnt/External4T ~/mnt/External4T
 ```
 
-- `ro` — the Mac only browses and reads over NFS, so no `._*` files appear
-  (see the caveat below); writes go over Samba or `rsync`.
+- `rw` — writes leave `._*` files (see the caveat below); the nightly
+  cleanup deletes them. Many files are still written faster with `rsync`.
 - `nfc` — the Mac sends file names in NFC, the form Samba and the Linux tools
   use. Without it names with diacritics are written decomposed (NFD) and look
   the same but do not match.
@@ -714,16 +714,61 @@ downloads, Finder tags, `FinderInfo`, screenshot metadata, resource forks),
 and when an attribute is set later (a Finder tag or comment). Reading and
 browsing create none. The Mac renames and deletes `._<name>` together with
 the file; a rename or delete done on the Pi leaves it orphaned. Such a write
-costs twice the round trips, and the `._*` files stay on the disk where
-`photoFrame.py`, MPD and the backups see them. Samba stores the same
+costs twice the round trips, and the `._*` files stay on the disk where MPD
+and the backups see them (`photoFrame.py` skips every name that starts with a
+dot). Samba stores the same
 attribute in an ext4 xattr (`streams_xattr`), so no `._*` files come from
 there. There is no way around it from either side: `mount_nfs` has no option
 for it on NFSv3; its `namedattr` (NFSv4 named attributes) needs `OPENATTR`,
 which the Linux server does not implement; and the Linux server's own xattr
-support (RFC 8276) is NFSv4.2 only, which macOS does not speak. Use NFS for
-browsing and reading; write many files with
-`rsync -a <src>/ pi@pi.local:/mnt/External4T/<dst>/` over ssh. Stray `._*`
-files are listed with `find /mnt/External4T -name '._*'` on the Pi.
+support (RFC 8276) is NFSv4.2 only, which macOS does not speak. The `._*`
+files written over NFS are deleted every night, see below. Many files are
+written faster with `rsync -a <src>/ pi@pi.local:/mnt/External4T/<dst>/` over
+ssh, which creates none.
+
+### Nightly cleanup of the AppleDouble files
+
+`usr/local/bin/cleanAppleDouble.py` deletes the `._*` files on the whole
+`External4T` disk. `usr/local/bin/backup_external.sh` (section 15) runs it as
+its first step after the mount and marker checks, before the mirror to the 1T
+disk, so the files do not reach the backup. A failed cleanup only writes a
+`WARNING` to the log and the backup runs anyway.
+
+A file is deleted only when all of these hold; anything else is kept and listed
+as `kept: <path>: <reason>`:
+
+- its name starts with `._`, it is a regular file (no symlink or directory) and
+  it lies on the same filesystem as `/mnt/External4T`;
+- it has 26 bytes to 1 MiB and parses as AppleDouble version 2 (magic
+  `00051607`, version `00020000`, 1–16 entries with known IDs, every entry
+  inside the file);
+- it holds no real resource fork: the resource fork entry is missing, empty or
+  the 286-byte blank fork macOS writes. A real resource fork is data of its own;
+- it is still the same file (inode, size, mtime) right before the delete.
+
+The deleted files carry only attributes: `com.apple.provenance`, quarantine,
+last use date, "open with", and Finder tags or comments when there are any. The
+first dry run on 2026-12-13 found 92 such files (none with tags or resource
+forks, one orphan) and nothing it would keep.
+
+Without `--delete` the script only lists what it would delete:
+
+```bash
+python3 -I /usr/local/bin/cleanAppleDouble.py /mnt/External4T          # dry run
+```
+
+The summary line goes to `/home/pi/rsync_external_backup.log`:
+`AppleDouble cleanup of /mnt/External4T: deleted N, kept N, failed N`, with the
+number of directories it may not read (the Grafana backups owned by root).
+
+Install, from the repo root (`backup_external.sh` runs from the crontab of user
+`pi` at 00:00, section 15):
+
+```bash
+scp RaspberryPI/usr/local/bin/cleanAppleDouble.py RaspberryPI/usr/local/bin/backup_external.sh pi@pi.local:/tmp/
+ssh pi@pi.local 'sudo cp /usr/local/bin/backup_external.sh /usr/local/bin/backup_external.sh.bak-$(date +%Y%m%d) &&
+  sudo install -m 755 /tmp/cleanAppleDouble.py /tmp/backup_external.sh /usr/local/bin/'
+```
 
 Measured on 2026-12-12 from the Mac over Wi-Fi (round trip to the Pi ~3 ms),
 the same share mounted over SMB 3.1.1 and NFSv3 with the options above; 1000
@@ -754,6 +799,20 @@ the measurements, once with `umount` failing on `Resource busy` and the next
 NFS client tripping over a mount left half torn down. The cause is not
 proven, but it counts against using NFS on the Mac.
 
+Unmount with `diskutil unmount ~/mnt/External4T`, not `umount`: on 2026-12-13
+`umount` failed with `Resource busy` although `sudo lsof` showed no open file
+on the mount, and `diskutil unmount` (not forced) then succeeded at once. It
+first asks the Disk Arbitration clients such as Spotlight and Finder to let go.
+Never force the unmount of an NFS mount.
+
+The next `diskutil unmount` the same day, started from `far2l` with a panel
+open in the share, failed and left the mount half torn down: it was gone from
+`mount` and `nfsstat -m`, but every access to `~/mnt/External4T` hung in the
+kernel (state `U`), and so did `diskarbitrationd`, Finder and `far2l`; only a
+reboot of the Mac cleared it. So before an unmount, move every `far2l` panel
+and Finder window out of the share (`lsof` does not show a directory that is
+only watched), and mount and unmount as rarely as possible.
+
 Not yet verified: that the export comes up after a reboot. `/mnt/External4T`
 is an automount (section 5), and `exportfs` at boot should trigger it.
 
@@ -770,6 +829,7 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-06 | §16: `doorCamera.streamUrl` in `cfg/app.properties` described; not set on the Pi yet | Door camera view on the wall tablet (todo 008, camera plan); the option is set with its deploy |
 | 2026-12-07 | §16: `doorCamera.streamUrl` set in `cfg/app.properties` (saved over `/rest/options/save`), home-controller restarted | The door camera view is turned on; the build with it was deployed on 2026-12-06 |
 | 2026-12-12 | §17: `nfs-kernel-server` installed, `/mnt/External4T` exported to the LAN over NFSv3 | Samba is slow for the Mac on many small files; measured against NFS |
+| 2026-12-13 | §17: `cleanAppleDouble.py` added as the first step of `backup_external.sh`; both scripts now in the repo | The Mac's NFS client leaves `._*` files on the disk and they went to the backup |
 
 ## Open hardware issue
 
