@@ -23,7 +23,25 @@ down at that moment gives none. Without it, two sides of a switch mapped to the 
 started the movement and stopped it at once.
 
 The upper and bottom button of one side pressed together switch the tuning mode on for 5 s:
-the louvers then move only while a button is down.
+the louvers then move only while a button is down. The bottom button there calls `tuneDown()`: as
+`blind()`, but louvers that are down and closed by the estimate move down anyway, at most for the
+time the slats take to close, and the estimate stays at the bottom. It closes the slats that the
+estimate holds for closed, see "Drift at the bottom".
+
+## Drift at the bottom
+
+The same relay time moves the louvers a little further up than down. The estimate counts the relay
+time only, so after a few short moves up and back down (on 2026-12-17, eight of them on
+`Obývák 1`, relay times equal to the millisecond) the louvers stop above the bottom with the slats a
+little open while the estimate says down and closed; `blind()` then does nothing.
+
+- The way up runs 8 % longer than the estimate (`UP_POSITION_RESERVE`), so the top limit switch of
+  the motor resets the estimate at each full way up.
+- The way down has no such reserve on purpose: with snow the configurator shortens the way down
+  (`snowConstant` in `PiConfigurator`) so that the louvers stop above the sill and do not freeze to
+  it, and the bottom limit switch would undo that.
+- To close the slats, switch the tuning mode on and hold the bottom button (`tuneDown()`), or go up
+  and down again.
 
 ## Louver groups with a common bottom edge
 

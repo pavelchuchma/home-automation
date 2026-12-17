@@ -147,6 +147,35 @@ public class LouversGroupControllerTest extends AbstractControllerTest {
         assertTrue(group.isDown());
     }
 
+    @Test
+    public void testTuneDownFromUpKeepsCommonBottomEdge() {
+        group.up();
+
+        startMeasuring();
+        group.tuneDown();
+
+        assertEquals("middle start", LONG_LENGTH - MIDDLE_LENGTH, middleMember.down.onAt, TOLERANCE);
+        assertEquals("short start", LONG_LENGTH - SHORT_LENGTH, shortMember.down.onAt, TOLERANCE);
+        assertEquals("long end", LONG_LENGTH, longMember.down.offAt, TOLERANCE);
+        assertEquals("short end", LONG_LENGTH, shortMember.down.offAt, TOLERANCE);
+        assertEquals(1, group.getPosition(), 0);
+    }
+
+    @Test
+    public void testTuneDownWhenDownMovesAllOn() {
+        group.blind();
+
+        startMeasuring();
+        group.tuneDown();
+
+        for (Member member : new Member[]{longMember, middleMember, shortMember}) {
+            assertEquals(member.controller.getLabel() + " start", 0, member.down.onAt, TOLERANCE);
+            assertEquals(member.controller.getLabel() + " end", OFFSET_LENGTH, member.down.offAt, TOLERANCE);
+        }
+        assertEquals(1, group.getPosition(), 0);
+        assertEquals(1, group.getOffset(), 0);
+    }
+
     /**
      * Actor recording when it was switched on and off since {@link #start}, -1 if never.
      */

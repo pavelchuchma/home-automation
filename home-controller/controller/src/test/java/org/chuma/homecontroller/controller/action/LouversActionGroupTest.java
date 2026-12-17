@@ -74,6 +74,20 @@ public class LouversActionGroupTest {
     }
 
     @Test
+    public void tuningModeMovesDownWhileButtonIsDown() {
+        left.getUpButtonDownAction().perform(0);
+        left.getDownButtonDownAction().perform(0);
+        left.getUpButtonUpAction().perform(SHORT_PRESS);
+        left.getDownButtonUpAction().perform(SHORT_PRESS);
+        assertEquals("switching the tuning mode on gives no command", Collections.emptyList(), louvers.commands);
+
+        left.getDownButtonDownAction().perform(1_000);
+        left.getDownButtonUpAction().perform(SHORT_PRESS);
+
+        assertEquals(Arrays.asList("tuneDown", "stop"), louvers.commands);
+    }
+
+    @Test
     public void buttonsReleasedConcurrentlyGiveOneCommand() throws Exception {
         ExecutorService executor = Executors.newCachedThreadPool();
         try {
@@ -191,6 +205,11 @@ public class LouversActionGroupTest {
         @Override
         public void outshine(double offset, int startDelayMs) {
             command("outshine " + offset + " " + startDelayMs, Activity.movingDown);
+        }
+
+        @Override
+        public void tuneDown() {
+            command("tuneDown", Activity.movingDown);
         }
 
         @Override

@@ -46,5 +46,12 @@ public interface LouversController {
      */
     void outshine(double offset, int startDelayMs);
 
+    /**
+     * Down and closed as {@link #blind()}, for the tuning mode of a wall switch. Louvers that are down and closed by
+     * the estimate move down anyway, at most for the time the slats take to close, and the estimate stays at the
+     * bottom: it counts the relay time only and the louvers can be above it. {@link #stop()} ends the movement.
+     */
+    void tuneDown();
+
     void stop();
 }

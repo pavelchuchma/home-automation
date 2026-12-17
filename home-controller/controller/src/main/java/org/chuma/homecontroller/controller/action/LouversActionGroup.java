@@ -145,7 +145,7 @@ public class LouversActionGroup {
                 switchTuningModeState();
             } else if (tuningMode.isActiveAndTouch()) {
                 if (louversController.getActivity() != Activity.movingDown) {
-                    louversController.blind();
+                    louversController.tuneDown();
                 }
             }
         }

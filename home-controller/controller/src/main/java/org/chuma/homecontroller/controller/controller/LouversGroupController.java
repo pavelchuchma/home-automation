@@ -134,6 +134,24 @@ public class LouversGroupController implements LouversController {
         moveDown(startDelayMs, (member, delayMs) -> member.outshine(offset, delayMs));
     }
 
+    /**
+     * Members that are all down only close their slats or move on below the estimate, so they need no common
+     * bottom edge; otherwise as {@link #blind()}.
+     */
+    @Override
+    public void tuneDown() {
+        log.debug("'{}': Tune down", name);
+        if (isDown()) {
+            List<Runnable> calls = new ArrayList<>();
+            for (LouversController member : members) {
+                calls.add(member::tuneDown);
+            }
+            runAll(calls);
+        } else {
+            blind();
+        }
+    }
+
     @Override
     public void stop() {
         log.debug("'{}': Stop", name);

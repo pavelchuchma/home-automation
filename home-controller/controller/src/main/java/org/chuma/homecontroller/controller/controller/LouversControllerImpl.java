@@ -289,6 +289,40 @@ public class LouversControllerImpl implements LouversController {
     }
 
     @Override
+    public synchronized void tuneDown() {
+        log.debug("'{}': Tune down", name);
+        if (!isDownAndClosed()) {
+            setPosition(1, 1);
+            return;
+        }
+        final Object aData = new Object();
+        actionData = aData;
+        notifyAll();
+        try {
+            // the position is clamped at the bottom, so the estimate stays there
+            moveImpl(downActor, upActor, () -> {
+                louversPosition.startDown();
+                return louversPosition.offset.maxPositionMs;
+            }, true, aData);
+        } catch (ExternalModificationException e) {
+            log.debug("External modification, exiting");
+        } catch (Exception e) {
+            log.error("Unexpected exception caught, invalidating position info", e);
+            louversPosition.invalidate();
+            throw e;
+        }
+    }
+
+    /**
+     * @return true if {@link #blind()} would not move the louvers
+     */
+    private boolean isDownAndClosed() {
+        int offsetMs = louversPosition.getOffset();
+        int maxOffsetMs = louversPosition.offset.maxPositionMs;
+        return louversPosition.isDown() && offsetMs >= 0 && maxOffsetMs - offsetMs <= maxOffsetMs * 0.025;
+    }
+
+    @Override
     public void stop() {
         log.debug("'{}': Stop", name);
         synchronized (this) {

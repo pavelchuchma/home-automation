@@ -118,6 +118,58 @@ public class LouversControllerImplTest extends AbstractControllerTest {
     }
 
     @Test
+    public void testTuneDownWhenDownMovesOnAndKeepsEstimate() {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.blind();
+        actions.clear();
+
+        lc.blind();
+        assertEquals("blind does not move louvers that are down and closed", 0, actions.size());
+
+        lc.tuneDown();
+        Iterator<ActionItem> iterator = actions.iterator();
+        assertEquals(new ActionItem(upActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "off", offsetLength, 15), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals(louversLength, lc.louversPosition.getPosition());
+        assertEquals(offsetLength, lc.louversPosition.getOffset());
+    }
+
+    @Test
+    public void testTuneDownWhenDownEndsByStop() throws Exception {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.blind();
+        actions.clear();
+
+        ScheduledFuture<?> future = scheduler.schedule(lc::stop, 40, TimeUnit.MILLISECONDS);
+        lc.tuneDown();
+        Assert.assertNull(future.get());
+
+        Iterator<ActionItem> iterator = actions.iterator();
+        assertEquals(new ActionItem(upActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "off", 40, 15), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals(louversLength, lc.louversPosition.getPosition());
+        assertEquals(offsetLength, lc.louversPosition.getOffset());
+    }
+
+    @Test
+    public void testTuneDownWhenNotDownIsBlind() {
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+
+        lc.tuneDown();
+        Iterator<ActionItem> iterator = actions.iterator();
+        assertEquals(new ActionItem(upActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(downActor, "off", louversLength, 15), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals(louversLength, lc.louversPosition.getPosition());
+        assertEquals(offsetLength, lc.louversPosition.getOffset());
+    }
+
+    @Test
     public void testDownAndOutshineAsync() throws Exception {
         final double testOffset = 0.4;
         LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
