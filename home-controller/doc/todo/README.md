@@ -22,7 +22,7 @@ Each issue file starts with a YAML frontmatter block:
 id: 001
 title: One-line summary of the issue
 type: bug | enhancement | task
-status: open | in-progress | done | wontfix
+status: open | in-progress | in-testing | done | wontfix
 priority: high | medium | low
 component: boiler | inverter | controller | app | infra | ...
 created: YYYY-MM-DD

@@ -2,13 +2,31 @@
 id: 011
 title: Bathroom louvers sometimes open and close again after going down
 type: bug
-status: open
+status: in-testing
 priority: low
 component: controller
 created: 2026-12-05
 ---
 
 # Bathroom louvers sometimes open and close again after going down
+
+**Status 2026-12-17:** in testing: fix (commit "todo-011: Run the louvers relay for the planned time despite the node round trip") deployed to `pi-petr` at 22:10, at home (`chuma`) at 22:12 and to `pioa` (`ondra`) at 22:15, waiting for the users. Cause found; see 2026-12-17
+under "Found on the way". A press over 0.5 s (`outshine(0)`) on louvers that were already down with
+open slats closed the slats and opened them again. The DEBUG log of `lvKoupelnaDole` from
+2026-12-05 14:56 to 2026-12-17 holds four such cases and no other extra movement:
+
+| Time | Commands (all from `koupelnaDoleSw`) | Relays |
+| --- | --- | --- |
+| 2026-12-08 17:04:10 | outshine | down 1643 ms, up 1600 ms |
+| 2026-12-08 18:21:11–28 | outshine, 4× blind, outshine, outshine, blind | down/up, down 975 ms, up, down/up, down |
+| 2026-12-13 17:54:33 | outshine | down 1762 ms, up 1600 ms |
+| 2026-12-14 16:36:04–15 | outshine, outshine, blind | down/up, down/up, down |
+
+Each time the louvers were left by an outshine in the morning. In the evening a long press on the
+bottom button closed the slats for 1.6 s and opened them again; the user then closed them with a
+short press. That is the reported "down, open a little, close again": the "down" is the slats
+closing, not the 27 s way down. After the fix a long press on such louvers does nothing; closing
+the slats still needs a short press.
 
 **Status 2026-12-05:** open, waiting for data. The cause is not known. The owner's hypothesis (both
 sides of the switch pressed together) is ruled out as the cause of this symptom. The user promised
@@ -58,7 +76,8 @@ How the application handled it (before the fix below):
   `setPosition` sets a new `actionData` and wakes the waiting thread, which ends by
   `ExternalModificationException` without touching the relays.
 - A second `outshine(0)` after the first one finished does nothing: the louvers are down
-  (`isDown()`) and the offset is already 0.
+  (`isDown()`) and the offset is already 0. True for mock actors only; on the nodes it moved again,
+  see 2026-12-17 under "Found on the way".
 
 Measured by a temporary test with mock actors (way down 1000 ms, slats 100 ms, both releases
 started at the same instant, 12 rounds per row; the test was not kept):
@@ -90,6 +109,24 @@ bottom button has to come at that time. Candidates, none verified:
   `stop()`). All action groups of one controller now share a `LouversPressGuard`; a button that was
   already down when the last command was given gives no command. Test `LouversActionGroupTest`.
   This is a different symptom from the reported one and does not explain it.
+- ⏳ 2026-12-17, fixed (commit "todo-011: Run the louvers relay for the planned time despite the node round trip") and deployed to `pi-petr`, in testing: a second `outshine(0)` did **not** do
+  nothing, contrary to the item "A second `outshine(0)`…" above. Incident on `pi-petr` 2026-12-07
+  16:42:23–16:43:10: six presses over 0.5 s of `krbSw2` left bottom; each one moved Obyvák2 and
+  Obyvák3 down 1.6 s and up 1.6 s again (`Before move: desiredPos: 61000, currentPos: 59373`).
+  - Cause: `moveImpl` waited the planned time only after `switchOn` returned, so the relay ran for
+    the planned time plus the round trip of switching on. After an outshine the position ended
+    ~27 ms short of the bottom, below the `isDown()` limit (`DOWN_TOLERANCE` 10 ms), and the next
+    outshine moved again. Tracking also started before the conflicting relay was switched off,
+    which with a failed `SetPin` and its retry counts 100 ms or more of no movement.
+  - Round trip of `MSG_SetPort*` measured from the logs: `pi-petr` (`LEGACY` bridge, 19200 Bd)
+    median 18 ms, p90 25 ms (2026-12-07); home (`FAST` bridge of todo-013, 125000 Bd) median 8 ms,
+    p90 9 ms (2026-12-16). The fast bridge alone keeps the error just under the limit, not reliably.
+  - Fix: tracking starts after the conflicting relay is off, and the wait after `switchOn` is
+    shortened by the time switching on took. Test
+    `LouversControllerImplTest.testRepeatedOutshineWithSlowNodeRoundTripDoesNotMove` (mock actors
+    with a 25 ms switch delay; the relay ran 135 ms instead of 100 ms before the fix).
+  - This explains louvers that close and open again on a repeated long press; whether it also
+    explains the bathroom symptom of this issue is not verified.
 - ⬜ From reading the code, not verified: `LouversControllerImpl.getPosition()`, `getOffset()`,
   `isUp()` and `isDown()` are not synchronized and end in `Position.recalculate()`, which changes
   `positionMs` and `activityStartTime`. A web request that reads the state during a movement can

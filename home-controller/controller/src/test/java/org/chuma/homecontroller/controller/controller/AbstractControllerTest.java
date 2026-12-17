@@ -51,6 +51,8 @@ public class AbstractControllerTest {
         Object actionData;
         long switchOnTime;
         boolean broken = false;
+        // round trip of a switch call to the node over the bridge; the relay changes at its end
+        int switchDelayMs = 0;
 
         public Actor(String id) {
             this.id = id;
@@ -60,8 +62,19 @@ public class AbstractControllerTest {
             broken = true;
         }
 
+        private void switchDelay() {
+            if (switchDelayMs > 0) {
+                try {
+                    Thread.sleep(switchDelayMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
         @Override
         public boolean switchOn(Object actionData) {
+            switchDelay();
             active = true;
             this.actionData = actionData;
             switchOnTime = System.currentTimeMillis();
@@ -71,6 +84,7 @@ public class AbstractControllerTest {
 
         @Override
         public boolean switchOff(Object actionData) {
+            switchDelay();
             active = false;
             this.actionData = actionData;
 

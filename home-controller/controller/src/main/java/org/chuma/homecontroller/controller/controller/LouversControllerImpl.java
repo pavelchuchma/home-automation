@@ -180,15 +180,22 @@ public class LouversControllerImpl implements LouversController {
     private void moveImpl(int msDiff, Object aData, boolean stopConflictingActor) throws ExternalModificationException {
         if (msDiff > 0) {
             // move down
-            louversPosition.startDown();
-            moveImpl(downActor, upActor, () -> msDiff, stopConflictingActor, aData);
+            moveImpl(downActor, upActor, () -> {
+                louversPosition.startDown();
+                return msDiff;
+            }, stopConflictingActor, aData);
         } else {
             // move up
-            louversPosition.startUp();
-            moveImpl(upActor, downActor, () -> -msDiff, stopConflictingActor, aData);
+            moveImpl(upActor, downActor, () -> {
+                louversPosition.startUp();
+                return -msDiff;
+            }, stopConflictingActor, aData);
         }
     }
 
+    /**
+     * @param positionAction starts tracking the position and returns how long to move
+     */
     private void moveImpl(IOnOffActor actor, IOnOffActor conflictingActor, IntSupplier positionAction, boolean stopConflictingActor, Object aData) throws ExternalModificationException {
         actionData = aData;
         if (stopConflictingActor) {
@@ -203,11 +210,14 @@ public class LouversControllerImpl implements LouversController {
             Validate.isTrue(!conflictingActor.isOn());
         }
         int moveMs = positionAction.getAsInt();
+        long startTime = System.currentTimeMillis();
         if (moveMs > 0) {
             log.debug("{} switching on actor '{}' for {} ms", name, actor.getId(), moveMs);
             actor.switchOn(aData);
-            log.debug("{} waiting on actor '{}' for {} ms", name, actor.getId(), moveMs);
-            wait(actor, aData, moveMs);
+            // switching on takes a round trip to the node, which already counts into the movement
+            int remainingMs = moveMs - (int)(System.currentTimeMillis() - startTime);
+            log.debug("{} waiting on actor '{}' for {} ms", name, actor.getId(), remainingMs);
+            wait(actor, aData, remainingMs);
             log.debug("done, switching actor '{}' off", actor.getId());
         }
         louversPosition.stop();
@@ -244,7 +254,9 @@ public class LouversControllerImpl implements LouversController {
 
     private void wait(IOnOffActor actor, Object aData, int ms) throws ExternalModificationException {
         try {
-            this.wait(ms);
+            if (ms > 0) {
+                this.wait(ms);
+            }
             if (actionData != aData || actor.getActionData() != aData) {
                 log.debug("Modified by another thread, exiting");
                 throw new ExternalModificationException();

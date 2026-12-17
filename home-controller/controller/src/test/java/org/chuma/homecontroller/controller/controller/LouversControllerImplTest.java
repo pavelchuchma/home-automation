@@ -95,6 +95,29 @@ public class LouversControllerImplTest extends AbstractControllerTest {
     }
 
     @Test
+    public void testRepeatedOutshineWithSlowNodeRoundTripDoesNotMove() {
+        upActor.switchDelayMs = 25;
+        downActor.switchDelayMs = 25;
+        LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
+        lc.blind();
+        actions.clear();
+
+        lc.outshine(0);
+        // the relay runs for the planned time, not the planned time plus the round trip of switching on
+        Iterator<ActionItem> iterator = actions.iterator();
+        assertEquals(new ActionItem(downActor, "off", 0), iterator.next());
+        assertEquals(new ActionItem(upActor, "on", 0), iterator.next());
+        assertEquals(new ActionItem(upActor, "off", offsetLength, 10), iterator.next());
+        assertFalse(iterator.hasNext());
+        assertEquals("pos", louversLength - offsetLength, lc.louversPosition.getPosition(), 10d);
+        Assert.assertTrue(lc.louversPosition.isDown());
+
+        actions.clear();
+        lc.outshine(0);
+        assertEquals("no relay switched", 0, actions.size());
+    }
+
+    @Test
     public void testDownAndOutshineAsync() throws Exception {
         final double testOffset = 0.4;
         LouversControllerImpl lc = new LouversControllerImpl("lc", "LC", upActor, downActor, louversLength, offsetLength, PositionTest.createEmpty100MsStateMap());
