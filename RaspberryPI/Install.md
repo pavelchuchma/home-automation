@@ -197,25 +197,92 @@ Set the Samba password of user `pi`:
 sudo smbpasswd -a pi
 ```
 
-Add the shares to `/etc/samba/smb.conf`:
+`pi` is the only Samba user (`sudo pdbedit -L`). The macOS mount scripts take
+its password from the login keychain.
+
+Add the shares to `/etc/samba/smb.conf`. Every client writes as `pi`, so the
+files belong to the same user as those written on the Pi or over NFS
+(section 17):
 
 ```
 [External1T]
-path = /mnt/External1T
-writeable=Yes
-create mask=0777
-directory mask=0777
-public=no
+   path = /mnt/External1T
+   browseable = yes
+   writeable = yes
+   guest ok = no
+   create mask = 0775
+   directory mask = 0775
+   force user = pi
 
 [External4T]
-path = /mnt/External4T
-writeable=Yes
-create mask=0777
-directory mask=0777
-public=no
+   path = /mnt/External4T
+   browseable = yes
+   writeable = yes
+   guest ok = no
+   create mask = 0775
+   directory mask = 0775
+   force user = pi
+
+[External4T-2]
+   path = /mnt/External4T-2
+   browseable = yes
+   writeable = yes
+   guest ok = no
+   create mask = 0775
+   directory mask = 0775
+   force user = pi
 ```
 
-Also set `change notify = no` in `[global]`, see section 12.
+Add these to the `[global]` section, next to the Debian defaults (`workgroup`,
+logging, `server role`, PAM password sync, `map to guest = bad user`,
+`usershare allow guests`):
+
+```
+   change notify = no
+
+   unix charset = UTF-8
+   dos charset = CP852
+
+   vfs objects = catia fruit streams_xattr
+   fruit:metadata = stream
+   fruit:model = MacSamba
+   fruit:posix_rename = yes
+   fruit:veto_appledouble = yes
+   fruit:wipe_intentionally_left_blank_rfork = yes
+   fruit:delete_empty_adfiles = yes
+
+   server min protocol = SMB2_10
+   server max protocol = SMB3
+   client signing = disabled
+   server signing = disabled
+   socket options = TCP_NODELAY IPTOS_LOWDELAY
+   use sendfile = yes
+   aio read size = 1
+   aio write size = 1
+   aio max threads = 4
+   min receivefile size = 16384
+   max xmit = 65535
+   name resolve order = host bcast
+   kernel oplocks = yes
+   posix locking = yes
+   strict locking = no
+   oplocks = yes
+   level2 oplocks = yes
+```
+
+- `change notify = no` — see section 12.
+- `vfs objects = catia fruit streams_xattr` with the `fruit:` options — for
+  the Mac: its extended attributes and resource forks go to ext4 xattrs, so
+  no `._*` files come from Samba (unlike NFS, section 17).
+- The rest tunes the protocol and the throughput.
+
+Check and apply:
+
+```bash
+sudo cp /etc/samba/smb.conf /etc/samba/smb.conf.bak-$(date +%Y%m%d-%H%M%S)
+sudo testparm -s                     # must load cleanly
+sudo systemctl restart smbd
+```
 
 ## 7. MPD
 
@@ -661,16 +728,17 @@ That address is reserved on the router, like the address of the tablet (owner,
 
 ## 17. NFS server
 
-`External4T` is exported over NFS next to Samba (section 6), as a faster way for
-the Mac to work with many small files. Samba stays: the two run side by side on
-the same directory.
+`External4T` and `External4T-2` are exported over NFS next to Samba (section 6),
+as a faster way for the Mac to work with many small files. Samba stays: the two
+run side by side on the same directory.
 
 ```bash
 sudo apt install nfs-kernel-server     # nfs-common and rpcbind are already there
 sudo cp /etc/exports /etc/exports.bak-$(date +%Y%m%d-%H%M%S)
 echo '/mnt/External4T <lan-subnet>(rw,async,insecure,no_subtree_check,all_squash,anonuid=1000,anongid=1000)' | sudo tee -a /etc/exports
+echo '/mnt/External4T-2 <lan-subnet>(rw,async,insecure,no_subtree_check,all_squash,anonuid=1000,anongid=1000)' | sudo tee -a /etc/exports
 sudo exportfs -ra
-sudo exportfs -v                       # the export with the options above
+sudo exportfs -v                       # both exports with the options above
 ```
 
 `<lan-subnet>` is the home LAN in CIDR form (`192.168.x.0/22`). The options:
@@ -694,6 +762,8 @@ Mount on the Mac (no `sudo` needed for a directory the user owns):
 mkdir -p ~/mnt/External4T
 mount -t nfs -o rw,vers=3,tcp,nfc,rwsize=1048576,locallocks,intr pi.local:/mnt/External4T ~/mnt/External4T
 ```
+
+`External4T-2` is mounted the same way on `~/mnt/External4T-2`.
 
 - `rw` — writes leave `._*` files (see the caveat below); the nightly
   cleanup deletes them. Many files are still written faster with `rsync`.
@@ -729,16 +799,18 @@ ssh, which creates none.
 ### Nightly cleanup of the AppleDouble files
 
 `usr/local/bin/cleanAppleDouble.py` deletes the `._*` files on the whole
-`External4T` disk. `usr/local/bin/backup_external.sh` (section 15) runs it as
-its first step after the mount and marker checks, before the mirror to the 1T
-disk, so the files do not reach the backup. A failed cleanup only writes a
+disk given to it. `usr/local/bin/backup_external.sh` (section 15) runs it on
+`External4T` and `External4T-2` as its first step after the mount and marker
+checks, before the mirror to the 1T disk, so the files do not reach the backup.
+`External4T-2` is not backed up; it is cleaned there only so the files do not
+pile up. A failed cleanup only writes a
 `WARNING` to the log and the backup runs anyway.
 
 A file is deleted only when all of these hold; anything else is kept and listed
 as `kept: <path>: <reason>`:
 
 - its name starts with `._`, it is a regular file (no symlink or directory) and
-  it lies on the same filesystem as `/mnt/External4T`;
+  it lies on the same filesystem as the mount point it was given;
 - it has 26 bytes to 1 MiB and parses as AppleDouble version 2 (magic
   `00051607`, version `00020000`, 1–16 entries with known IDs, every entry
   inside the file);
@@ -757,7 +829,7 @@ Without `--delete` the script only lists what it would delete:
 python3 -I /usr/local/bin/cleanAppleDouble.py /mnt/External4T          # dry run
 ```
 
-The summary line goes to `/home/pi/rsync_external_backup.log`:
+One summary line per disk goes to `/home/pi/rsync_external_backup.log`:
 `AppleDouble cleanup of /mnt/External4T: deleted N, kept N, failed N`, with the
 number of directories it may not read (the Grafana backups owned by root).
 
@@ -848,6 +920,8 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-12 | §17: `nfs-kernel-server` installed, `/mnt/External4T` exported to the LAN over NFSv3 | Samba is slow for the Mac on many small files; measured against NFS |
 | 2026-12-13 | §17: `cleanAppleDouble.py` added as the first step of `backup_external.sh`; both scripts now in the repo | The Mac's NFS client leaves `._*` files on the disk and they went to the backup |
 | 2026-12-13 | §17: Finder on the Mac stops writing `.DS_Store` on network and USB disks; the existing ones on `External4T` deleted | Finder litter on the shared disk and in its backup |
+| 2026-12-18 | §6 brought in line with `/etc/samba/smb.conf` on the Pi: the `External4T-2` share, `force user = pi` and masks 0775 on all shares, the `[global]` settings beyond the Debian defaults; nothing changed on the Pi | The section still showed the first setup (two shares, masks 0777) |
+| 2026-12-18 | §17: `/mnt/External4T-2` exported over NFSv3 with the same options; `backup_external.sh` cleans the `._*` files on it too | The Mac mounts the second 4T disk the same way as `External4T` |
 
 ## Open hardware issue
 
