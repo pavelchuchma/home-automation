@@ -209,6 +209,18 @@ Deploy only when the owner asks for it: the script restarts the application that
    The script copies the tar and `runJar-debug.sh` to `/usr/local/bin/homeAutomation/` on the Pi,
    and `finish-deploy.sh` unpacks it there and restarts the `homeAutomation` service. The `.bat`
    files are the Windows variants.
+
+   **Owner's house (`deploy-pi.sh`): keep the lights.** A restart loses the state of the lights,
+   so save it right before the script and set it again after the restart:
+
+   ```shell
+   python3 script/lights_state.py save /tmp/lights.json      # before deploy-pi.sh
+   python3 script/lights_state.py restore /tmp/lights.json   # after it; waits for the application
+   ```
+
+   It covers the PWM lights (`/rest/pwmLights`): a light that was on gets its value again, a light
+   that was off is left alone. A light set this way has no switch-off timer. Tell the owner which
+   lights were set, and which could not be.
 3. Check the start on the Pi: the `java` process runs and `out/app.log`, which starts anew with
    every start of the application, holds no `ERROR` line of a kind that the log before the deploy
    (`out/app-<date>-<n>.log.gz`) did not have. `Read failed` is an I/O error of
