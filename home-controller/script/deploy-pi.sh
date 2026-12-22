@@ -25,4 +25,19 @@ DEPLOY_DIR="/usr/local/bin/homeAutomation"
 
 # Deployment
 scp "$BUILD_DIR/home-controller-$version.tar" "$SCRIPT_DIR/runJar-debug.sh" "pi@$host:$DEPLOY_DIR/" || exit
+
+# The restart loses the state of the lights: save it and set the lights again afterwards.
+lights=$(mktemp)
+if ! python3 "$SCRIPT_DIR/lights_state.py" save "$lights" --host "$host"; then
+    echo "The lights could not be saved, they are not set again after the restart." >&2
+    rm -f "$lights"
+    lights=
+fi
+
 ssh -l pi "$host" < "$SCRIPT_DIR/finish-deploy.sh"
+
+if [ -n "$lights" ]; then
+    python3 "$SCRIPT_DIR/lights_state.py" restore "$lights" --host "$host" ||
+        echo "Some lights could not be set again, see above." >&2
+    rm -f "$lights"
+fi

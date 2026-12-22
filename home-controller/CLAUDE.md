@@ -210,13 +210,10 @@ Deploy only when the owner asks for it: the script restarts the application that
    and `finish-deploy.sh` unpacks it there and restarts the `homeAutomation` service. The `.bat`
    files are the Windows variants.
 
-   **Owner's house (`deploy-pi.sh`): keep the lights.** A restart loses the state of the lights,
-   so save it right before the script and set it again after the restart:
-
-   ```shell
-   python3 script/lights_state.py save /tmp/lights.json      # before deploy-pi.sh
-   python3 script/lights_state.py restore /tmp/lights.json   # after it; waits for the application
-   ```
+   **Owner's house: keep the lights.** A restart loses the state of the lights, so `deploy-pi.sh`
+   saves it right before the restart and sets it again afterwards, with `script/lights_state.py`
+   (`save <file>` / `restore <file>`, the latter waits for the application). Do the same by hand
+   around any other restart of the application there.
 
    It covers the PWM lights (`/rest/pwmLights`): a light that was on gets its value again, a light
    that was off is left alone. A light set this way has no switch-off timer. Tell the owner which

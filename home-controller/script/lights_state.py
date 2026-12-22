@@ -97,10 +97,13 @@ def main() -> None:
     parser.add_argument('--host', help=f'default: the first of {", ".join(HOSTS)} that answers')
     args = parser.parse_args()
     host = args.host or find_host(START_TIMEOUT_SECONDS if args.command == 'restore' else 0)
-    if args.command == 'save':
-        save(host, args.file)
-    else:
-        restore(host, args.file)
+    try:
+        if args.command == 'save':
+            save(host, args.file)
+        else:
+            restore(host, args.file)
+    except (OSError, ValueError, KeyError) as e:
+        raise SystemExit(f'{args.command} failed: {type(e).__name__}: {e}')
 
 
 if __name__ == '__main__':
