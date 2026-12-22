@@ -130,6 +130,13 @@ new set with them after the restart.
 2026-12-22 (later): ✅ blocking a photo with 🚫, designed with the owner and coded the same day,
 see "Blocking a photo". Python, Java and page checks pass on the Mac; not committed, not
 deployed, not tried on the tablet.
+2026-12-22 (14:58): committed (`ff30a82`) and deployed. Before the deploy today's set was
+deleted on the Pi (`current` and its manifest), so home-controller started a new one from the
+new folders right after its start (index 32 296 photos). The page with 🚫 is served; the button
+is not tried on the tablet yet.
+2026-12-22 (afternoon): the nightly run is slow, 18 to 30 minutes since the second night; cause
+found and the script changed, see "Slow nightly run". ⏳ Coded and tested on the Mac, not
+committed, not deployed, not measured on the Pi.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1762,6 +1769,45 @@ Implementation, ✅ all coded 2026-12-22:
 ⬜ To check after the deploy: the six buttons fit the width of the tablet; a block on the Pi
 writes the line to `cfg/photo-frame-folders.cfg` and the photo is gone after a reload of the
 page.
+
+## Slow nightly run (2026-12-22)
+
+The set made after the deploy of 2026-12-22 took about half an hour. The log shows that this
+is not new: 158 s for the first set (2026-11-24), 614 s the next night, 1 063 s the third one,
+and 1 100 to 1 830 s every night since 2026-11-27.
+
+Measured on the Pi during that run:
+
+| Disk, 30 s | Reads | Wait per read | Writes | Wait per write | Written |
+| --- | --- | --- | --- | --- | --- |
+| flash drive (`/mnt/flash`, USB 2.0, Silicon Motion `090c:1000`) | 10 | 206 ms | 55 | 1 116 ms | 1.9 MB |
+| photo disk (`/mnt/External4T-2`) | 188 | 9 ms | 0 | | |
+
+`strace` of the script over the same 30 s: 11.4 s in `stat` of resized photos on the flash
+drive, 8.9 s reading `ready.jsonl`, 3.9 s opening it, 1.6 s reading the originals, 1.3 s writing
+resized photos. So about 85 % of the run waits for the flash drive, and nearly all of it in
+reads.
+
+Cause: the writes go to the page cache and the kernel writes them back in the background, at
+about a second per request. The drive serves one request at a time, so every read of the
+script waits behind the write-back of its own photos, 0.2 to 4 s each. The script read from
+the flash drive for every photo whose day was in the cache already (`ready.jsonl` and a
+`stat` per resized photo of that day), and at the end once more for every day of the cache
+(the size for the cache limit; 57 s on 2026-12-22, about 4.5 minutes on 2026-12-21). The first
+run was fast because the cache was empty and nothing was read. No kernel message about the
+drive; the mount has neither `sync` nor `flush`.
+
+✅ Change (owner, 2026-12-22): `prepare_day_set` reads everything from the flash drive before
+its first write. It draws the photos first, then reads the cache state of their days, the
+GeoNames table and the size of the cache, and only then writes the index and resizes. The
+cache limit is therefore checked before the photos of the run are added, and it spares the
+days of the set on the screen besides those of the new one. New log line
+`flash drive: state of <n> days and the cache size read, <n> s`. Two new tests (63 in all),
+both fail against the script before the change.
+
+⬜ Not measured on the Pi yet: how long a run takes with the change. The write-back of the
+resized photos still takes its time after the script ends, so the flash drive stays busy for
+a while and a photo asked for by the page in that time loads slowly.
 
 ## Open points
 

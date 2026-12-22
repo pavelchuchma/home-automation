@@ -33,6 +33,7 @@ import argparse
 import datetime
 import fcntl
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -385,6 +386,11 @@ class GeoNames:
         self.grid: Optional[Dict[Tuple[int, int], List[Tuple[float, float, str, str]]]] = None
         self.countries: Dict[str, str] = {}
 
+    def load(self) -> None:
+        """Reads the table now instead of at the first lookup."""
+        if self.grid is None:
+            self._load()
+
     def _load(self) -> None:
         self.grid = {}
         cities = os.path.join(self.directory, GEONAMES_CITIES)
@@ -408,8 +414,7 @@ class GeoNames:
                         self.countries[fields[0]] = fields[4]
 
     def lookup(self, lat: float, lon: float) -> Optional[str]:
-        if self.grid is None:
-            self._load()
+        self.load()
         if not self.grid:
             return None
         cell_lat, cell_lon = math.floor(lat), math.floor(lon)
@@ -683,6 +688,17 @@ def write_text(path: str, text: str) -> None:
     os.replace(tmp, path)
 
 
+def read_active_set(frame_dir: str) -> Optional[Tuple[str, dict]]:
+    """Path and content of the manifest of the active set, None when there is no set."""
+    try:
+        with open(os.path.join(frame_dir, 'current'), encoding='utf-8') as f:
+            path = os.path.join(frame_dir, f.read().strip())
+        with open(path, encoding='utf-8') as f:
+            return path, json.load(f)
+    except FileNotFoundError:
+        return None
+
+
 def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int,
                     day_end: datetime.time, max_size: Tuple[int, int], cache_limit_bytes: int,
                     seed: Optional[int] = None, now: Optional[datetime.datetime] = None,
@@ -690,7 +706,9 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
                     log: Log = log_stdout) -> str:
     """Prepares the daily set and switches to it; returns the manifest path.
 
-    On any failure the previous set stays active.
+    On any failure the previous set stays active. Everything the run needs from the flash drive is
+    read before its first write there: a read that waits behind the write-back of the resized
+    photos takes seconds on a slow drive.
     """
     started = time.monotonic()
     now = now or datetime.datetime.now()
@@ -702,14 +720,30 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
     groups = group_by_day(photos)
     log(f'index: {len(photos)} photos, {len(groups)} days and undated folders, '
         f'{time.monotonic() - started:.0f} s')
-    write_index(os.path.join(frame_dir, 'index'), photos)
 
     geonames_dir = os.path.join(frame_dir, 'geonames')
     refresh_geonames(geonames_dir, geonames_url, geonames_max_age_days, log)
-    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, GeoNames(geonames_dir, log), log)
+    geo = GeoNames(geonames_dir, log)
+    cache = Cache(os.path.join(frame_dir, 'cache'), max_size, geo, log)
+    candidates = draw(groups, per_day, random.Random(seed))
+    drawn = list(itertools.islice(candidates, count))
+
+    reading = time.monotonic()
+    drawn_days = {photo.day_key for photo in drawn}
+    for day_key in drawn_days:
+        cache.ready(day_key)
+    geo.load()
+    active = read_active_set(frame_dir)
+    shown_days = {entry['day'] for entry in active[1]['photos']} if active else set()
+    # the limit is checked before the photos of this run are added
+    cache.evict(cache_limit_bytes, drawn_days | shown_days)
+    log(f'flash drive: state of {len(drawn_days)} days and the cache size read, '
+        f'{time.monotonic() - reading:.0f} s')
+
+    write_index(os.path.join(frame_dir, 'index'), photos)
     entries = []
     failed = 0
-    for photo in draw(groups, per_day, random.Random(seed)):
+    for photo in itertools.chain(drawn, candidates):
         if len(entries) >= count:
             break
         record = cache.ensure(photo)
@@ -743,10 +777,8 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
         if other != name:
             os.remove(os.path.join(sets_dir, other))
 
-    set_days = {entry['day'] for entry in entries}
-    for day_key in set_days:
+    for day_key in {entry['day'] for entry in entries}:
         cache.touch(day_key)
-    cache.evict(cache_limit_bytes, set_days)
     log(f'set {name}: {len(entries)} photos, {failed} unreadable, {time.monotonic() - started:.0f} s')
     return os.path.join(sets_dir, name)
 
@@ -852,13 +884,10 @@ def remove_from_index(path: str, name: str) -> List[Photo]:
 
 def remove_from_set(frame_dir: str, ids: Set[str]) -> int:
     """Takes the photos out of the active set, which keeps its id; returns how many it had."""
-    try:
-        with open(os.path.join(frame_dir, 'current'), encoding='utf-8') as f:
-            manifest_path = os.path.join(frame_dir, f.read().strip())
-        with open(manifest_path, encoding='utf-8') as f:
-            manifest = json.load(f)
-    except FileNotFoundError:
+    active = read_active_set(frame_dir)
+    if active is None:
         return 0
+    manifest_path, manifest = active
     photos = [entry for entry in manifest['photos'] if entry['id'] not in ids]
     removed = len(manifest['photos']) - len(photos)
     if removed:

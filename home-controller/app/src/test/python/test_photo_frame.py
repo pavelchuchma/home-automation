@@ -449,6 +449,64 @@ class PrepareDaySetTest(unittest.TestCase):
         for path, mtime in before.items():
             self.assertEqual(mtime, os.stat(path).st_mtime_ns, path)
 
+    def test_flash_drive_is_read_before_the_first_write(self):
+        events = []
+
+        def recorded(name, function):
+            def wrapper(*args, **kwargs):
+                events.append(name)
+                return function(*args, **kwargs)
+            return wrapper
+
+        originals = {'state': pf.Cache._load, 'geonames': pf.GeoNames._load, 'size': pf.Cache.evict}
+        resize, write_index = pf.resize_photo, pf.write_index
+        pf.Cache._load = recorded('state', originals['state'])
+        pf.GeoNames._load = recorded('geonames', originals['geonames'])
+        pf.Cache.evict = recorded('size', originals['size'])
+        pf.resize_photo = recorded('write', resize)
+        pf.write_index = recorded('write', write_index)
+        try:
+            # the second run finds the cache of the first one
+            for day in (25, 26):
+                del events[:]
+                self.run_set(100, datetime.datetime(2026, 11, day, 4, 0))
+                first_write = events.index('write')
+                self.assertEqual({'state', 'geonames', 'size'}, set(events[:first_write]), events)
+                self.assertEqual({'write'}, set(events[first_write:]), events)
+        finally:
+            pf.Cache._load, pf.GeoNames._load, pf.Cache.evict = originals['state'], originals['geonames'], originals['size']
+            pf.resize_photo, pf.write_index = resize, write_index
+
+    def test_cache_limit_keeps_the_days_of_the_shown_and_the_new_set(self):
+        def set_days(manifest_path):
+            with open(manifest_path) as f:
+                return {p['day'] for p in json.load(f)['photos']}
+
+        cache = os.path.join(self.frame, 'cache')
+        first = self.run_set(2, datetime.datetime(2026, 11, 25, 4, 0), seed=1)
+        shown = set_days(first)
+        with open(first) as f:
+            shown_photos = json.load(f)['photos']
+        # the day view filled the cache of every day
+        with open(os.path.join(self.frame, 'index')) as f:
+            index = [line.rstrip('\n').split('\t') for line in f]
+        for day_key in {line[0] for line in index}:
+            path = next(line[2] for line in index if line[0] == day_key and 'DSC2' not in line[2])
+            pf.prepare_day(self.frame, day_key, pf.photo_id(path), 0, 0, (32, 32), silent)
+        self.assertEqual(6, len(os.listdir(cache)))
+
+        messages = []
+        second = pf.prepare_day_set(self.config, self.frame, 2, 3, DAY_END, (32, 32), 0, seed=2,
+                                    now=datetime.datetime(2026, 11, 26, 4, 0), geonames_url=self.geonames_url,
+                                    log=messages.append)
+        new = set_days(second)
+        self.assertEqual(shown | new, set(os.listdir(cache)))
+        self.assertLess(len(shown | new), 6)
+        for p in shown_photos:
+            self.assertTrue(os.path.exists(os.path.join(cache, p['day'], p['id'] + '.jpg')))
+        self.assertTrue(any(m.startswith('cache: ') and ' days deleted' in m for m in messages), messages)
+        self.assertTrue(any(m.startswith('flash drive: state of ') for m in messages), messages)
+
     def test_failure_keeps_the_previous_set(self):
         self.run_set(12, datetime.datetime(2026, 11, 25, 4, 0))
         with open(self.config, 'w') as f:

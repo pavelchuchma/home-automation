@@ -105,13 +105,21 @@ by a button closes without a touch).
 
 1. downloads GeoNames when the files are missing or older than 60 days (a failure only
    means no locations tonight);
-2. walks the included folders, parses the date from the file name, writes the index;
+2. walks the included folders and parses the date from the file name;
 3. draws 360 photos: a random day, then a random photo of it, at most 3 per day;
-4. resizes them into the cache (EXIF rotation, fit into 1920 × 1200), with the location of
-   the nearest GeoNames place within 100 km;
-5. writes the manifest, switches `current`, deletes the old manifests;
-6. deletes the days used longest ago while the cache is above 20 GB, never the days of the
-   current set.
+4. reads everything it needs from the flash drive: the cache state of the drawn days, the
+   GeoNames table and the size of the cache; deletes the days used longest ago while the
+   cache is above 20 GB, never the days of the set on the screen or of the new one;
+5. writes the index and resizes the photos into the cache (EXIF rotation, fit into
+   1920 × 1200), with the location of the nearest GeoNames place within 100 km;
+6. writes the manifest, switches `current`, deletes the old manifests.
+
+Step 4 comes before the first write on purpose. The flash drive serves one request at a
+time and needs about a second for a write, so a read that waits behind the write-back of
+the resized photos takes seconds. With the reads mixed into step 5, a run took 18 to 30
+minutes and spent most of it waiting for `stat` and `ready.jsonl` (measured 2026-12-22,
+see `doc/todo/008-photo-frame.md`, "Slow nightly run"). A photo drawn later in place of an
+unreadable one may still read the state of its day during step 5.
 
 At start-up home-controller runs it at once only when there is no set at all (first
 install). A missed night is not caught up during the day, so the disks stay spun down.
@@ -283,6 +291,7 @@ The log is `/usr/local/bin/homeAutomation/out/app.log`. Photo frame, at INFO:
 Photo frame: daily set at 04:00 in /mnt/flash/photo-frame, script …/script/photoFrame.py
 Photo frame: starting nice -n 10 ionice -c3 python3 … prepare-day-set …
 photoFrame.py: <every line the script prints>
+photoFrame.py: flash drive: state of <n> days and the cache size read, <n> s
 Photo frame: prepare-day-set done in 157 s
 Photo frame: prepare-day 2026-03-24 stopped after 3 s
 Photo frame: photo 0123456789ab of day 2026-03-24 blocked from <tablet-ip>
