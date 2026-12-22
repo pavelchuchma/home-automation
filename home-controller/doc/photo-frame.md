@@ -94,8 +94,13 @@ by a button closes without a touch).
   Photo id: 12 hex of the hash of the source path. No source path reaches the page.
 - A folder name goes to the page as it is, in any script. Bytes of a name that are not UTF-8
   (e.g. Latin-2 from an old disk) show as `�` in the caption and as `\udc..` in the log.
-- A photo counts as ready when its file and its `ready.jsonl` line both exist. An
-  unreadable photo gets a `failed` line and is not tried again while its day is cached.
+- A photo counts as ready when its file and its `ready.jsonl` line both exist. A later line
+  of a photo replaces an earlier one, in the script and in the page.
+- An unreadable photo gets a `failed` line with the time (`at`) and is tried again after 7
+  days: a file read while it was being copied fails only once.
+- A photo with a GPS position resized without GeoNames data (failed download, damaged data)
+  keeps the position in `gps`. Once the data is there, the next run that uses the photo looks
+  the place up and appends a line with the `location` and without `gps`.
 - The switch to a new set is the `current` file, written last. A failed run leaves
   yesterday's set.
 - The flash drive is formatted as F2FS (`Install.md` §16). The drive is fast only where it
@@ -107,7 +112,7 @@ by a button closes without a touch).
 `PhotoFrameManager` starts `nice -n 10 ionice -c3 python3 photoFrame.py … prepare-day-set`:
 
 1. downloads GeoNames when the files are missing or older than 60 days (a failure only
-   means no locations tonight);
+   means no locations tonight; the photos get them in a later run);
 2. walks the included folders and parses the date from the file name;
 3. draws 360 photos: a random day, then a random photo of it, at most 3 per day;
 4. reads everything it needs from the flash drive: the cache state of the drawn days, the
@@ -302,6 +307,10 @@ photoFrame.py: blocked 2026-03-24 10.15.00.jpg: added to …/cfg/photo-frame-fol
 
 `… failed with exit code N` is an ERROR (the previous set stays); `… gave up …, another
 photoFrame.py holds the lock` a WARN.
+
+GeoNames data that cannot be parsed does not fail a run: the script logs
+`photoFrame.py: GeoNames data in … is damaged and deleted, photos get no location: …`, goes on
+without locations, and the next nightly run downloads the data again.
 
 Screen control, at INFO:
 

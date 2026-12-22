@@ -493,7 +493,9 @@ class PhotoFrame {
                 if (record.failed) {
                     day.failed.add(record.id);
                 } else {
+                    // a later line wins: a photo that failed earlier was resized by a new try
                     day.ready.set(record.id, record);
+                    day.failed.delete(record.id);
                     day.skipped.delete(record.id);
                 }
             }

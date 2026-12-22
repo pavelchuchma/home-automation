@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -223,6 +224,21 @@ class GeoNamesTest(unittest.TestCase):
             self.assertIsNone(pf.GeoNames(root, messages.append).lookup(50, 14))
             self.assertEqual(1, len(messages))
 
+    def test_damaged_data_is_deleted(self):
+        for damage in (b'1\tX\tX\t\tnot a number\t14.4\tP\tPPL\tCZ\n', b'1\tPraha \xff\xfe\t'):
+            with self.subTest(damage=damage), tempfile.TemporaryDirectory() as root:
+                write_geonames(root)
+                with open(os.path.join(root, 'cities500.txt'), 'ab') as f:
+                    f.write(damage)
+                messages = []
+                geo = pf.GeoNames(root, messages.append)
+                self.assertIsNone(geo.lookup(50.08, 14.43))
+                self.assertIsNone(geo.lookup(47.55, 13.62))
+                self.assertFalse(geo.has_data)
+                self.assertEqual(1, len(messages), messages)
+                self.assertIn('damaged', messages[0])
+                self.assertEqual([], os.listdir(root))
+
 
 def write_geonames(directory):
     places = [('Prague', 50.088, 14.421, 'CZ'), ('Hallstatt', 47.562, 13.649, 'AT'), ('Brno', 49.195, 16.608, 'CZ')]
@@ -428,6 +444,45 @@ class PrepareDaySetTest(unittest.TestCase):
         self.assertNotIn('private', ''.join(line[2] for line in lines))
         self.assertIn(['2026-03-01', '2026-03-01T12:30:00', f'{self.photos}/trip/2026_03_01-12_30_00.jpg'], lines)
 
+    def located(self, manifest_path):
+        with open(manifest_path) as f:
+            return {p['time']: p['location'] for p in json.load(f)['photos'] if p['time'] == '2026-03-01T12:30:00'}
+
+    def test_location_is_looked_up_after_a_night_without_geonames(self):
+        source = self.geonames_url
+        self.geonames_url = pathlib.Path(self.root, 'offline').as_uri() + '/'
+        self.assertEqual({'2026-03-01T12:30:00': None},
+                         self.located(self.run_set(100, datetime.datetime(2026, 11, 25, 4, 0))))
+        self.geonames_url = source
+        self.assertEqual({'2026-03-01T12:30:00': 'Prague, Czechia'},
+                         self.located(self.run_set(100, datetime.datetime(2026, 11, 26, 4, 0))))
+        with open(os.path.join(self.frame, 'cache', '2026-03-01', 'ready.jsonl')) as f:
+            lines = [json.loads(line) for line in f]
+        pid = pf.photo_id(os.path.join(self.photos, 'trip', '2026_03_01-12_30_00.jpg'))
+        self.assertEqual([(None, [50.088, 14.421]), ('Prague, Czechia', None)],
+                         [(r['location'], r.get('gps')) for r in lines if r['id'] == pid])
+        # nothing more is written for it
+        self.run_set(100, datetime.datetime(2026, 11, 27, 4, 0))
+        with open(os.path.join(self.frame, 'cache', '2026-03-01', 'ready.jsonl')) as f:
+            self.assertEqual(len(lines), len(f.readlines()))
+
+    def test_damaged_geonames_data_does_not_fail_the_run(self):
+        geonames = os.path.join(self.frame, 'geonames')
+        os.makedirs(geonames)
+        write_geonames(geonames)
+        with open(os.path.join(geonames, 'cities500.txt'), 'a') as f:
+            f.write('9\tX\tX\t\tnot a number\t14.4\tP\tPPL\tCZ\n')
+        messages = []
+        manifest_path = pf.prepare_day_set(self.config, self.frame, 100, 3, DAY_END, (32, 32), 10 ** 9, seed=1,
+                                           now=datetime.datetime(2026, 11, 25, 4, 0),
+                                           geonames_url=self.geonames_url, log=messages.append)
+        self.assertEqual({'2026-03-01T12:30:00': None}, self.located(manifest_path))
+        self.assertEqual(1, sum(1 for m in messages if 'damaged' in m), messages)
+        self.assertEqual([], os.listdir(geonames))
+        # the next night downloads the data again and the photo gets its place
+        self.assertEqual({'2026-03-01T12:30:00': 'Prague, Czechia'},
+                         self.located(self.run_set(100, datetime.datetime(2026, 11, 26, 4, 0))))
+
     def test_all_photos_with_broken_one_skipped(self):
         manifest_path = self.run_set(100, datetime.datetime(2026, 11, 25, 4, 0))
         with open(manifest_path) as f:
@@ -628,10 +683,69 @@ class PrepareDayTest(unittest.TestCase):
         self.run_day(4, 2, 0)
         self.assertEqual(self.expected(2, 4), self.resized())
         failed = [r for r in self.ready_lines() if r.get('failed')]
-        self.assertEqual([{'id': pf.photo_id(self.paths[3]), 'failed': True}], failed)
+        self.assertEqual([{'id': pf.photo_id(self.paths[3]), 'failed': True}],
+                         [{k: v for k, v in r.items() if k != 'at'} for r in failed])
+        self.assertAlmostEqual(time.time(), failed[0]['at'], delta=60)
         self.run_day(2, 0, 2)
         self.assertEqual(1, sum(1 for r in self.ready_lines() if r.get('failed')))
         self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 0 photos resized, 0 unreadable'), self.messages)
+
+    def age_failed_lines(self, at):
+        """Rewrites the failed lines as written at the given time; None leaves the time out."""
+        lines = self.ready_lines()
+        with open(os.path.join(self.day_dir(), 'ready.jsonl'), 'w') as f:
+            for record in lines:
+                if record.get('failed'):
+                    record = {'id': record['id'], 'failed': True}
+                    if at is not None:
+                        record['at'] = at
+                f.write(json.dumps(record) + '\n')
+
+    def test_failed_photo_is_tried_again_after_a_week(self):
+        for at in (time.time() - 8 * 86400, None):
+            with self.subTest(at=at):
+                shutil.rmtree(self.day_dir(), ignore_errors=True)
+                touch(self.paths[3], b'broken')
+                self.run_day(3, 0, 0)
+                self.age_failed_lines(at)
+                # still broken: a new failed line, and no third try right after it
+                self.run_day(3, 0, 0)
+                self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 0 photos resized, 1 unreadable'),
+                                self.messages)
+                self.run_day(3, 0, 0)
+                self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 0 photos resized, 0 unreadable'),
+                                self.messages)
+                self.assertEqual(2, sum(1 for r in self.ready_lines() if r.get('failed')))
+                # readable now and old enough again
+                self.age_failed_lines(at)
+                save_photo(self.paths[3], (64, 48))
+                self.run_day(3, 0, 0)
+                self.assertEqual(self.expected(3), self.resized())
+                cache = pf.Cache(os.path.join(self.frame, 'cache'), (32, 32), pf.GeoNames(self.frame, silent), silent)
+                pid = pf.photo_id(self.paths[3])
+                self.assertIn(pid, cache.ready(self.KEY))
+                self.assertNotIn(pid, cache.failed(self.KEY))
+
+    def test_failed_photo_is_not_tried_again_within_a_week(self):
+        self.run_day(3, 0, 0)
+        self.age_failed_lines(time.time() - 6 * 86400)
+        save_photo(self.paths[3], (64, 48))
+        self.run_day(3, 0, 0)
+        self.assertEqual([], self.resized())
+
+    def test_location_is_looked_up_once_the_geonames_data_is_there(self):
+        save_photo(self.paths[0], (64, 48), gps=(50.088, 14.421))
+        self.run_day(0, 0, 0)
+        self.assertEqual([(None, [50.088, 14.421])], [(r['location'], r.get('gps')) for r in self.ready_lines()])
+        geonames = os.path.join(self.frame, 'geonames')
+        os.makedirs(geonames)
+        write_geonames(geonames)
+        self.run_day(0, 0, 0)
+        self.assertEqual([(None, [50.088, 14.421]), ('Prague, Czechia', None)],
+                         [(r['location'], r.get('gps')) for r in self.ready_lines()])
+        self.assertTrue(self.messages[-1].startswith('day 2026-03-01: 0 photos resized, 0 unreadable'), self.messages)
+        self.run_day(0, 0, 0)
+        self.assertEqual(2, len(self.ready_lines()))
 
     def test_missing_source_file_is_not_marked_failed(self):
         os.remove(self.paths[1])

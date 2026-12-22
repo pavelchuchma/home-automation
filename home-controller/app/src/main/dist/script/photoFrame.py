@@ -57,6 +57,8 @@ GEONAMES_COUNTRIES = 'countryInfo.txt'
 GEONAMES_ZIP = 'cities500.zip'
 GEONAMES_MAX_AGE_DAYS = 60
 DOWNLOAD_TIMEOUT_SECONDS = 300
+# a file read while it was being copied fails only once
+FAILED_RETRY_DAYS = 7
 EXIT_FAILED = 1
 EXIT_LOCK_BUSY = 3
 EXIT_STOPPED = 4
@@ -391,27 +393,51 @@ class GeoNames:
         if self.grid is None:
             self._load()
 
+    @property
+    def has_data(self) -> bool:
+        self.load()
+        return bool(self.grid)
+
     def _load(self) -> None:
         self.grid = {}
         cities = os.path.join(self.directory, GEONAMES_CITIES)
         if not os.path.exists(cities):
             self.log(f'no GeoNames data in {self.directory}, photos get no location')
             return
+        try:
+            grid, countries = self._read(cities, os.path.join(self.directory, GEONAMES_COUNTRIES))
+        except ValueError as e:
+            # deleted, so the next nightly run downloads it again
+            self.log(f'GeoNames data in {self.directory} is damaged and deleted, photos get no location: '
+                     f'{type(e).__name__}: {e}')
+            try:
+                clear_geonames(self.directory)
+            except OSError as error:
+                self.log(f'cannot delete the GeoNames data: {error}')
+            return
+        except OSError as e:
+            self.log(f'cannot read the GeoNames data in {self.directory}, photos get no location: {e}')
+            return
+        self.grid, self.countries = grid, countries
+
+    @staticmethod
+    def _read(cities: str, countries: str):
+        grid: Dict[Tuple[int, int], List[Tuple[float, float, str, str]]] = {}
+        names: Dict[str, str] = {}
         with open(cities, encoding='utf-8') as f:
             for line in f:
                 fields = line.split('\t')
                 if len(fields) < 9:
                     continue
                 lat, lon = float(fields[4]), float(fields[5])
-                self.grid.setdefault((math.floor(lat), math.floor(lon)), []).append(
-                    (lat, lon, fields[1], fields[8]))
-        countries = os.path.join(self.directory, GEONAMES_COUNTRIES)
+                grid.setdefault((math.floor(lat), math.floor(lon)), []).append((lat, lon, fields[1], fields[8]))
         if os.path.exists(countries):
             with open(countries, encoding='utf-8') as f:
                 for line in f:
                     fields = line.rstrip('\n').split('\t')
                     if not line.startswith('#') and len(fields) > 4:
-                        self.countries[fields[0]] = fields[4]
+                        names[fields[0]] = fields[4]
+        return grid, names
 
     def lookup(self, lat: float, lon: float) -> Optional[str]:
         self.load()
@@ -517,7 +543,9 @@ def is_lasting_failure(error: BaseException) -> bool:
 class Cache:
     """cache/<dayKey>/<id>.jpg plus ready.jsonl; a photo is ready when both its file and line exist.
 
-    A photo that cannot be read gets a failed line and is not tried again while its day is cached.
+    A later line of a photo replaces an earlier one. A photo that cannot be read gets a failed line
+    and is tried again after FAILED_RETRY_DAYS. A photo resized without GeoNames data keeps its
+    position in 'gps' until its place is looked up.
     """
 
     def __init__(self, root: str, max_size: Tuple[int, int], geo: GeoNames, log: Log = log_stdout):
@@ -545,9 +573,14 @@ class Cache:
                     if not isinstance(record, dict) or not isinstance(record.get('id'), str):
                         continue
                     if record.get('failed'):
-                        failed.add(record['id'])
+                        at = record.get('at')
+                        if isinstance(at, (int, float)) and time.time() - at < FAILED_RETRY_DAYS * 86400:
+                            failed.add(record['id'])
+                        else:
+                            failed.discard(record['id'])
                     elif os.path.exists(os.path.join(day_dir, f'{record["id"]}.jpg')):
                         records[record['id']] = record
+                        failed.discard(record['id'])
         except FileNotFoundError:
             pass
         self._ready[day_key] = records
@@ -576,7 +609,7 @@ class Cache:
         pid = photo_id(photo.path)
         records = self.ready(photo.day_key)
         if pid in records:
-            return records[pid]
+            return self._with_location(photo.day_key, records[pid])
         failed = self.failed(photo.day_key)
         if pid in failed:
             return None
@@ -587,7 +620,7 @@ class Cache:
         except Exception as e:  # a broken or huge file, MemoryError under the address-space limit
             self.log(f'cannot resize {photo.path}: {type(e).__name__}: {e}')
             if is_lasting_failure(e):
-                self._append(photo.day_key, {'id': pid, 'failed': True})
+                self._append(photo.day_key, {'id': pid, 'failed': True, 'at': int(time.time())})
                 failed.add(pid)
             return None
         record = {
@@ -597,8 +630,22 @@ class Cache:
             'taken': exif.taken,
             'location': self.geo.lookup(*exif.gps) if exif.gps else None,
         }
+        if exif.gps and not self.geo.has_data:
+            record['gps'] = list(exif.gps)
         self._append(photo.day_key, record)
         records[pid] = record
+        return record
+
+    def _with_location(self, day_key: str, record: dict) -> dict:
+        """Looks up the place of a photo resized without GeoNames data, once the data is there."""
+        gps = record.get('gps')
+        if (not isinstance(gps, list) or len(gps) != 2
+                or not all(isinstance(value, (int, float)) for value in gps) or not self.geo.has_data):
+            return record
+        record = {key: value for key, value in record.items() if key != 'gps'}
+        record['location'] = self.geo.lookup(*gps)
+        self._append(day_key, record)
+        self._ready[day_key][record['id']] = record
         return record
 
     def touch(self, day_key: str) -> None:
@@ -839,9 +886,11 @@ def prepare_day(frame_dir: str, day_key: str, from_id: str, before: int, after: 
         start = 0
     resized = failed = 0
     for i in batch_order(len(photos), start, before, after):
-        if cache.is_done(photos[i]):
+        done = cache.is_done(photos[i])
+        record = cache.ensure(photos[i])
+        if done:
             continue
-        if cache.ensure(photos[i]) is None:
+        if record is None:
             failed += 1
         else:
             resized += 1

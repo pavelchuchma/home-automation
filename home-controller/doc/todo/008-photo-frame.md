@@ -1871,6 +1871,9 @@ by hand worked, and the set was made again with locations (76 of 360 photos have
 ⬜ Open: the cause in the home network or the internet line, not looked into; the script tries
 the download once per run, so a night can end without locations. A photo resized in such a
 night keeps no location while its day stays in the cache.
+2026-12-22 (evening): ✅ the last sentence no longer holds: such a photo keeps its position and
+gets the place in a later run (finding 9 of `010-photo-frame-review-findings.md`, with finding
+10). The download itself is still tried once per run.
 
 ## Open points
 

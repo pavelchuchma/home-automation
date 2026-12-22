@@ -13,6 +13,10 @@ created: 2026-12-02
 **Status 2026-12-02:** findings 1 to 6 are fixed, none is deployed. Findings 7 to 13 are open; the
 owner goes through them later.
 
+**Status 2026-12-22:** findings 9 and 10 are fixed (owner's request, after the GeoNames download
+failed on that day). Findings 7, 8 and 11 to 13 are open. Findings 1 to 6 run on the Pi since
+2026-12-06.
+
 | Finding | Commit |
 | --- | --- |
 | 1 | `4a25d7b` |
@@ -20,6 +24,7 @@ owner goes through them later.
 | 3 | `242679d` |
 | 4, 6 | `dbfc1f2` |
 | 5 | `cf0b60d` |
+| 9, 10 | "todo-010: Try a failed photo again and look a missing location up later" |
 
 ## Summary
 
@@ -170,7 +175,7 @@ Fix: resolve when a sign of life arrives.
 batch is logged as `failed` at ERROR with a stack trace instead of `stopped`, and `waitFor` is
 skipped. A race, not reproduced. Fix: treat an `IOException` of a stopped job as the stop.
 
-### 9. ⬜ The cache never forgets a failed photo or a missing location
+### 9. ✅ The cache never forgets a failed photo or a missing location
 
 The whole library is about 7 GB resized (29 487 photos of about 245 KB) against the limit of 20 GB,
 so no day is ever deleted. Two things stay for good (`photoFrame.py`, lines 486 and 561 to 575):
@@ -183,12 +188,34 @@ so no day is ever deleted. Two things stay for good (`photoFrame.py`, lines 486 
 Possible fix: store the GPS position in the record and look the place up again when it is null and
 the data is there; try a failed photo again after some days.
 
-### 10. ⬜ A damaged `cities500.txt` fails the whole nightly run
+2026-12-22, fixed in `photoFrame.py`:
+
+- A `failed` line carries its time (`at`) and counts for 7 days (`FAILED_RETRY_DAYS`); after that,
+  and for the old lines without a time, the photo is tried again. A later line of a photo replaces
+  an earlier one, so a successful try clears the failed mark; `photoFrame.js` does the same with
+  the lines of the day view.
+- A photo with a position resized while there is no GeoNames data gets `gps: [lat, lon]` in its
+  record. `Cache.ensure` looks the place up once the data is there and appends a record with the
+  `location` and without `gps`; `prepare-day` now calls it for the photos already done too. Only
+  such a pending record is looked up again, so a photo far from any place costs nothing.
+- Different from the proposal: the position is stored only while the lookup is pending, not in
+  every record. Records written before this change on a night without data have no position and
+  stay without a place; the cache was made anew on 2026-12-22 with the data present, so there is
+  none on the Pi.
+- 6 new Python tests (69 in all); the page change checked in Node with a stub DOM (6 checks).
+
+### 10. ✅ A damaged `cities500.txt` fails the whole nightly run
 
 `geo.lookup()` in `Cache.ensure` (`photoFrame.py` line 572) runs outside the `try`. A `ValueError`
 from `GeoNames._load` (a damaged line, bytes that are not UTF-8, e.g. after the USB drive dropped
 out) ends the run with a traceback, every night until the data is 60 days old. Fix: catch it, log
 once and go on without locations.
+
+2026-12-22, fixed: `GeoNames._load` reads into a table of its own and takes it over only when the
+whole file parsed. A `ValueError` logs once, deletes the GeoNames files and leaves the run without
+locations; the next nightly run downloads them again, and the photos resized meanwhile get their
+place then (finding 9). An `OSError` (the drive dropped out) logs and deletes nothing. More than
+the proposal: the damaged data is deleted, otherwise it would stay for up to 60 days.
 
 ### 11. ⬜ The slideshow waits for the manifest request
 
