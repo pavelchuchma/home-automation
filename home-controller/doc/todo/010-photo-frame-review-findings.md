@@ -15,7 +15,8 @@ owner goes through them later.
 
 **Status 2026-12-22:** findings 9 and 10 are fixed (owner's request, after the GeoNames download
 failed on that day). Findings 7, 8 and 11 to 13 are open. Findings 1 to 6 run on the Pi since
-2026-12-06.
+2026-12-06. Findings 9 and 10 are deployed since 2026-12-22 16:41 (`68a7ff2`); not seen at work on
+the Pi yet, as no photo there has failed or waits for its place.
 
 | Finding | Commit |
 | --- | --- |

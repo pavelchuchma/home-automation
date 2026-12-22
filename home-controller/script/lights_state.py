@@ -21,14 +21,19 @@ ROUNDS = 5
 TOLERANCE = 0.02
 
 
-def find_host() -> str:
-    for host in HOSTS:
-        try:
-            socket.create_connection((host, 80), timeout=2).close()
-            return host
-        except OSError:
-            continue
-    raise SystemExit(f'none of {", ".join(HOSTS)} answers on port 80')
+def find_host(wait_seconds: float) -> str:
+    """The first host that answers on port 80; right after a restart the application needs a while."""
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        for host in HOSTS:
+            try:
+                socket.create_connection((host, 80), timeout=2).close()
+                return host
+            except OSError:
+                continue
+        if time.monotonic() > deadline:
+            raise SystemExit(f'none of {", ".join(HOSTS)} answers on port 80')
+        time.sleep(3)
 
 
 def read_lights(host: str) -> dict:
@@ -91,7 +96,7 @@ def main() -> None:
     parser.add_argument('file')
     parser.add_argument('--host', help=f'default: the first of {", ".join(HOSTS)} that answers')
     args = parser.parse_args()
-    host = args.host or find_host()
+    host = args.host or find_host(START_TIMEOUT_SECONDS if args.command == 'restore' else 0)
     if args.command == 'save':
         save(host, args.file)
     else:
