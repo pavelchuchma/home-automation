@@ -120,6 +120,16 @@ request. Nothing of the camera view is deployed and `doorCamera.streamUrl` is no
 (photo frame) and 🎥 (door camera) below its widgets, shown only inside `/tablet`; see "Photo
 frame and camera buttons in the console". Checked in headless Chrome, not deployed, not tried on
 the tablet.
+2026-12-22: the folder config file is renamed to `cfg/photo-frame-folders.cfg` (owner): the
+default path in `PiConfigurator`, `default-app.properties`, `doc/photo-frame.md` and
+`RaspberryPI/Install.md` §16; compiled, not committed, not deployed. On the Pi the file is
+renamed too, so the deployed build, which still reads the old name, finds no folder config until
+the new build is deployed. The owner also changed the folders the same day: `Akce` and `Rodinka`
+under `/mnt/External4T-2/photos-work` instead of `/mnt/External4T/backup/Photos`, and makes a
+new set with them after the restart.
+2026-12-22 (later): ✅ blocking a photo with 🚫, designed with the owner and coded the same day,
+see "Blocking a photo". Python, Java and page checks pass on the Mac; not committed, not
+deployed, not tried on the tablet.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -706,6 +716,7 @@ hardware). Details and deviations:
   the working directory. For the Mac an optional `photoFrame.folders` in `cfg/app.properties`
   replaces it, like `photoFrame.dir` (defaults in `default-app.properties`, empty = the
   configurator's path).
+  2026-12-22: the file is named `photo-frame-folders.cfg` now (owner), see the status at the top.
 
 2026-11-25, ✅ the batches (step 6), 16 tests in `PhotoFrameManagerTest` now. Details:
 
@@ -1709,6 +1720,48 @@ sends one state; 18 checks pass: with a door camera both buttons below the last 
 the camera and Home brings the console back, 📷 starts the frame; without a door camera only 📷;
 `/` opened on its own shows no buttons. ⬜ Deploy and a look on the tablet (size and place of the
 buttons).
+
+## Blocking a photo (2026-12-22)
+
+A new button 🚫 in the button bar blocks the photo on the screen for good, in the random
+slideshow and in the day view.
+
+Decisions (owner, 2026-12-22):
+
+- The block is written to the folder config file as a line with `!`, so one file holds
+  everything that decides what is shown.
+- It is by file name, not by path: `!<file name>`. The names carry the date and time and are
+  unique in practice (measured on the Pi: 32 300 photos in `Akce` and `Rodinka`, 32 names
+  used twice), and a block by name holds after a photo is moved to another folder.
+- Duplicates are not handled: there are none on the disk. Two photos of the same name are
+  blocked together.
+- No question before the block. A photo comes back by deleting its line by hand.
+
+Implementation, ✅ all coded 2026-12-22:
+
+- ✅ `photoFrame.py`: `FolderRules` reads `!<name>` (no `/` in it) as a blocked file name and
+  `walk_photos` skips such files; before, a `!` line was tested against folders only. New
+  command `block-photo --folders F --day-key K --id I`: finds the path in the index, appends
+  the line (not twice), takes the photos of that name out of the index and the active
+  manifest (same set id), deletes their resized files, writes `day.json` again. The folder
+  config is written first, so a failure later still blocks the photo from the next set on.
+  12 new tests (61 in all).
+- ✅ `PhotoFrameManager.blockPhoto()`: a queue of blocks, never dropped or stopped, run before
+  a waiting daily set or batch. The slot now tells its three kinds of job apart, so a daily
+  set asked for while a block runs waits instead of being refused. 4 new tests.
+- ✅ `POST /rest/photoframe/block?key=<dayKey>&id=<id>` in `PhotoFrameHandler`. The page sends
+  only the day key and the id, never a path or a name.
+- ✅ Page: the button in `tablet.html`, `blockCurrent()` in `photoFrame.js`. The page drops
+  the photo from its set and its day at once and does not wait for the server; ids blocked
+  on the page are filtered out of every later day list, because the script may run a few
+  seconds later. The last photo of a set cannot be blocked. Checked with a stub DOM in node
+  (36 checks: both views, the ends of the set and of the day, a day before its list is
+  loaded, a failed request), not in a browser.
+- ✅ Documentation: `doc/photo-frame.md` ("Blocking a photo", REST, log), `Install.md` §16.
+
+⬜ To check after the deploy: the six buttons fit the width of the tablet; a block on the Pi
+writes the line to `cfg/photo-frame-folders.cfg` and the photo is gone after a reload of the
+page.
 
 ## Open points
 

@@ -1055,7 +1055,7 @@ public class PiConfigurator extends AbstractConfigurator {
         String dir = OptionsSingleton.get("photoFrame.dir");
         return new PhotoFrameConfig(
                 PhotoFrameManager.locateScript(),
-                Path.of((folders != null) ? folders : "/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt"),
+                Path.of((folders != null) ? folders : "/usr/local/bin/homeAutomation/cfg/photo-frame-folders.cfg"),
                 Path.of((dir != null) ? dir : "/mnt/flash/photo-frame"),
                 LocalTime.of(4, 0),
                 360,

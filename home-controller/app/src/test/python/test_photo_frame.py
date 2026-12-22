@@ -73,6 +73,15 @@ class FolderRulesTest(unittest.TestCase):
         self.assertTrue(rules.is_included('/photos/!incoming/a'))
         self.assertFalse(rules.is_included('/photos/!incoming/old'))
 
+    def test_blocked_file_names(self):
+        messages = []
+        rules = pf.FolderRules.parse(
+            ['/photos', '!2026-03-01 10.00.00.jpg', ' !DSC1.JPG ', '!!odd.jpg', '!', '!relative/x.jpg'], messages.append)
+        self.assertEqual({'2026-03-01 10.00.00.jpg', 'DSC1.JPG', '!odd.jpg'}, rules.blocked_names)
+        self.assertEqual({'/photos': True}, rules.rules)
+        self.assertEqual(['folder config line 5 ignored, not an absolute path: !',
+                          'folder config line 6 ignored, not an absolute path: !relative/x.jpg'], messages)
+
 
 class WalkTest(unittest.TestCase):
     def test_walk(self):
@@ -86,6 +95,14 @@ class WalkTest(unittest.TestCase):
             found = sorted(os.path.relpath(p, root) for p in pf.walk_photos(rules, messages.append))
             self.assertEqual(['a/1.jpg', 'a/2.JPEG', 'a/private/ok/7.jpg'], found)
             self.assertEqual([f'folder not found: {root}/missing'], messages)
+
+    def test_blocked_name_is_skipped_in_every_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name in ['a/1.jpg', 'a/2.jpg', 'a/sub/1.jpg', 'a/upper/1.JPG']:
+                touch(os.path.join(root, name))
+            rules = pf.FolderRules.parse([f'{root}/a', '!1.jpg'], silent)
+            found = sorted(os.path.relpath(p, root) for p in pf.walk_photos(rules, silent))
+            self.assertEqual(['a/2.jpg', 'a/upper/1.JPG'], found)
 
 
 class NameTest(unittest.TestCase):
@@ -603,6 +620,147 @@ class PrepareDayTest(unittest.TestCase):
             output, _ = process.communicate(timeout=10)
         self.assertEqual(pf.EXIT_STOPPED, process.returncode, output)
         self.assertEqual('stopped\n', output)
+
+
+@unittest.skipUnless(Image, 'needs Pillow')
+class BlockPhotoTest(unittest.TestCase):
+    KEY = '2026-03-01'
+    NAME = '2026-03-01 10.00.00.jpg'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.photos = os.path.join(self.root, 'photos')
+        self.frame = os.path.join(self.root, 'frame')
+        for hour in (10, 11, 12, 13):
+            save_photo(os.path.join(self.photos, 'trip', f'2026-03-01 {hour}.00.00.jpg'), (64, 48))
+        self.blocked = os.path.join(self.photos, 'trip', self.NAME)
+        # the same file name in another folder
+        self.copy = os.path.join(self.photos, 'copy', self.NAME)
+        save_photo(self.copy, (64, 48))
+        save_photo(os.path.join(self.photos, 'trip', '2026-03-02 10.00.00.jpg'), (64, 48))
+        self.undated = os.path.join(self.photos, 'old', 'DSC1.JPG')
+        save_photo(self.undated, (48, 64))
+        self.config = os.path.join(self.root, 'folders.cfg')
+        with open(self.config, 'w') as f:
+            f.write(f'# shown\n{self.photos}')
+        self.geonames_url = make_geonames_source(os.path.join(self.root, 'geonames-source'))
+        self.manifest_path = self.run_set()
+        self.messages = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_set(self):
+        return pf.prepare_day_set(self.config, self.frame, 100, 10, DAY_END, (32, 32), 10 ** 9, seed=1,
+                                  now=datetime.datetime(2026, 11, 25, 4, 0), geonames_url=self.geonames_url, log=silent)
+
+    def block(self, path, day_key=None):
+        pf.block_photo(self.config, self.frame, day_key or self.KEY, pf.photo_id(path), self.messages.append)
+
+    def manifest(self):
+        with open(self.manifest_path) as f:
+            return json.load(f)
+
+    def set_ids(self):
+        return {p['id'] for p in self.manifest()['photos']}
+
+    def index_paths(self):
+        with open(os.path.join(self.frame, 'index')) as f:
+            return [line.rstrip('\n').split('\t')[2] for line in f]
+
+    def config_lines(self):
+        with open(self.config) as f:
+            return f.read().split('\n')
+
+    def cached(self, path, day_key=None):
+        return os.path.exists(os.path.join(self.frame, 'cache', day_key or self.KEY, pf.photo_id(path) + '.jpg'))
+
+    def test_name_goes_to_the_folder_config(self):
+        self.block(self.blocked)
+        self.assertEqual(['# shown', self.photos, '!' + self.NAME, ''], self.config_lines())
+        self.assertEqual([f'blocked {self.NAME}: added to {self.config}, 2 taken out of the index, 2 out of the set'],
+                         self.messages)
+
+    def test_photo_leaves_the_index_the_set_and_the_cache(self):
+        set_id = self.manifest()['id']
+        self.assertEqual(7, len(self.set_ids()))
+        self.assertTrue(self.cached(self.blocked) and self.cached(self.copy))
+        self.block(self.blocked)
+        self.assertEqual(5, len(self.index_paths()))
+        self.assertNotIn(self.NAME, [os.path.basename(p) for p in self.index_paths()])
+        self.assertEqual(set_id, self.manifest()['id'])
+        self.assertEqual(5, len(self.set_ids()))
+        self.assertFalse({pf.photo_id(self.blocked), pf.photo_id(self.copy)} & self.set_ids())
+        self.assertFalse(self.cached(self.blocked) or self.cached(self.copy))
+        for path in self.index_paths():
+            photo = pf.make_photo(path, DAY_END)
+            self.assertTrue(self.cached(path, photo.day_key), path)
+
+    def test_day_list_is_written_again(self):
+        pf.prepare_day(self.frame, self.KEY, pf.photo_id(self.blocked), 0, 0, (32, 32), silent)
+        day_json = os.path.join(self.frame, 'cache', self.KEY, 'day.json')
+        with open(day_json) as f:
+            self.assertEqual(5, len(json.load(f)['photos']))
+        self.block(self.copy)
+        with open(day_json) as f:
+            ids = [p['id'] for p in json.load(f)['photos']]
+        self.assertEqual(3, len(ids))
+        self.assertNotIn(pf.photo_id(self.blocked), ids)
+
+    def test_last_photo_of_a_day(self):
+        key = pf.folder_day_key(os.path.dirname(self.undated))
+        pf.prepare_day(self.frame, key, pf.photo_id(self.undated), 0, 0, (32, 32), silent)
+        self.block(self.undated, key)
+        self.assertFalse(os.path.exists(os.path.join(self.frame, 'cache', key, 'day.json')))
+        self.assertFalse(self.cached(self.undated, key))
+        with self.assertRaises(pf.PhotoFrameError):
+            pf.prepare_day(self.frame, key, pf.photo_id(self.undated), 0, 0, (32, 32), silent)
+
+    def test_blocked_photo_stays_out_of_the_next_set(self):
+        self.block(self.blocked)
+        self.manifest_path = self.run_set()
+        self.assertEqual(5, len(self.index_paths()))
+        self.assertEqual(5, len(self.set_ids()))
+        self.assertNotIn(pf.photo_id(self.blocked), self.set_ids())
+
+    def test_second_block_of_the_photo_fails(self):
+        self.block(self.blocked)
+        with self.assertRaises(pf.PhotoFrameError):
+            self.block(self.blocked)
+        self.assertEqual(1, self.config_lines().count('!' + self.NAME))
+
+    def test_name_already_in_the_folder_config(self):
+        with open(self.config, 'a') as f:
+            f.write(f'\n!{self.NAME}\n')
+        self.block(self.blocked)
+        self.assertEqual(1, self.config_lines().count('!' + self.NAME))
+        self.assertNotIn(self.blocked, self.index_paths())
+        self.assertTrue(self.messages[0].startswith(f'blocked {self.NAME}: already in '), self.messages)
+
+    def test_unknown_or_malformed_photo(self):
+        for day_key, pid in [(self.KEY, '0123456789ab'), ('2026-03-09', pf.photo_id(self.blocked)),
+                             ('../x', pf.photo_id(self.blocked)), (self.KEY, 'x')]:
+            with self.assertRaises(pf.PhotoFrameError):
+                pf.block_photo(self.config, self.frame, day_key, pid, silent)
+        self.assertEqual(['# shown', self.photos], self.config_lines())
+        self.assertEqual(7, len(self.index_paths()))
+
+    def test_name_that_the_folder_config_cannot_hold(self):
+        path = os.path.join(self.photos, 'trip', ' 2026-03-03 10.00.00.jpg')
+        save_photo(path, (64, 48))
+        self.run_set()
+        with self.assertRaises(pf.PhotoFrameError):
+            self.block(path, '2026-03-03')
+        self.assertIn(path, self.index_paths())
+
+    def test_command_line(self):
+        arguments = ['--dir', self.frame, '--memory-limit-mb', '0', 'block-photo', '--folders', self.config,
+                     '--day-key', self.KEY, '--id', pf.photo_id(self.blocked)]
+        self.assertEqual(0, pf.main(arguments, self.messages.append), self.messages)
+        self.assertIn('!' + self.NAME, self.config_lines())
+        self.assertEqual(pf.EXIT_FAILED, pf.main(arguments, self.messages.append))
+        self.assertTrue(self.messages[-1].startswith('failed: photo '), self.messages)
 
 
 if __name__ == '__main__':

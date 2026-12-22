@@ -651,18 +651,21 @@ own start only when there is no daily set yet. The script runs as user `pi`
 and must read the photo folders.
 
 The folder config file says which photo folders are shown:
-`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt` (the path is set
+`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.cfg` (the path is set
 in `PiConfigurator`, `cfg/` is in the backup of section 15). One absolute
 path per line; `!` in front excludes a
-folder; the longest matching path wins; `#` starts a comment:
+folder; the longest matching path wins; `#` starts a comment. `!` with a file
+name blocks the photos of that name in every folder; home-controller appends
+such a line when 🚫 is pressed on the tablet, so user `pi` must be able to
+write the file:
 
 ```bash
-cat > /usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt <<'EOF'
+cat > /usr/local/bin/homeAutomation/cfg/photo-frame-folders.cfg <<'EOF'
 # shown
-/mnt/External4T/backup/Photos/Akce
-/mnt/External4T/backup/Photos/Rodinka
+/mnt/External4T-2/photos-work/Akce
+/mnt/External4T-2/photos-work/Rodinka
 # not shown
-!/mnt/External4T/backup/Photos/Rodinka/private
+!/mnt/External4T-2/photos-work/Rodinka/private
 EOF
 ```
 
@@ -922,6 +925,8 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-13 | §17: Finder on the Mac stops writing `.DS_Store` on network and USB disks; the existing ones on `External4T` deleted | Finder litter on the shared disk and in its backup |
 | 2026-12-18 | §6 brought in line with `/etc/samba/smb.conf` on the Pi: the `External4T-2` share, `force user = pi` and masks 0775 on all shares, the `[global]` settings beyond the Debian defaults; nothing changed on the Pi | The section still showed the first setup (two shares, masks 0777) |
 | 2026-12-18 | §17: `/mnt/External4T-2` exported over NFSv3 with the same options; `backup_external.sh` cleans the `._*` files on it too | The Mac mounts the second 4T disk the same way as `External4T` |
+| 2026-12-22 | §16: the folder config file renamed to `cfg/photo-frame-folders.cfg`; its folders now are `Akce` and `Rodinka` under `/mnt/External4T-2/photos-work` (owner) | The photo frame shows the photos of the second 4T disk; a `.cfg` name for a config file |
+| 2026-12-22 | §16: the folder config file also holds `!<file name>` lines, appended by home-controller for photos blocked on the tablet; nothing to set up on the Pi | Photo frame (todo 008), blocking a photo |
 
 ## Open hardware issue
 

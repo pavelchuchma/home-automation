@@ -17,6 +17,7 @@ is described in `../tablet/README.md` at the repo root; installation on the Pi i
 tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo frame layer + door camera layer
                    <--------- /rest/photoframe/set, /photo/...  the daily set, from the flash drive only
                    ---------> /rest/photoframe/day/prepare      "this day": a batch of photoFrame.py prepare-day
+                   ---------> /rest/photoframe/block            a photo never to be shown again: photoFrame.py block-photo
                    ---------> /rest/photoframe/touch            presence and sign of life
 
 PIRs pirJid, pirObyv, pirSch --> TabletScreenController --FreeKiosk REST--> screen off / on
@@ -30,9 +31,9 @@ create none of it.
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| `photoFrame.py` | `app/src/main/dist/script/`, in the distribution as `home-controller-0.1.0/script/` | the only writer on the flash drive: index, resize (Pillow), locations (GeoNames), manifest, cache limit |
-| `PhotoFrameConfig`, `PhotoFrameManager` | `extensions/.../external/photoframe/` | the nightly run at 04:00, the day batches, one script process at a time |
-| `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the touch |
+| `photoFrame.py` | `app/src/main/dist/script/`, in the distribution as `home-controller-0.1.0/script/` | the only writer on the flash drive: index, resize (Pillow), locations (GeoNames), manifest, cache limit; blocks a photo (the only writer of the folder config besides the owner) |
+| `PhotoFrameConfig`, `PhotoFrameManager` | `extensions/.../external/photoframe/` | the nightly run at 04:00, the day batches, the blocks of a photo, one script process at a time |
+| `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the block of a photo, the touch |
 | `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, sign of life; `tablet.js` also switches to the door camera layer (`doorCamera.js`) |
 | `getPhotoFrameConfig()` | `configuration-pi.js` | page timings |
 | `TabletApi`, `FreeKioskClient`, `TabletScreenController` | `extensions/.../external/tablet/` | screen control over the FreeKiosk REST API |
@@ -44,7 +45,7 @@ size within tens of MB.
 ## Configuration
 
 Fixed values are in `PiConfigurator.createPhotoFrameConfig()`: the folder config file
-`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.txt`, the directory
+`/usr/local/bin/homeAutomation/cfg/photo-frame-folders.cfg`, the directory
 `/mnt/flash/photo-frame`, the nightly run at 04:00, 360 photos in a set, at most 3 of one
 day, the day ends at 04:00, photos 1920 × 1200, a cache limit of 20 GB, batches of 10. The
 screen values are in `createTabletScreenController()`: off after 10 minutes, quiet hours
@@ -66,7 +67,9 @@ is saved; found at start-up, it is logged at ERROR and the screen control stays 
 
 The folder config file has one absolute path per line; `!` in front excludes a folder,
 the longest matching path wins, `#` starts a comment, a folder that matches no line is
-not shown. Example in `Install.md` §16.
+not shown. A `!` with a file name instead of a path (`!2026-03-24 10.15.00.jpg`) blocks the
+photos of that name in every folder; these lines are added by 🚫 on the tablet, see
+"Blocking a photo". Example in `Install.md` §16.
 
 Page timings in `getPhotoFrameConfig()`: `idleSeconds` (60, without a touch before the
 console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
@@ -133,8 +136,8 @@ Phones and computers open `/` and never see the frame.
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
   ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`; `/tablet#frame`
   starts in the frame.
-- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 🎥 door camera
-  (only when home-controller has one), home, next.
+- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 🚫 never show
+  this photo again, 🎥 door camera (only when home-controller has one), home, next.
 - Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
   (only when home-controller has one). The console shows them only inside `/tablet`: the
   shell sets the body classes `in-tablet` and `has-camera` of the console document at every
@@ -160,10 +163,35 @@ random slideshow.
 `PhotoFrameManager` runs one script at a time. A batch asked for while another runs waits
 (a newer one replaces the waiting one); a batch of another day stops the running batch
 (SIGTERM, at most one photo lost). The nightly run is never stopped, batches wait for it.
+A block of a photo is never dropped or stopped: it waits for the running script and runs
+before a waiting nightly run or batch.
 
 Known limitation: the page is built for one tablet. `/tablet` on a second device works for
 the random slideshow, but two day views at once can stop each other's batches; the device
 that lost its batch steps over one photo.
+
+### Blocking a photo
+
+🚫 blocks the photo on the screen for good, in the random slideshow and in the day view,
+without a question. The page takes the photo out of its set and its day at once, shows the
+next one and sends `POST /rest/photoframe/block` with the day key and the id. The server
+part runs as `photoFrame.py block-photo`, a moment later when a batch is running:
+
+1. finds the path of the photo in the index and appends `!<file name>` to the folder config
+   file (not twice);
+2. takes every photo of that file name out of the index, so the day view no longer lists it;
+3. takes them out of the active manifest, which keeps its id, so the page is not reloaded;
+4. deletes their resized files and writes `day.json` of their days again.
+
+The block is by file name, so it holds after the photo is moved to another folder, and it
+ends when the file is renamed. Two photos of the same name in different folders are blocked
+together. To show a photo again, delete its line in the folder config file; it comes back
+with the next nightly run. A file name with a space at its start or end cannot be blocked
+(the script fails, the photo stays). A set is never emptied: its last photo cannot be
+blocked on the page.
+
+The folder config file is written by the script and by hand. The script only appends, but
+an editor that had the file open before a block overwrites the new line when it saves.
 
 ## Screen control
 
@@ -240,6 +268,7 @@ presses the power button or restarts FreeKiosk.
 | `GET /photo/<dayKey>/<id>.jpg` | the photo, cacheable for good; 404 when not in the cache |
 | `POST /day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | queues a batch, 204 |
 | `GET /day?key=<dayKey>` | `{key, running, day: <day.json or null>, ready: [<ready.jsonl lines>]}`, starts nothing |
+| `POST /block?key=<dayKey>&id=<id>` | queues the block of the photo, 204; the page never sends a path or a file name |
 | `POST /touch?reason=load\|visible\|touch` | presence and sign of life for the screen control, 204; no reason = `touch`, another one 400 |
 
 `dayKey` and `id` are checked against a fixed pattern before they reach a path or a process
@@ -256,6 +285,8 @@ Photo frame: starting nice -n 10 ionice -c3 python3 … prepare-day-set …
 photoFrame.py: <every line the script prints>
 Photo frame: prepare-day-set done in 157 s
 Photo frame: prepare-day 2026-03-24 stopped after 3 s
+Photo frame: photo 0123456789ab of day 2026-03-24 blocked from <tablet-ip>
+photoFrame.py: blocked 2026-03-24 10.15.00.jpg: added to …/cfg/photo-frame-folders.cfg, 1 taken out of the index, 1 out of the set
 ```
 
 `… failed with exit code N` is an ERROR (the previous set stays); `… gave up …, another

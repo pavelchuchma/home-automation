@@ -41,6 +41,8 @@ class PhotoFrame {
         this.set = null;
         this.step = 0;
         this.day = null;
+        // ids blocked on this page; the server takes them out of its files a moment later
+        this.blocked = new Set();
         this.shown = false;
         this.paused = false;
         this.photoTimer = null;
@@ -304,6 +306,82 @@ class PhotoFrame {
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // Blocking: the photo on the screen is never shown again
+
+    /** Takes the photo on the screen out of the set and the day view at once and asks the server to block it. */
+    blockCurrent() {
+        if (this.set === null) {
+            return;
+        }
+        if (this.set.photos.length <= 1) {
+            this._showLoading('Poslední fotku nelze zablokovat', true);
+            return;
+        }
+        const day = this.day;
+        const photo = day !== null ? {id: day.currentId, day: day.key} : this._setPhoto(this.step);
+        this.blocked.add(photo.id);
+        this._removeFromSet(photo.id);
+        if (day === null) {
+            this._render();
+            this._restartPhotoTimer();
+        } else if (!this._removeFromDay(photo.id)) {
+            this._leaveDay();
+        }
+        if (this.loading.hidden) {
+            this._showLoading('Fotka zablokována', true);
+        }
+        const query = `key=${encodeURIComponent(photo.day)}&id=${encodeURIComponent(photo.id)}`;
+        fetch(`${getBaseUrl()}/rest/photoframe/block?${query}`, {method: 'POST'})
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error(`status ${response.status}`);
+                }
+            })
+            .catch(e => {
+                console.error('Photo frame: block request failed', e);
+                this._showLoading('Fotku se nepodařilo zablokovat', true);
+            });
+    }
+
+    /** The photo after the removed one takes its place in the set. */
+    _removeFromSet(id) {
+        const index = this.set.photos.findIndex(photo => photo.id === id);
+        if (index < 0) {
+            return;
+        }
+        const current = this._photoIndex(this.step);
+        this.set.photos.splice(index, 1);
+        this.step = index < current ? current - 1 : current;
+        this._writePosition();
+    }
+
+    /**
+     * Takes the photo out of the day view and moves to the next one of the day.
+     *
+     * @return false when the day view cannot go on: its list is not loaded yet, or no photo is left
+     */
+    _removeFromDay(id) {
+        const day = this.day;
+        day.ready.delete(id);
+        if (day.photos === null || day.index === null) {
+            return false;
+        }
+        const index = day.photos.findIndex(photo => photo.id === id);
+        if (index >= 0) {
+            day.photos.splice(index, 1);
+        }
+        if (day.photos.length === 0) {
+            return false;
+        }
+        // stands on the photo before the removed one and moves forward from there
+        day.index = this._dayRing(Math.max(index, 0) - 1);
+        day.currentId = day.photos[day.index].id;
+        this._dayMove(1);
+        this._render();
+        return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // Day view: photoFrame.py resizes batches around the viewer; the page shows what is ready
 
     /** Opens the day of the current photo of the set; that photo is already resized, so it stays on the screen. */
@@ -409,7 +487,7 @@ class PhotoFrame {
         }
         if (status !== null) {
             if (status.day && Array.isArray(status.day.photos)) {
-                day.photos = status.day.photos;
+                day.photos = status.day.photos.filter(photo => !this.blocked.has(photo.id));
             }
             for (const record of status.ready) {
                 if (record.failed) {
@@ -441,6 +519,10 @@ class PhotoFrame {
                 day.pending = 0;
                 this._showLoading('Den se nepodařilo načíst', true);
             }
+            return;
+        }
+        if (day.photos.length === 0) {
+            this._leaveDay();
             return;
         }
         if (day.index === null) {
@@ -633,6 +715,9 @@ class PhotoFrame {
                 break;
             case 'random':
                 this._leaveDay();
+                break;
+            case 'block':
+                this.blockCurrent();
                 break;
             case 'home':
                 this.onExit();

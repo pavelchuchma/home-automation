@@ -8,6 +8,8 @@ Commands:
                    the new set
   prepare-day      writes the photo list of one day from the index and resizes a batch of
                    its photos around a given photo, nearest first
+  block-photo      blocks a photo for good: adds its file name to the folder config and takes
+                   the photo out of the index, the active set and the cache
 
 The script is the only writer under the photo-frame directory; home-controller only reads
 there. Layout of that directory:
@@ -101,25 +103,33 @@ class Stopped(BaseException):
 
 
 class FolderRules:
-    """Absolute folder paths, a leading '!' excludes; the longest matching path wins."""
+    """Absolute folder paths, a leading '!' excludes; the longest matching path wins.
 
-    def __init__(self, rules: Dict[str, bool]):
+    A '!' with a file name instead of a path blocks the photos of that name in every folder.
+    """
+
+    def __init__(self, rules: Dict[str, bool], blocked_names: Iterable[str] = ()):
         self.rules = rules
+        self.blocked_names = set(blocked_names)
 
     @staticmethod
     def parse(lines: Iterable[str], log: Log = log_stdout) -> FolderRules:
         rules: Dict[str, bool] = {}
+        blocked_names: Set[str] = set()
         for number, raw in enumerate(lines, 1):
             line = raw.strip()
             if not line or line.startswith('#'):
                 continue
             included = not line.startswith('!')
             path = line if included else line[1:]
+            if not included and path and '/' not in path:
+                blocked_names.add(path)
+                continue
             if not path.startswith('/'):
                 log(f'folder config line {number} ignored, not an absolute path: {line}')
                 continue
             rules[os.path.normpath(path)] = included
-        return FolderRules(rules)
+        return FolderRules(rules, blocked_names)
 
     @staticmethod
     def read(path: str, log: Log = log_stdout) -> FolderRules:
@@ -149,7 +159,7 @@ class FolderRules:
 
 
 def walk_photos(rules: FolderRules, log: Log = log_stdout) -> Iterator[str]:
-    """Paths of the JPEG files in the included folders. Hidden files and folders are skipped."""
+    """Paths of the JPEG files in the included folders. Hidden and blocked files and hidden folders are skipped."""
     for root in rules.roots():
         if not os.path.isdir(root):
             log(f'folder not found: {root}')
@@ -163,7 +173,8 @@ def walk_photos(rules: FolderRules, log: Log = log_stdout) -> Iterator[str]:
             if not rules.is_included(dir_path):
                 continue
             for name in sorted(file_names):
-                if not name.startswith('.') and name.lower().endswith(PHOTO_EXTENSIONS):
+                if (not name.startswith('.') and name.lower().endswith(PHOTO_EXTENSIONS)
+                        and name not in rules.blocked_names):
                     yield os.path.join(dir_path, name)
 
 
@@ -808,6 +819,92 @@ def prepare_day(frame_dir: str, day_key: str, from_id: str, before: int, after: 
 
 
 # ---------------------------------------------------------------------------------------------
+# block-photo
+
+
+def add_blocked_name(folder_config: str, name: str) -> bool:
+    """Appends '!name' to the folder config; returns False when the name is blocked there already."""
+    if FolderRules.parse(['!' + name], lambda _message: None).blocked_names != {name}:
+        raise PhotoFrameError(f'a file of this name cannot be blocked: {name!r}')
+    with open(folder_config, 'r+', encoding='utf-8', errors='surrogateescape') as f:
+        text = f.read()
+        if name in FolderRules.parse(text.splitlines(), lambda _message: None).blocked_names:
+            return False
+        f.write(('' if not text or text.endswith('\n') else '\n') + f'!{name}\n')
+    return True
+
+
+def remove_from_index(path: str, name: str) -> List[Photo]:
+    """Takes the photos of the file name out of the index and returns them."""
+    removed = []
+    tmp = path + '.tmp'
+    with open(path, encoding='utf-8', errors='surrogateescape') as source, \
+            open(tmp, 'w', encoding='utf-8', errors='surrogateescape') as target:
+        for line in source:
+            fields = line.rstrip('\n').split('\t')
+            if len(fields) == 3 and os.path.basename(fields[2]) == name:
+                removed.append(Photo(*fields))
+            else:
+                target.write(line)
+    os.replace(tmp, path)
+    return removed
+
+
+def remove_from_set(frame_dir: str, ids: Set[str]) -> int:
+    """Takes the photos out of the active set, which keeps its id; returns how many it had."""
+    try:
+        with open(os.path.join(frame_dir, 'current'), encoding='utf-8') as f:
+            manifest_path = os.path.join(frame_dir, f.read().strip())
+        with open(manifest_path, encoding='utf-8') as f:
+            manifest = json.load(f)
+    except FileNotFoundError:
+        return 0
+    photos = [entry for entry in manifest['photos'] if entry['id'] not in ids]
+    removed = len(manifest['photos']) - len(photos)
+    if removed:
+        manifest['photos'] = photos
+        write_json(manifest_path, manifest)
+    return removed
+
+
+def block_photo(folder_config: str, frame_dir: str, day_key: str, pid: str, log: Log = log_stdout) -> None:
+    """Blocks the photo of the day with the id, and every other photo of the same file name.
+
+    The folder config is written first, so a failure later leaves the photo blocked from the next
+    daily set on.
+    """
+    if not DAY_KEY_PATTERN.fullmatch(day_key) or not PHOTO_ID_PATTERN.fullmatch(pid):
+        raise PhotoFrameError(f'invalid day key {day_key!r} or photo id {pid!r}')
+    index_path = os.path.join(frame_dir, 'index')
+    photo = next((p for p in read_index_day(index_path, day_key) if photo_id(p.path) == pid), None)
+    if photo is None:
+        raise PhotoFrameError(f'photo {pid} is not in day {day_key} of the index')
+    name = os.path.basename(photo.path)
+    added = add_blocked_name(folder_config, name)
+    removed = remove_from_index(index_path, name)
+    from_set = remove_from_set(frame_dir, {photo_id(p.path) for p in removed})
+    for day in {p.day_key for p in removed}:
+        day_dir = os.path.join(frame_dir, 'cache', day)
+        if not os.path.isdir(day_dir):
+            continue
+        for p in removed:
+            if p.day_key == day:
+                try:
+                    os.remove(os.path.join(day_dir, photo_id(p.path) + '.jpg'))
+                except FileNotFoundError:
+                    pass
+        day_json = os.path.join(day_dir, 'day.json')
+        if os.path.exists(day_json):
+            left = read_index_day(index_path, day)
+            if left:
+                write_day_list(day_json, day, left)
+            else:
+                os.remove(day_json)
+    log(f'blocked {name}: {"added to" if added else "already in"} {folder_config}, '
+        f'{len(removed)} taken out of the index, {from_set} out of the set')
+
+
+# ---------------------------------------------------------------------------------------------
 # Command line
 
 
@@ -861,6 +958,11 @@ def build_parser() -> argparse.ArgumentParser:
     day.add_argument('--from', dest='from_id', required=True, help='id of the photo the viewer is at')
     day.add_argument('--before', type=int, default=10, help='photos before it to resize')
     day.add_argument('--after', type=int, default=10, help='photos after it to resize')
+
+    block = commands.add_parser('block-photo', help='block a photo for good, by its file name')
+    block.add_argument('--folders', required=True, help='folder config file, gets the line !<file name>')
+    block.add_argument('--day-key', required=True, help='day key of the photo')
+    block.add_argument('--id', dest='photo_id', required=True, help='id of the photo')
     return parser
 
 
@@ -877,6 +979,8 @@ def main(argv: Optional[List[str]] = None, log: Log = log_stdout) -> int:
                                 log=log)
             elif args.command == 'prepare-day':
                 prepare_day(args.dir, args.day_key, args.from_id, args.before, args.after, args.size, log)
+            elif args.command == 'block-photo':
+                block_photo(args.folders, args.dir, args.day_key, args.photo_id, log)
     except LockBusy as e:
         log(f'another photoFrame.py command holds {e}')
         return EXIT_LOCK_BUSY

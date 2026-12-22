@@ -8,7 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -21,13 +23,14 @@ import org.chuma.homecontroller.extensions.external.inverter.Scheduler;
 /**
  * Runs photoFrame.py: the nightly preparation of the daily set, and right after start-up only when there is
  * no set at all. Never catches up a missed night, which would wake the photo disks during the day. The day view
- * of the page asks for batches of one day.
+ * of the page asks for batches of one day and blocks photos.
  * <p>
  * One script process at a time; the script also holds its own lock file. Rules of the slot:
  * <ul>
  *     <li>a batch asked for while another process runs waits; a newer batch replaces the waiting one;</li>
  *     <li>a waiting batch of another day stops the running batch, at most one photo of work is lost;</li>
- *     <li>the daily set is never stopped; asked for during a batch, it runs next, before a waiting batch.</li>
+ *     <li>the daily set is never stopped; asked for during a batch, it runs next, before a waiting batch;</li>
+ *     <li>a block of a photo is never dropped or stopped; the waiting ones run first, in their order.</li>
  * </ul>
  */
 public class PhotoFrameManager {
@@ -48,6 +51,7 @@ public class PhotoFrameManager {
     private Job running;
     private Job waitingBatch;
     private boolean daySetWaiting;
+    private final Deque<Job> waitingBlocks = new ArrayDeque<>();
 
     /** Which photos of the day a batch resizes, relative to the photo it starts from. */
     public enum Direction {
@@ -90,7 +94,11 @@ public class PhotoFrameManager {
      * @return false when the daily set is already running or waiting; the request is then dropped
      */
     public boolean prepareDaySet() {
-        return submit(new Job("prepare-day-set", daySetCommand(), null));
+        return submit(daySetJob());
+    }
+
+    private Job daySetJob() {
+        return new Job(Kind.DAY_SET, "prepare-day-set", daySetCommand(), null);
     }
 
     /**
@@ -100,15 +108,30 @@ public class PhotoFrameManager {
      * @throws IllegalArgumentException for a malformed day key or photo id
      */
     public void prepareDay(String dayKey, String fromId, Direction direction) {
+        validate(dayKey, fromId);
+        int before = (direction == Direction.FORWARD) ? 0 : config.batchSize();
+        int after = (direction == Direction.BACKWARD) ? 0 : config.batchSize();
+        submit(new Job(Kind.BATCH, "prepare-day " + dayKey, dayCommand(dayKey, fromId, before, after), dayKey));
+    }
+
+    /**
+     * Blocks the photo for good: the script adds its file name to the folder config and takes the photo out of
+     * the index, the active set and the cache.
+     *
+     * @throws IllegalArgumentException for a malformed day key or photo id
+     */
+    public void blockPhoto(String dayKey, String photoId) {
+        validate(dayKey, photoId);
+        submit(new Job(Kind.BLOCK, "block-photo " + dayKey + " " + photoId, blockCommand(dayKey, photoId), null));
+    }
+
+    private static void validate(String dayKey, String photoId) {
         if (dayKey == null || !DAY_KEY.matcher(dayKey).matches()) {
             throw new IllegalArgumentException("Invalid day key: " + dayKey);
         }
-        if (fromId == null || !PHOTO_ID.matcher(fromId).matches()) {
-            throw new IllegalArgumentException("Invalid photo id: " + fromId);
+        if (photoId == null || !PHOTO_ID.matcher(photoId).matches()) {
+            throw new IllegalArgumentException("Invalid photo id: " + photoId);
         }
-        int before = (direction == Direction.FORWARD) ? 0 : config.batchSize();
-        int after = (direction == Direction.BACKWARD) ? 0 : config.batchSize();
-        submit(new Job("prepare-day " + dayKey, dayCommand(dayKey, fromId, before, after), dayKey));
     }
 
     public boolean isRunning() {
@@ -132,6 +155,15 @@ public class PhotoFrameManager {
                 "--from", fromId,
                 "--before", Integer.toString(before),
                 "--after", Integer.toString(after)));
+        return command;
+    }
+
+    List<String> blockCommand(String dayKey, String photoId) {
+        List<String> command = scriptCommand();
+        command.addAll(List.of("block-photo",
+                "--folders", config.folderConfig().toString(),
+                "--day-key", dayKey,
+                "--id", photoId));
         return command;
     }
 
@@ -163,8 +195,12 @@ public class PhotoFrameManager {
                 startLocked(job);
                 return true;
             }
+            if (job.kind == Kind.BLOCK) {
+                waitingBlocks.add(job);
+                return true;
+            }
             if (!job.isBatch()) {
-                if (!running.isBatch() || daySetWaiting) {
+                if (running.kind == Kind.DAY_SET || daySetWaiting) {
                     log.warn("Photo frame: {} not started, it is already running or waiting", job.name);
                     return false;
                 }
@@ -196,11 +232,11 @@ public class PhotoFrameManager {
             } finally {
                 synchronized (slotLock) {
                     running = null;
-                    Job next = null;
-                    if (daySetWaiting) {
+                    Job next = waitingBlocks.poll();
+                    if (next == null && daySetWaiting) {
                         daySetWaiting = false;
-                        next = new Job("prepare-day-set", daySetCommand(), null);
-                    } else if (waitingBatch != null) {
+                        next = daySetJob();
+                    } else if (next == null && waitingBatch != null) {
                         next = waitingBatch;
                         waitingBatch = null;
                     }
@@ -301,8 +337,13 @@ public class PhotoFrameManager {
         Process start(List<String> command) throws IOException;
     }
 
-    /** One script run; a batch has the day key, the daily set has none. */
+    private enum Kind {
+        DAY_SET, BATCH, BLOCK
+    }
+
+    /** One script run; only a batch has the day key. */
     private static final class Job {
+        final Kind kind;
         final String name;
         final List<String> command;
         final String dayKey;
@@ -310,14 +351,15 @@ public class PhotoFrameManager {
         Process process;
         boolean stopped;
 
-        Job(String name, List<String> command, String dayKey) {
+        Job(Kind kind, String name, List<String> command, String dayKey) {
+            this.kind = kind;
             this.name = name;
             this.command = command;
             this.dayKey = dayKey;
         }
 
         boolean isBatch() {
-            return dayKey != null;
+            return kind == Kind.BATCH;
         }
     }
 }

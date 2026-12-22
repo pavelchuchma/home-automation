@@ -22,8 +22,9 @@ import org.chuma.homecontroller.extensions.external.tablet.TabletScreenControlle
 
 /**
  * Serves the photo frame files written by photoFrame.py: the manifest of the current daily set, the resized photos
- * and the state of a day; passes the batch requests of the day view to {@link PhotoFrameManager} and the signs of
- * life of the tablet page to {@link TabletScreenController}. The JSON is sent as the script wrote it.
+ * and the state of a day; passes the batch requests of the day view and the blocks of a photo to
+ * {@link PhotoFrameManager} and the signs of life of the tablet page to {@link TabletScreenController}. The JSON is
+ * sent as the script wrote it.
  */
 public class PhotoFrameHandler implements Handler {
     static Logger log = LoggerFactory.getLogger(PhotoFrameHandler.class.getName());
@@ -34,6 +35,7 @@ public class PhotoFrameHandler implements Handler {
             "/photo/(\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12})/([0-9a-f]{12})\\.jpg");
     static final String DAY = "/day";
     static final String PREPARE_DAY = "/day/prepare";
+    static final String BLOCK = "/block";
     static final String TOUCH = "/touch";
     static final String JSON = "application/json;charset=utf-8";
     static final String NO_CACHE = "no-cache";
@@ -63,6 +65,10 @@ public class PhotoFrameHandler implements Handler {
         String subPath = target.substring(PATH.length());
         if (PREPARE_DAY.equals(subPath)) {
             handlePrepareDay(request, response);
+            return;
+        }
+        if (BLOCK.equals(subPath)) {
+            handleBlock(request, response);
             return;
         }
         if (TOUCH.equals(subPath)) {
@@ -114,6 +120,24 @@ public class PhotoFrameHandler implements Handler {
             response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
             return;
         }
+        response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
+    /** The page blocks a photo for good; it names the photo by its day and id, never by a path. */
+    private void handleBlock(Request request, HttpServletResponse response) throws IOException {
+        if (!"POST".equals(request.getMethod())) {
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        String dayKey = request.getParameter("key");
+        String photoId = request.getParameter("id");
+        try {
+            manager.blockPhoto(dayKey, photoId);
+        } catch (IllegalArgumentException e) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            return;
+        }
+        log.info("Photo frame: photo {} of day {} blocked from {}", photoId, dayKey, request.getRemoteAddr());
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
     }
 

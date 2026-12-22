@@ -332,4 +332,72 @@ public class PhotoFrameManagerTest {
         processes.get(2).end();
         awaitIdle(manager);
     }
+
+    @Test
+    public void blockCommand() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.blockPhoto(DAY_A, PHOTO_1);
+        awaitStarted(1);
+        Assert.assertEquals(List.of("block-photo", "--folders", "/cfg/folders.txt", "--day-key", DAY_A, "--id", PHOTO_1),
+                started.get(0).subList(started.get(0).indexOf("block-photo"), started.get(0).size()));
+        Assert.assertEquals(List.of("--dir", dir.toString()), started.get(0).subList(7, 9));
+        Assert.assertFalse("a block is not a batch of the day", manager.isDayBusy(DAY_A));
+        processes.get(0).end();
+        awaitIdle(manager);
+    }
+
+    @Test
+    public void malformedBlocksAreRefused() {
+        PhotoFrameManager manager = manager(true);
+        for (String[] request : new String[][]{{"../x", PHOTO_1}, {null, PHOTO_1}, {DAY_A, "../../etc/x"}, {DAY_A, null}}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> manager.blockPhoto(request[0], request[1]));
+        }
+        Assert.assertFalse(manager.isRunning());
+    }
+
+    @Test
+    public void blocksWaitForTheBatchAndRunFirstInTheirOrder() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.prepareDay(DAY_A, PHOTO_1, PhotoFrameManager.Direction.BOTH);
+        awaitStarted(1);
+        Assert.assertTrue(manager.prepareDaySet());
+        manager.prepareDay(DAY_A, PHOTO_2, PhotoFrameManager.Direction.FORWARD);
+        manager.blockPhoto(DAY_A, PHOTO_1);
+        manager.blockPhoto(DAY_B, PHOTO_3);
+        manager.blockPhoto(DAY_A, PHOTO_1);
+        Thread.sleep(50);
+        Assert.assertEquals(1, processes.size());
+        Assert.assertFalse(processes.get(0).destroyed);
+
+        String[][] expected = {{"block-photo", PHOTO_1}, {"block-photo", PHOTO_3}, {"block-photo", PHOTO_1},
+                {"prepare-day-set", "--count"}, {"prepare-day", PHOTO_2}};
+        for (int i = 0; i < expected.length; i++) {
+            processes.get(i).end();
+            awaitStarted(i + 2);
+            Assert.assertTrue(started.get(i + 1).toString(), started.get(i + 1).containsAll(List.of(expected[i])));
+        }
+        processes.get(expected.length).end();
+        awaitIdle(manager);
+        Assert.assertEquals(expected.length + 1, started.size());
+    }
+
+    @Test
+    public void daySetAskedForDuringABlockRunsAfterIt() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        manager.blockPhoto(DAY_A, PHOTO_1);
+        awaitStarted(1);
+        Assert.assertTrue(manager.prepareDaySet());
+        Assert.assertFalse("one waiting daily set is enough", manager.prepareDaySet());
+        processes.get(0).end();
+        awaitStarted(2);
+        Assert.assertTrue(started.get(1).contains("prepare-day-set"));
+        manager.blockPhoto(DAY_B, PHOTO_2);
+        Thread.sleep(50);
+        Assert.assertFalse("the daily set is never stopped", processes.get(1).destroyed);
+        processes.get(1).end();
+        awaitStarted(3);
+        Assert.assertTrue(started.get(2).contains("block-photo"));
+        processes.get(2).end();
+        awaitIdle(manager);
+    }
 }
