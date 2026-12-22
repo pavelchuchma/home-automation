@@ -137,6 +137,13 @@ is not tried on the tablet yet.
 2026-12-22 (afternoon): the nightly run is slow, 18 to 30 minutes since the second night; cause
 found and the script changed, see "Slow nightly run". ⏳ Coded and tested on the Mac, not
 committed, not deployed, not measured on the Pi.
+2026-12-22 (15:28): the script change committed (`3db584f`) and deployed. It helped only at
+the start of the run; the run was stopped at 300 of 360 photos after 1 115 s.
+2026-12-22 (16:07): ✅ the real cause found and removed: the flash drive is slow only for
+writes into places written earlier, which vfat does for every photo of an existing day
+folder. The drive is formatted as F2FS now; a set of 360 photos takes 188 s. Details in "Slow
+nightly run". The set of today was made by hand with the command of home-controller, which
+was not restarted. Documentation not committed.
 
 2026-11-24 (evening): ⏳ step 3 coded, not committed and not deployed. `PhotoFrameManager`
 starts `prepare-day-set` at 04:00 and at start-up when there is no set; 7 unit tests, and a run
@@ -1805,9 +1812,56 @@ days of the set on the screen besides those of the new one. New log line
 `flash drive: state of <n> days and the cache size read, <n> s`. Two new tests (63 in all),
 both fail against the script before the change.
 
-⬜ Not measured on the Pi yet: how long a run takes with the change. The write-back of the
-resized photos still takes its time after the script ends, so the flash drive stays busy for
-a while and a photo asked for by the page in that time loads slowly.
+2026-12-22 (15:28), measured on the Pi after the deploy: the reads took 32 s and the first 150
+photos 2 minutes instead of 12, then the run slowed down again: with about 35 MB waiting for
+the drive the kernel holds the writer back to the speed of the drive, 23 to 83 kB/s. The
+`strace` then shows the script waiting in `write`. So the order of the reads was not the
+cause, only the first thing to wait. The run was stopped at 300 of 360 photos (1 115 s).
+
+### The real cause: vfat on this drive (2026-12-22)
+
+The idle drive measured alone, still on vfat:
+
+| Test | Result |
+| --- | --- |
+| one file of 16 MB | 2.5 MB/s |
+| 10 files of 250 kB in a new folder, synced | 0.2 s, 7 ms per request |
+| 4 kB overwrites in a file just written, each synced | 5 ms |
+| reading 16 MB | 24.5 MB/s |
+| a file into an **existing** day folder of the cache, synced | median 2.0 s per file, at times 15 to 21 s |
+
+The last line is the same for a file of 1 kB and of 250 kB, and with or without
+`ionice -c3`, so neither the amount of data nor the I/O class of the script matters. The
+drive is fast where it appends and needs about a second for every write into a place written
+earlier (a directory entry of an old day folder, the end of an old `ready.jsonl`); vfat makes
+two such writes per photo. That fits the history: the first run wrote only new folders
+(158 s), and the runs got slow as the day folders filled.
+
+✅ The drive is formatted as F2FS, which only appends (owner, 2026-12-22; steps in
+`RaspberryPI/Install.md` §16 and §5). Measured on it with a copy of the workload:
+
+| Test on F2FS | Result |
+| --- | --- |
+| 300 new day folders with a photo each (77 MB) | 19 s |
+| a photo into each of those 300 folders, after 100 MB written elsewhere | 11.6 s, 39 ms per file |
+| a photo into 12 old folders, each synced | 36 ms per file (vfat: 2.0 s) |
+
+Real runs of `prepare-day-set` on the empty drive: 196 s and 188 s for 360 photos, the
+write-back done 1.5 s after the end. ⬜ Still to see: a nightly run with a filled cache (the
+runs so far started with an empty one), and the drive after weeks of use.
+
+The change of the order of the reads stays: it costs nothing and keeps the reads from waiting.
+
+### GeoNames download fails at times (2026-12-22)
+
+The first run on the new drive got no locations: the download of `cities500.zip` failed with
+`SSLError: DECRYPTION_FAILED_OR_BAD_RECORD_MAC`. Not the script and not the Pi: large HTTPS
+downloads break about every second time from the Pi (against three servers: GeoNames,
+Cloudflare, OVH) and from the Mac in the same network, small ones pass. The second attempt
+by hand worked, and the set was made again with locations (76 of 360 photos have one).
+⬜ Open: the cause in the home network or the internet line, not looked into; the script tries
+the download once per run, so a night can end without locations. A photo resized in such a
+night keeps no location while its day stays in the cache.
 
 ## Open points
 

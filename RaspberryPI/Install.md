@@ -126,22 +126,22 @@ sudo ls -l /dev/disk/by-uuid/
 
 Create the mount points (`/mnt/External1T`, `/mnt/External4T`,
 `/mnt/External4T-2`, `/mnt/flash`) and add the drives to `/etc/fstab`. State
-on 2026-11-24:
+on 2026-12-22:
 
 ```
 UUID=81f0103c-84c3-4970-b3ec-8f213d1fb4cf  /mnt/External1T  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
 UUID=bf188997-0e5a-4d85-bb79-019b218d894e  /mnt/External4T  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
 UUID=a50117c3-6361-4f01-90a6-2752a0d350e2  /mnt/External4T-2  ext4  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  2
-UUID=7A9E-10EF  /mnt/flash  vfat  defaults,noatime,nofail,uid=1000,gid=1000,umask=0022,x-systemd.automount,x-systemd.device-timeout=20s  0  0
+UUID=af525804-774a-4b05-8cf9-610a0e3db619  /mnt/flash  f2fs  defaults,noatime,nofail,x-systemd.automount,x-systemd.device-timeout=20s  0  0
 ```
 
 - The UUIDs belong to the current drives; take the new ones from
   `/dev/disk/by-uuid/` after replacing a drive.
 - `x-systemd.automount` mounts a drive on the first access; `nofail` and the
   device timeout keep a missing drive from blocking the boot.
-- `/mnt/flash` is the 30 GB USB flash drive of the photo frame (section 16).
-  vfat has no owners, so `uid=1000,gid=1000` (user `pi`) makes it writable for
-  home-controller.
+- `/mnt/flash` is the 30 GB USB flash drive of the photo frame (section 16),
+  formatted as F2FS. Its root directory belongs to user `pi`, so
+  home-controller can write there.
 
 Apply:
 
@@ -638,7 +638,24 @@ Pillow for the script (Pillow 9.4.0 on Debian 12):
 sudo apt install python3-pil
 ```
 
-The flash drive `/mnt/flash` must be mounted as in section 5.
+The flash drive `/mnt/flash` must be mounted as in section 5. It is formatted
+as F2FS, not FAT: the drive is fast only where it appends, and a write into a
+place written earlier takes about a second. On vfat every photo added to an
+existing day folder of the cache made such writes, and a nightly run took 18
+to 30 minutes; on F2FS, which only appends, it takes about 3 minutes. To
+format a new or replaced drive (it deletes everything on it; the cache, the
+index and the GeoNames files are made again by the next run):
+
+```bash
+sudo apt install f2fs-tools
+sudo systemctl stop mnt-flash.automount mnt-flash.mount
+sudo sfdisk --part-type /dev/sdX 1 83      # the flash drive, see lsblk
+sudo mkfs.f2fs -f -l flash /dev/sdX1
+sudo blkid /dev/sdX1                       # the UUID for /etc/fstab, section 5
+sudo systemctl daemon-reload
+sudo systemctl start mnt-flash.automount
+sudo chown pi:pi /mnt/flash
+```
 
 Nothing to install for the place names of the captions: the nightly run
 downloads the GeoNames files (`cities500.zip`, unpacked, and `countryInfo.txt`)
@@ -926,6 +943,7 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-18 | §6 brought in line with `/etc/samba/smb.conf` on the Pi: the `External4T-2` share, `force user = pi` and masks 0775 on all shares, the `[global]` settings beyond the Debian defaults; nothing changed on the Pi | The section still showed the first setup (two shares, masks 0777) |
 | 2026-12-18 | §17: `/mnt/External4T-2` exported over NFSv3 with the same options; `backup_external.sh` cleans the `._*` files on it too | The Mac mounts the second 4T disk the same way as `External4T` |
 | 2026-12-22 | §16: the folder config file renamed to `cfg/photo-frame-folders.cfg`; its folders now are `Akce` and `Rodinka` under `/mnt/External4T-2/photos-work` (owner) | The photo frame shows the photos of the second 4T disk; a `.cfg` name for a config file |
+| 2026-12-22 | §5, §16: `f2fs-tools` installed (the package also rebuilt the initramfs images); `/mnt/flash` formatted as F2FS (label `flash`, partition type 83), new UUID in `/etc/fstab` without the vfat options, old file kept as `/etc/fstab.bak.20261222`; root directory owned by `pi`. The cache, the index and GeoNames were made again | On vfat a write into an existing day folder took about 2 s on this drive and a nightly run 18 to 30 minutes; measured on F2FS: 36 ms and a run of 188 s |
 | 2026-12-22 | §16: the folder config file also holds `!<file name>` lines, appended by home-controller for photos blocked on the tablet; nothing to set up on the Pi | Photo frame (todo 008), blocking a photo |
 
 ## Open hardware issue

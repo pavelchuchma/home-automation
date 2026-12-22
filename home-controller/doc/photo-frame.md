@@ -96,8 +96,11 @@ by a button closes without a touch).
   (e.g. Latin-2 from an old disk) show as `�` in the caption and as `\udc..` in the log.
 - A photo counts as ready when its file and its `ready.jsonl` line both exist. An
   unreadable photo gets a `failed` line and is not tried again while its day is cached.
-- vfat has no symlinks, so the switch to a new set is the `current` file, written last.
-  A failed run leaves yesterday's set.
+- The switch to a new set is the `current` file, written last. A failed run leaves
+  yesterday's set.
+- The flash drive is formatted as F2FS (`Install.md` §16). The drive is fast only where it
+  appends; on vfat, which it had until 2026-12-22, every photo added to an existing day
+  folder cost about 2 s.
 
 ## Nightly run (04:00)
 
@@ -115,11 +118,10 @@ by a button closes without a touch).
 6. writes the manifest, switches `current`, deletes the old manifests.
 
 Step 4 comes before the first write on purpose. The flash drive serves one request at a
-time and needs about a second for a write, so a read that waits behind the write-back of
-the resized photos takes seconds. With the reads mixed into step 5, a run took 18 to 30
-minutes and spent most of it waiting for `stat` and `ready.jsonl` (measured 2026-12-22,
-see `doc/todo/008-photo-frame.md`, "Slow nightly run"). A photo drawn later in place of an
-unreadable one may still read the state of its day during step 5.
+time, so a read during step 5 waits behind the write-back of the resized photos. A photo
+drawn later in place of an unreadable one may still read the state of its day during
+step 5. A run takes about 3 minutes (188 s on 2026-12-22); the history of the slow runs on
+vfat is in `doc/todo/008-photo-frame.md`, "Slow nightly run".
 
 At start-up home-controller runs it at once only when there is no set at all (first
 install). A missed night is not caught up during the day, so the disks stay spun down.
