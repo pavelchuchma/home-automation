@@ -761,7 +761,9 @@ public class PiConfigurator extends AbstractConfigurator {
                 vchodHorePwmActor});
 
         // PIRs
-        Action doorCameraVestibule = doorCamera ? doorCameraController.getVestibuleAction() : null;
+        // temporarily off: the vestibule PIRs do not mute the entrance PIR
+        // Action doorCameraVestibule = doorCamera ? doorCameraController.getVestibuleAction() : null;
+        Action doorCameraVestibule = null;
         GenericInputDevice pirA1Prizemi = new GenericInputDevice("pirA1Prizemi", pirNodeA, 1);
         setupPir(pirA1Prizemi.getIn1AndActivate(), "pirPrdDv", "Pradelna dvere", new ContinuousValueSwitchOnActionWithTimer(pradelna1PwmActor, 600, 0.8), new SwitchOffActionWithTimer(pradelna1PwmActor, 60));
         setupPir(pirA1Prizemi.getIn2AndActivate(), "pirPrdPr", "Pradelna pracka", new ContinuousValueSwitchOnActionWithTimer(pradelna1PwmActor, 600, 0.8), new SwitchOffActionWithTimer(pradelna1PwmActor, 60));
