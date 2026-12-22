@@ -1776,6 +1776,15 @@ Implementation, ✅ all coded 2026-12-22:
 ⬜ To check after the deploy: the six buttons fit the width of the tablet; a block on the Pi
 writes the line to `cfg/photo-frame-folders.cfg` and the photo is gone after a reload of the
 page.
+2026-12-22 (16:26): ✅ a block from the tablet by the owner: the `block-photo` run took 1 s,
+the line `!<file name>` is in `cfg/photo-frame-folders.cfg`, the photo left the index and the
+set (359 photos) and its file left the cache. ⬜ Not confirmed: that the six buttons fit, and
+the page after a reload.
+
+2026-12-22: FreeKiosk on the tablet stopped answering between 15:37:52 (a wake for a door
+view passed) and 15:39:16 (connection refused on port 8080, the tablet answered ping and had
+not rebooted). The screen control parked at 15:41:18 and resumed at 16:25:45, when the owner
+started FreeKiosk again. Cause not known.
 
 ## Slow nightly run (2026-12-22)
 
