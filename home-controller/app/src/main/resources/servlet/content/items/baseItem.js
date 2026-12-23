@@ -106,6 +106,21 @@ class AdditionalSvgToolItem extends BaseItem {
         });
     }
 
+    /**
+     * Sets the text of a text element; ◀ and ▶ get a fixed font, else Android draws them from a font chosen by the
+     * text around them, also as emoji.
+     */
+    setTextWithArrows(element, text) {
+        element.text(add => {
+            text.split(/([◀▶])/).filter(part => part !== '').forEach(part => {
+                const tspan = add.tspan(part);
+                if (part === '◀' || part === '▶') {
+                    tspan.font({family: 'serif'});
+                }
+            });
+        });
+    }
+
     setVisibility(e, value) {
         if (Array.isArray(e)) {
             e.forEach(i => this.setVisibility(i, value));

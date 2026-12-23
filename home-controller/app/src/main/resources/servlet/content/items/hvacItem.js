@@ -105,7 +105,7 @@ class HvacItem extends AdditionalSvgToolItem {
     drawImpl() {
         const d = this.data;
         Object.entries(this.modeIcons).forEach(([mode, icon]) => this.setVisibility(icon, d.currentMode === mode));
-        this.textTargetTemp.text('► ' + this.formatTemp(d.targetTemperature));
+        this.setTextWithArrows(this.textTargetTemp, '▶ ' + this.formatTemp(d.targetTemperature));
         this.setVisibility(this.textTargetTemp, d.currentMode !== 'FAN');
         this.textFanSpeed.text((d.fanSpeed === 'AUTO') ? 'A' : (d.fanSpeed === 'NONE') ? '?' : d.fanSpeed.replace('SPEED_', ''));
         this.textRoomAirTemp.text('🏠 ' + this.formatTemp(d.roomTemperature) + ' 🌬 ' + this.formatTemp(d.airTemperature));
