@@ -151,8 +151,8 @@ Phones and computers open `/` and never see the frame.
 - The slideshow runs only while the page is visible; a screen off hides it.
 - Gestures: swipe left / right = next / previous; swipe down = console; swipe up = buttons;
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
-  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`; `/tablet#frame`
-  starts in the frame.
+  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`, Enter / Esc in
+  the question of 🚫; `/tablet#frame` starts in the frame.
 - Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 🚫 never show
   this photo again, 🎥 door camera (only when home-controller has one), home, next.
 - Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
@@ -190,9 +190,12 @@ that lost its batch steps over one photo.
 ### Blocking a photo
 
 🚫 blocks the photo on the screen for good, in the random slideshow and in the day view,
-without a question. The page takes the photo out of its set and its day at once, shows the
-next one and sends `POST /rest/photoframe/block` with the day key and the id. The server
-part runs as `photoFrame.py block-photo`, a moment later when a batch is running:
+after a question in the middle of the screen ("Nezobrazovat" / "Zrušit"). While the question
+is open the slideshow stops and swipes do nothing; it closes without a block after 15 s, when
+the page is hidden or the camera covers the frame. A photo that left the screen meanwhile (the
+day view returned to the random slideshow) is not blocked. After "Nezobrazovat" the page
+takes the photo out of its set and its day at once, shows the next one and sends
+`POST /rest/photoframe/block` with the day key and the id. The server part runs as `photoFrame.py block-photo`, a moment later when a batch is running:
 
 1. finds the path of the photo in the index and appends `!<file name>` to the folder config
    file (not twice);

@@ -19,6 +19,8 @@ class PhotoFrame {
     static NO_SET_RETRY_MS = 60_000;
     static DAY_POLL_MS = 1000;
     static NOTICE_MS = 3000;
+    // the question of 🚫 closes without a block after this time
+    static BLOCK_CONFIRM_MS = 15_000;
 
     /**
      * @param root element of the view
@@ -38,11 +40,15 @@ class PhotoFrame {
         this.buttons = root.querySelector('.buttons');
         this.message = root.querySelector('.message');
         this.loading = root.querySelector('.loading');
+        this.confirm = root.querySelector('.confirm');
         this.set = null;
         this.step = 0;
         this.day = null;
         // ids blocked on this page; the server takes them out of its files a moment later
         this.blocked = new Set();
+        // id of the photo that 🚫 asks about while its question is open
+        this.blockAsked = null;
+        this.confirmTimer = null;
         this.shown = false;
         this.paused = false;
         this.photoTimer = null;
@@ -55,6 +61,7 @@ class PhotoFrame {
         root.addEventListener('pointerup', e => this._onPointerUp(e));
         root.addEventListener('pointercancel', () => this.gesture = null);
         this.buttons.addEventListener('click', e => this._onButton(e));
+        this.confirm.addEventListener('click', e => this._onConfirmButton(e));
         document.addEventListener('keydown', e => this._onKey(e));
         document.addEventListener('visibilitychange', () => this._onVisibilityChange());
     }
@@ -71,6 +78,7 @@ class PhotoFrame {
         this.shown = false;
         this.paused = false;
         this.root.hidden = true;
+        this._closeConfirm();
         this._leaveDay(false);
         this._stopTimers();
     }
@@ -81,6 +89,7 @@ class PhotoFrame {
             return;
         }
         this.paused = true;
+        this._closeConfirm();
         this._stopTimers();
         this._hideControls();
         if (this.day !== null) {
@@ -115,6 +124,7 @@ class PhotoFrame {
             return;
         }
         if (document.hidden) {
+            this._closeConfirm();
             this._leaveDay(false);
             this._stopTimers();
         } else {
@@ -171,7 +181,7 @@ class PhotoFrame {
     _restartPhotoTimer() {
         clearTimeout(this.photoTimer);
         this.photoTimer = null;
-        if (this._isRunning() && this.set !== null && this.day === null) {
+        if (this._isRunning() && this.set !== null && this.day === null && this.blockAsked === null) {
             this.photoTimer = setTimeout(() => this.move(1), this.config.photoSeconds * 1000);
         }
     }
@@ -308,8 +318,13 @@ class PhotoFrame {
     // ---------------------------------------------------------------------------------------------------------
     // Blocking: the photo on the screen is never shown again
 
-    /** Takes the photo on the screen out of the set and the day view at once and asks the server to block it. */
-    blockCurrent() {
+    /** The photo on the screen: id and day key. */
+    _currentPhoto() {
+        return this.day !== null ? {id: this.day.currentId, day: this.day.key} : this._setPhoto(this.step);
+    }
+
+    /** 🚫 asks first; the slideshow stops while the question is open. */
+    askBlock() {
         if (this.set === null) {
             return;
         }
@@ -317,8 +332,50 @@ class PhotoFrame {
             this._showLoading('Poslední fotku nelze zablokovat', true);
             return;
         }
+        this.blockAsked = this._currentPhoto().id;
+        clearTimeout(this.photoTimer);
+        this.photoTimer = null;
+        this._hideControls();
+        this.confirm.hidden = false;
+        clearTimeout(this.confirmTimer);
+        this.confirmTimer = setTimeout(() => this._answerBlock(false), PhotoFrame.BLOCK_CONFIRM_MS);
+    }
+
+    /** Blocks the asked photo only when it is still on the screen, e.g. the day view did not leave meanwhile. */
+    _answerBlock(confirmed) {
+        const asked = this.blockAsked;
+        this._closeConfirm();
+        if (confirmed && asked === this._currentPhoto().id) {
+            this.blockCurrent();
+        } else {
+            if (confirmed) {
+                this._showLoading('Fotka se mezitím změnila, nic nezablokováno', true);
+            }
+            this._restartPhotoTimer();
+        }
+    }
+
+    _closeConfirm() {
+        clearTimeout(this.confirmTimer);
+        this.confirmTimer = null;
+        this.blockAsked = null;
+        this.confirm.hidden = true;
+    }
+
+    _onConfirmButton(e) {
+        const button = e.target.closest('button');
+        if (button && this.blockAsked !== null) {
+            this._answerBlock(button.dataset.action === 'confirm-block');
+        }
+    }
+
+    /** Takes the photo on the screen out of the set and the day view at once and asks the server to block it. */
+    blockCurrent() {
+        if (this.set === null || this.set.photos.length <= 1) {
+            return;
+        }
         const day = this.day;
-        const photo = day !== null ? {id: day.currentId, day: day.key} : this._setPhoto(this.step);
+        const photo = this._currentPhoto();
         this.blocked.add(photo.id);
         this._removeFromSet(photo.id);
         if (day === null) {
@@ -673,7 +730,8 @@ class PhotoFrame {
 
     _onPointerDown(e) {
         this._restartDayReturnTimer();
-        if (e.target.closest('button') || e.clientY < PhotoFrame.TOP_EDGE_PX) {
+        // no gesture while the question of 🚫 is open: the photo it asks about stays on the screen
+        if (e.target.closest('button') || e.clientY < PhotoFrame.TOP_EDGE_PX || this.blockAsked !== null) {
             this.gesture = null;
             return;
         }
@@ -719,8 +777,8 @@ class PhotoFrame {
                 this._leaveDay();
                 break;
             case 'block':
-                this.blockCurrent();
-                break;
+                this.askBlock();
+                return;
             case 'home':
                 this.onExit();
                 return;
@@ -737,6 +795,12 @@ class PhotoFrame {
             return;
         }
         this._restartDayReturnTimer();
+        if (this.blockAsked !== null) {
+            if (e.key === 'Enter' || e.key === 'Escape') {
+                this._answerBlock(e.key === 'Enter');
+            }
+            return;
+        }
         if (e.key === 'ArrowLeft') {
             this.move(-1);
         } else if (e.key === 'ArrowRight') {
