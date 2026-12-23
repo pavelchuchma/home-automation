@@ -12,8 +12,8 @@
  * Optional details: {optionKeys, render(item, options), bind(element, sheet)} adds a Details tab before the settings,
  * re-rendered from the widget's live data on every refresh; options holds the loaded values of optionKeys, the
  * optional bind attaches handlers after each render.
- * Optional live: {render(item, sheet), bind(element, sheet)} is a block above the settings, re-rendered on every
- * refresh and on every edit.
+ * Optional live: {render(item, sheet), bind(element, sheet), needsData} is a block above the settings, re-rendered on
+ * every refresh and on every edit; with needsData: false also while the widget has no data.
  * Optional store: {load(keys, item), save(changes, item)} returning promises replaces /rest/options.
  * Optional instant: true sends all values of the form after every change (a burst of edits is sent once they stop),
  * so a device that fills missing values from its last reported state cannot revert a change still in flight.
@@ -396,7 +396,7 @@ class SettingsSheet {
     renderLive() {
         const el = this.body.querySelector('.settings-live');
         if (!el) return;
-        const html = this.item.hasData() ? this.cfg.live.render(this.item, this)
+        const html = this.item.hasData() || this.cfg.live.needsData === false ? this.cfg.live.render(this.item, this)
             : '<p class="settings-hint">Waiting for data…</p>';
         if (html !== this.liveHtml) {
             this.liveHtml = html;

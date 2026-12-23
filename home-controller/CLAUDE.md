@@ -65,9 +65,10 @@ Other notable directories:
   `doc/todo/_003-influxdb-metrics-grafana.md`.
 - `doc/boiler.md` — the boiler heat pump: the ESP32 Modbus gateway (every
   write is a self-verifying key sequence, so repeating a rejected write is
-  safe), the controller classes and `boiler.*` options, the write retry, and
-  how to read the boiler lines in the log (`Mode:`, `lastFail:`, retry
-  warnings). Gateway firmware lives in a separate GitHub repo linked there.
+  safe), the controller classes and `boiler.*` options, the write retry, the
+  dialog with the electricity price chart, and how to read the boiler lines
+  in the log (`Mode:`, `lastFail:`, retry warnings). Gateway firmware lives
+  in a separate GitHub repo linked there.
 - `doc/floor-heating.md` — the electric floor heating: relays follow absolute
   heating ranges (planned / manual), the morning pre-heating planner (cheapest
   15-minute slots before a target time with a later-is-better bonus), the

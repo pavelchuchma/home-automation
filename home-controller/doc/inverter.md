@@ -271,9 +271,9 @@ also while the switch is off: it is what switching on would charge now with the 
 `/rest/inverter/action?id=inverter&forceCharge=on|off` runs synchronously and answers 400 with the reason
 when the switch cannot be turned on.
 
-The inverter dialog shows a price chart instead of the 24-hour timeline (the prices come from the
-electricity price widget of the page), with lanes for the high tariff, the feed-in priority and the charge
-slots, and the projected SoC. The "Force charge" group after "High tariff" has the switch, the hint "To
+The inverter dialog shows a price chart instead of the 24-hour timeline (`items/priceChart.js`, shared with
+the boiler dialog; the prices come from the electricity price widget of the page), with lanes for the high
+tariff, the feed-in priority and the charge slots, and the projected SoC. The "Force charge" group after "High tariff" has the switch, the hint "To
 100 % by 7:00 Wed, 12/9" (with "(end of prices)" when the prices end first, or the reason in red when it
 cannot be turned on) and three tiles: charging time left, kWh with the SoC change and the cost. While the
 switch in the form is on and not saved the plan is drawn pale and dashed. Save writes the options first

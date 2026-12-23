@@ -3,19 +3,23 @@
 // a refresh is a key sequence on the boiler display, the widget shows no data until it is done
 const BOILER_REFRESH_PENDING_MS = 20_000;
 
+const BOILER_TIMES_KEY = 'boiler.times';
+const BOILER_HEATING_FILL = 'rgba(196, 106, 18, .28)';
+
+// chartLabel: the short name of the lane in the price chart
 const BOILER_SETTINGS = {
     title: 'Boiler',
     details: {optionKeys: [], render: boilerDetailsHtml, bind: bindBoilerDetails},
     lanes: [
-        {key: 'boiler.times', label: 'Heating', color: '#c46a12'},
-        {key: 'inverter.manager.high.tariff.times', label: 'High tariff', color: '#b8bfba', readOnly: true},
+        {key: BOILER_TIMES_KEY, label: 'Heating', color: '#c46a12', chartLabel: 'Heating'},
+        {key: 'inverter.manager.high.tariff.times', label: 'High tariff', color: '#b8bfba', readOnly: true, chartLabel: 'HT'},
     ],
     groups: [
         {title: 'Temperature', fields: [
             {type: 'stepper', key: 'boiler.target.temp', label: 'Target', hint: 'Allowed 38–60 °C', step: 1, min: 38, max: 60, unit: '°C'},
         ]},
         {title: 'Operating times', hint: 'The heat pump heats water only in these ranges', fields: [
-            {type: 'ranges', key: 'boiler.times'},
+            {type: 'ranges', key: BOILER_TIMES_KEY},
         ]},
         {title: 'Options', hint: 'One-shot, cleared when the boiler turns off after the operating time', fields: [
             {type: 'switch', key: 'boiler.disinfect', label: 'Disinfection', hint: 'Heat to 60 °C instead of the target'},
@@ -23,6 +27,18 @@ const BOILER_SETTINGS = {
         ]},
     ],
 };
+
+/**
+ * The dialog with the price chart instead of the timeline where the page has the electricity price widget.
+ */
+function boilerSettings() {
+    if (!priceChartAvailable()) {
+        return BOILER_SETTINGS;
+    }
+    // the chart needs no boiler data, so it stays while the state is read again
+    return {...BOILER_SETTINGS, timeline: false,
+        live: {render: boilerPriceLiveHtml, bind: bindBoilerPriceLive, needsData: false}};
+}
 
 class BoilerItem extends AdditionalSvgToolItem {
     constructor() {
@@ -42,7 +58,7 @@ class BoilerItem extends AdditionalSvgToolItem {
     }
 
     onCanvasCreatedImpl() {
-        this.openSettingsOnClick(BOILER_SETTINGS);
+        this.openSettingsOnClick(boilerSettings);
 
         const s = 14;
         let y = 4;
@@ -130,4 +146,55 @@ function bindBoilerDetails(el, sheet) {
         sheet.renderDetails();
         setTimeout(() => sheet.renderDetails(), BOILER_REFRESH_PENDING_MS);
     });
+}
+
+// ---------------------------------------------------------------- price chart
+
+/**
+ * The area between the price line and zero from a to b, as far as the prices are known.
+ */
+function boilerHeatingAreaSvg(c, a, b) {
+    let d = '';
+    let end = a;
+    for (let t = Math.floor(a / PRICE_CHART_SLOT_MS) * PRICE_CHART_SLOT_MS; t < b; t += PRICE_CHART_SLOT_MS) {
+        const p = priceChartPriceAt(c.prices, t);
+        if (p === null) break;
+        end = Math.min(b, t + PRICE_CHART_SLOT_MS);
+        d += `L${c.x(Math.max(a, t))} ${c.y(p)} L${c.x(end)} ${c.y(p)} `;
+    }
+    return d ? `<path d="M${c.x(a)} ${c.y(0)} ${d}L${c.x(end)} ${c.y(0)} Z" fill="${BOILER_HEATING_FILL}"></path>` : '';
+}
+
+/**
+ * Prices from today's midnight to the end of the last day with prices, so every daily range is seen whole. The
+ * heating ranges of the form are filled under the price line; the lanes are those of the dialog.
+ */
+function boilerPriceLiveHtml(item, sheet) {
+    if (!sheet.state) return '';
+    // whole minutes, so the chart is drawn again only when something changed
+    const now = Math.floor(Date.now() / 60_000) * 60_000;
+    const prices = priceChartPrices();
+    const x0 = new Date(now).setHours(0, 0, 0, 0);
+    const lastPrice = prices && prices.values.length ? prices.values[prices.values.length - 1].time : now;
+    const x1 = new Date(Math.max(now, lastPrice)).setHours(24, 0, 0, 0);
+    const lanes = sheet.cfg.lanes.map(l => ({label: l.chartLabel, color: l.color,
+        blocks: priceChartRangesAbsolute(sheet.state[l.key], x0, x1)}));
+    const heating = priceChartRangesAbsolute(sheet.state[BOILER_TIMES_KEY], x0, x1);
+    const svg = priceChartSvg({now, x0, x1, lanes, tickHours: x1 - x0 > 24 * 3_600_000 ? 6 : 4,
+        label: 'Electricity price with the heating and the tariff ranges',
+        under: c => heating.map(([a, b]) => boilerHeatingAreaSvg(c, a, b)).join('')});
+    const legend = sheet.cfg.lanes
+        .map(l => `<span><i style="background:${l.color}"></i>${l.label}${l.readOnly ? ' (read-only)' : ''}</span>`)
+        .join('');
+    return `<div class="settings-group">
+            <span class="settings-group-title">Electricity price</span>
+            <div class="settings-chart">${svg}<div class="settings-chart-tip" hidden></div></div>
+            <div class="settings-legend"><span><i style="background:${PRICE_CHART_COLOR};height:3px"></i>spot price</span>${legend}</div>
+        </div>`;
+}
+
+function bindBoilerPriceLive(el, sheet) {
+    bindPriceChartTip(el, t => sheet.cfg.lanes
+        .filter(l => priceChartRangesAbsolute(sheet.state[l.key], t, t + PRICE_CHART_SLOT_MS).length)
+        .map(l => l.chartLabel));
 }

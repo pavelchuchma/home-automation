@@ -95,6 +95,20 @@ Classes in `extensions/.../external/boiler/`:
 If all three attempts fail, the state check after the next periodic read
 (within 10 min) repeats the whole `turnOn()` / `turnOff()`.
 
+## The dialog
+
+A click on the boiler widget of the floor plan opens the `SettingsSheet` dialog (`boilerItem.js`). The
+Details tab shows the temperatures and the Refresh button; the Settings tab edits `boiler.target.temp`,
+`boiler.times`, `boiler.disinfect` and `boiler.eheat`.
+
+Above the settings is the electricity price chart (`items/priceChart.js`, shared with the inverter dialog):
+the spot price from today's midnight to the end of the last day with prices, so every daily range is seen
+whole. The heating ranges of the form are filled under the price line and drawn in the lane "Heating", the
+high tariff ranges (`inverter.manager.high.tariff.times`, read-only here) in the lane "HT"; an unsaved edit
+of the ranges shows at once. The tip of a slot names its time, price and lanes. The prices come from the
+electricity price widget of the page; on a page without it the dialog shows the plain 24-hour timeline
+instead. The chart needs no boiler data, so it stays while Refresh reads the state again.
+
 ## Reading the log
 
 Logs live on the Pi as described in `doc/log-analysis.md`. Boiler-relevant

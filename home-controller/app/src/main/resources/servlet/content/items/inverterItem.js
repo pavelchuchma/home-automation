@@ -292,54 +292,17 @@ function inverterDetailsHtml(item, options) {
 
 // ---------------------------------------------------------------- price chart and force charge
 
-const INVERTER_SLOT_MS = 15 * 60_000;
 const INVERTER_HIGH_TARIFF_KEY = 'inverter.manager.high.tariff.times';
 const INVERTER_EXPORT_PRIORITY_KEY = 'inverter.manager.export.priority.times';
 const INVERTER_EXPORT_PRIORITY_TOGGLE = 'inverter.manager.export.priority.timer.enabled';
-const INVERTER_PRICE_COLOR = '#3b5f8f';
 const FORCE_CHARGE_COLOR = '#1f8a4c';
 const FORCE_CHARGE_FILL = 'rgba(31, 138, 76, .30)';
 const PROJECTED_SOC_COLOR = '#0f766e';
-// layout of the chart in SVG units; showSoc is the legend toggle of the projected SoC
-const INVERTER_CHART = {W: 360, L: 34, R: 26, T: 12, plotB: 128, laneH: 8, laneGap: 3, showSoc: true};
-
-/**
- * Prices of the electricity price widget on the page; null until it has data.
- */
-function inverterPrices() {
-    const p = typeof EPriceItem !== 'undefined' ? EPriceItem.instance : null;
-    return p && p.updatedWithValidData ? p.data : null;
-}
-
-function inverterPriceAt(prices, t) {
-    const v = prices && prices.values.find(p => p.time <= t && t < p.time + INVERTER_SLOT_MS);
-    return v ? v.price : null;
-}
-
-function inverterClock(millis) {
-    const d = new Date(millis);
-    return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
+// showSoc is the legend toggle of the projected SoC
+const INVERTER_CHART = {showSoc: true};
 
 function inverterWhen(millis) {
-    return `${inverterClock(millis)} ${SettingsSheet.fmtDay(millis)}`;
-}
-
-/**
- * Daily ranges "H:mm-H:mm;..." as absolute [from, to] pairs between x0 and x1; none while they are invalid.
- */
-function inverterRangesAbsolute(rangesStr, x0, x1) {
-    if (!rangesStr || SettingsSheet.validateRanges(rangesStr)) return [];
-    const out = [];
-    const day = new Date(x0);
-    day.setHours(0, 0, 0, 0);
-    for (let d = day.getTime(); d < x1; d += 24 * 3_600_000) {
-        SettingsSheet.parseRanges(rangesStr).flatMap(SettingsSheet.segments).forEach(([s, e]) => {
-            const a = Math.max(x0, new Date(d).setHours(0, s, 0, 0)), b = Math.min(x1, new Date(d).setHours(0, e, 0, 0));
-            if (b > a) out.push([a, b]);
-        });
-    }
-    return out;
+    return `${priceChartClock(millis)} ${SettingsSheet.fmtDay(millis)}`;
 }
 
 /**
@@ -352,131 +315,77 @@ function forceChargeShownPlan(sheet) {
 }
 
 /**
- * Price steps from the current hour to the end of the day of the force charge deadline. Lanes under the plot share
- * its time axis: high tariff, feed-in priority (pale while its timer is off) and the charge slots; the ranges are
- * those of the form.
+ * Prices from the current hour to the end of the day of the force charge deadline. Lanes: high tariff, feed-in
+ * priority (pale while its timer is off) and the charge slots; the ranges are those of the form.
  */
 function inverterPriceChartSvg(sheet, now) {
-    const {W, L, R, T, plotB, laneH, laneGap} = INVERTER_CHART;
+    const {W, R, T, plotB} = PRICE_CHART;
     const item = sheet.item;
     const state = sheet.state;
     const fc = item.forceCharge;
-    const prices = inverterPrices();
     const plan = forceChargeShownPlan(sheet);
-    const lanes = [{label: 'HT', key: INVERTER_HIGH_TARIFF_KEY, color: '#c0392b', opacity: 1}];
-    if (item.exportAllowed === true) {
-        lanes.push({label: 'Feed-in', key: INVERTER_EXPORT_PRIORITY_KEY, color: '#2e6fb7',
-            opacity: state[INVERTER_EXPORT_PRIORITY_TOGGLE] === 'true' ? 1 : .25});
-    }
-    if (plan) lanes.push({label: 'Charge'});
-    const laneTop = plotB + 6;
-    const lanesBottom = laneTop + lanes.length * (laneH + laneGap) - laneGap;
-    const H = lanesBottom + 26;
-    if (!prices) {
-        return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Electricity price"><text x="${W / 2}" y="${H / 2}"
-            font-size="11" fill="#5b665f" text-anchor="middle">Waiting for the prices…</text></svg>`;
-    }
     const deadline = fc && fc.deadline > 0 ? fc.deadline : null;
     const x0 = new Date(now).setMinutes(0, 0, 0);
     const dayStart = new Date(deadline ?? now);
     dayStart.setHours(0, 0, 0, 0);
     const x1 = dayStart.getTime() + 24 * 3_600_000;
-    const x = t => L + (W - L - R) * (t - x0) / (x1 - x0);
-    const vals = [];
-    for (let t = x0; t < x1; t += INVERTER_SLOT_MS) {
-        const p = inverterPriceAt(prices, t);
-        if (p !== null) vals.push(p);
-    }
-    const yMax = Math.ceil((vals.length ? Math.max(...vals) : 6) + 0.4);
-    const y = p => T + (plotB - T) * (1 - p / yMax);
-    const ySoc = v => T + (plotB - T) * (1 - v / 100);
-    const showSoc = INVERTER_CHART.showSoc && plan && deadline;
-    let s = '';
-    for (let p = 0; p <= yMax; p++) {
-        s += `<line x1="${L}" x2="${W - R}" y1="${y(p)}" y2="${y(p)}" stroke="#c9cfca" stroke-width="${p === 0 ? 1 : .5}"></line>`;
-        if (p % 2 === 0) s += `<text x="${L - 5}" y="${y(p) + 3}" font-size="9" fill="#5b665f" text-anchor="end">${p}</text>`;
-    }
-    s += `<text x="1" y="${T - 4}" font-size="8" fill="#5b665f">Kč/kWh</text>`;
-    if (showSoc) {
-        for (const v of [0, 50, 100]) {
-            s += `<text x="${W - R + 4}" y="${ySoc(v) + 3}" font-size="8" fill="${PROJECTED_SOC_COLOR}">${v}%</text>`;
-        }
-        s += `<text x="${W - 1}" y="${T - 4}" font-size="8" fill="${PROJECTED_SOC_COLOR}" text-anchor="end">SoC</text>`;
-    }
-    let unknown = null;
-    for (let t = x0; t < x1; t += INVERTER_SLOT_MS) {
-        if (inverterPriceAt(prices, t) === null) {
-            unknown = t;
-            break;
-        }
-    }
-    if (unknown !== null) {
-        s += `<rect x="${x(unknown)}" y="${T}" width="${x(x1) - x(unknown)}" height="${plotB - T}" fill="#eef0ee"></rect>
-            <text x="${(x(unknown) + x(x1)) / 2}" y="${(T + plotB) / 2}" font-size="9" fill="#5b665f" text-anchor="middle">prices not published yet</text>`;
-    }
     const planOpacity = plan && plan.saved ? 1 : .55;
+    const showSoc = INVERTER_CHART.showSoc && plan && deadline;
+    const ySoc = v => T + (plotB - T) * (1 - v / 100);
+    const lanes = [{label: 'HT', color: '#c0392b', blocks: priceChartRangesAbsolute(state[INVERTER_HIGH_TARIFF_KEY], x0, x1)}];
+    if (item.exportAllowed === true) {
+        lanes.push({label: 'Feed-in', color: '#2e6fb7', opacity: state[INVERTER_EXPORT_PRIORITY_TOGGLE] === 'true' ? 1 : .25,
+            blocks: priceChartRangesAbsolute(state[INVERTER_EXPORT_PRIORITY_KEY], x0, x1)});
+    }
     if (plan) {
-        for (const sl of plan.slots) {
-            const p = inverterPriceAt(prices, sl.from);
+        lanes.push({label: 'Charge', color: FORCE_CHARGE_COLOR, opacity: planOpacity,
+            blocks: forceChargeBlocks(plan.slots).map(b => [Math.max(b[0], x0), b[1]])});
+    }
+    const under = c => {
+        let s = '';
+        if (showSoc) {
+            for (const v of [0, 50, 100]) {
+                s += `<text x="${W - R + 4}" y="${ySoc(v) + 3}" font-size="8" fill="${PROJECTED_SOC_COLOR}">${v}%</text>`;
+            }
+            s += `<text x="${W - 1}" y="${T - 4}" font-size="8" fill="${PROJECTED_SOC_COLOR}" text-anchor="end">SoC</text>`;
+        }
+        for (const sl of plan ? plan.slots : []) {
+            const p = priceChartPriceAt(c.prices, sl.from);
             const a = Math.max(sl.from, x0);
             if (p === null || sl.to <= a) continue;
-            const top = Math.min(y(p), y(0));
-            s += `<rect x="${x(a) + .5}" y="${top}" width="${Math.max(0, x(sl.to) - x(a) - 1)}" height="${Math.abs(y(0) - y(p))}"
+            const top = Math.min(c.y(p), c.y(0));
+            s += `<rect x="${c.x(a) + .5}" y="${top}" width="${Math.max(0, c.x(sl.to) - c.x(a) - 1)}" height="${Math.abs(c.y(0) - c.y(p))}"
                 fill="${FORCE_CHARGE_FILL}" stroke="${FORCE_CHARGE_COLOR}" stroke-width=".6" opacity="${planOpacity}"
                 ${plan.saved ? '' : 'stroke-dasharray="2 1.5"'}></rect>`;
         }
-    }
-    let d = '';
-    for (let t = x0; t < x1; t += INVERTER_SLOT_MS) {
-        const p = inverterPriceAt(prices, t);
-        if (p === null) break;
-        d += `${d ? 'L' : 'M'}${x(t)} ${y(p)} L${x(t + INVERTER_SLOT_MS)} ${y(p)} `;
-    }
-    s += `<path d="${d}" fill="none" stroke="${INVERTER_PRICE_COLOR}" stroke-width="1.8" stroke-linejoin="round"></path>`;
-    // projected SoC: flat (the battery sleeps below the target) and rising in the charge slots
-    if (showSoc) {
-        const perKwh = fc.kwh > 0 ? (fc.finalSoc - item.batSoc) / fc.kwh : 0;
-        let soc = item.batSoc;
-        let sd = `M${x(now)} ${ySoc(soc)} `;
-        for (const sl of plan.slots) {
-            sd += `L${x(Math.max(now, sl.from))} ${ySoc(soc)} `;
-            soc = Math.min(100, soc + sl.kwh * perKwh);
-            sd += `L${x(sl.to)} ${ySoc(soc)} `;
+        return s;
+    };
+    const over = c => {
+        let s = '';
+        // projected SoC: flat (the battery sleeps below the target) and rising in the charge slots
+        if (showSoc) {
+            const perKwh = fc.kwh > 0 ? (fc.finalSoc - item.batSoc) / fc.kwh : 0;
+            let soc = item.batSoc;
+            let sd = `M${c.x(now)} ${ySoc(soc)} `;
+            for (const sl of plan.slots) {
+                sd += `L${c.x(Math.max(now, sl.from))} ${ySoc(soc)} `;
+                soc = Math.min(100, soc + sl.kwh * perKwh);
+                sd += `L${c.x(sl.to)} ${ySoc(soc)} `;
+            }
+            sd += `L${c.x(deadline)} ${ySoc(soc)}`;
+            s += `<path d="${sd}" fill="none" stroke="${PROJECTED_SOC_COLOR}" stroke-width="1.4" stroke-dasharray="4 2" opacity="${planOpacity}"></path>
+                <circle cx="${c.x(deadline)}" cy="${ySoc(fc.targetSoc)}" r="3" fill="none" stroke="${PROJECTED_SOC_COLOR}" stroke-width="1.4"></circle>`;
         }
-        sd += `L${x(deadline)} ${ySoc(soc)}`;
-        s += `<path d="${sd}" fill="none" stroke="${PROJECTED_SOC_COLOR}" stroke-width="1.4" stroke-dasharray="4 2" opacity="${planOpacity}"></path>
-            <circle cx="${x(deadline)}" cy="${ySoc(fc.targetSoc)}" r="3" fill="none" stroke="${PROJECTED_SOC_COLOR}" stroke-width="1.4"></circle>`;
-    }
-    lanes.forEach((lane, i) => {
-        const ly = laneTop + i * (laneH + laneGap);
-        s += `<rect x="${L}" y="${ly}" width="${W - L - R}" height="${laneH}" rx="2" fill="#eef0ee"></rect>
-            <text x="${L - 4}" y="${ly + laneH - 1}" font-size="7.5" fill="#5b665f" text-anchor="end">${lane.label}</text>`;
-        const blocks = lane.key ? inverterRangesAbsolute(state[lane.key], x0, x1)
-            : forceChargeBlocks(plan.slots).map(b => [Math.max(b[0], x0), b[1]]);
-        blocks.forEach(([a, b]) => {
-            s += `<rect x="${x(a)}" y="${ly}" width="${Math.max(1, x(b) - x(a))}" height="${laneH}" rx="2"
-                fill="${lane.color || FORCE_CHARGE_COLOR}" opacity="${lane.key ? lane.opacity : planOpacity}"></rect>`;
-        });
-    });
-    // ticks every 4 hours from the local midnight of the first day
-    const firstDay = new Date(x0).setHours(0, 0, 0, 0);
-    for (let t = firstDay; t <= x1; t += 14_400_000) {
-        if (t < x0) continue;
-        const midnight = new Date(t).getHours() === 0;
-        s += `<line x1="${x(t)}" x2="${x(t)}" y1="${lanesBottom}" y2="${lanesBottom + (midnight ? 6 : 3)}" stroke="#5b665f"></line>
-            <text x="${x(t)}" y="${H - 12}" font-size="9" fill="#5b665f" text-anchor="middle">${inverterClock(t)}</text>`;
-        if (midnight) s += `<text x="${x(t)}" y="${H - 2}" font-size="8" fill="#5b665f" text-anchor="middle">${SettingsSheet.fmtDay(t)}</text>`;
-    }
-    s += `<line x1="${x(now)}" x2="${x(now)}" y1="${T}" y2="${lanesBottom + 2}" stroke="#1d2420" stroke-width="1.5"></line>
-        <text x="${x(now) + 3}" y="${T + 8}" font-size="8" fill="#1d2420">now</text>`;
-    if (plan) {
-        const color = plan.saved ? '#1f6f4a' : '#7f8a83';
-        s += `<line x1="${x(deadline)}" x2="${x(deadline)}" y1="${T}" y2="${lanesBottom + 2}" stroke="${color}" stroke-width="1.2"
-                stroke-dasharray="4 3"></line>
-            <text x="${x(deadline) - 3}" y="${T + 8}" font-size="8" fill="${color}" text-anchor="end">until ${inverterClock(deadline)} · ${fc.targetSoc} %</text>`;
-    }
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Electricity price with the tariff ranges and the charge slots"
-        data-x0="${x0}" data-x1="${x1}" data-h="${H}" data-ymax="${yMax}">${s}</svg>`;
+        if (plan) {
+            const color = plan.saved ? '#1f6f4a' : '#7f8a83';
+            s += `<line x1="${c.x(deadline)}" x2="${c.x(deadline)}" y1="${T}" y2="${c.lanesBottom + 2}" stroke="${color}" stroke-width="1.2"
+                    stroke-dasharray="4 3"></line>
+                <text x="${c.x(deadline) - 3}" y="${T + 8}" font-size="8" fill="${color}" text-anchor="end">until ${priceChartClock(deadline)} · ${fc.targetSoc} %</text>`;
+        }
+        return s;
+    };
+    return priceChartSvg({now, x0, x1, lanes, under, over,
+        label: 'Electricity price with the tariff ranges and the charge slots'});
 }
 
 /**
@@ -504,7 +413,7 @@ function inverterPriceLiveHtml(item, sheet) {
     return `<div class="settings-group">
             <span class="settings-group-title">Electricity price</span>
             <div class="settings-chart">${inverterPriceChartSvg(sheet, now)}<div class="settings-chart-tip" hidden></div></div>
-            <div class="settings-legend"><span><i style="background:${INVERTER_PRICE_COLOR};height:3px"></i>spot price</span>
+            <div class="settings-legend"><span><i style="background:${PRICE_CHART_COLOR};height:3px"></i>spot price</span>
                 <span><i style="background:#c0392b"></i>High tariff</span>${exportLegend}${planLegend}</div>
         </div>`;
 }
@@ -517,35 +426,12 @@ function bindInverterPriceLive(el, sheet) {
             sheet.renderLive();
         });
     }
-    const svg = el.querySelector('.settings-chart svg');
-    const tip = el.querySelector('.settings-chart-tip');
-    if (!svg || !svg.dataset.x0) return;
-    const {W, L, R, T, plotB} = INVERTER_CHART;
-    const x0 = Number(svg.dataset.x0), x1 = Number(svg.dataset.x1), H = Number(svg.dataset.h), yMax = Number(svg.dataset.ymax);
-    const fmtKc = v => v.toFixed(2).replace('.', ',');
-    const show = ev => {
-        const rect = svg.getBoundingClientRect();
-        const t = Math.floor((x0 + ((ev.clientX - rect.left) / rect.width * W - L) * (x1 - x0) / (W - L - R)) / INVERTER_SLOT_MS)
-            * INVERTER_SLOT_MS;
-        const p = inverterPriceAt(inverterPrices(), t);
-        if (p === null || t < x0 || t >= x1) {
-            tip.hidden = true;
-            return;
-        }
-        const parts = [`${inverterClock(t)}–${inverterClock(t + INVERTER_SLOT_MS)}`, `${fmtKc(p)} Kč/kWh`];
-        if (inverterRangesAbsolute(sheet.state[INVERTER_HIGH_TARIFF_KEY], t, t + INVERTER_SLOT_MS).length) parts.push('HT');
+    bindPriceChartTip(el, t => {
+        const parts = [];
+        if (priceChartRangesAbsolute(sheet.state[INVERTER_HIGH_TARIFF_KEY], t, t + PRICE_CHART_SLOT_MS).length) parts.push('HT');
         const plan = forceChargeShownPlan(sheet);
         if (plan && plan.slots.some(sl => sl.from === t)) parts.push('charge');
-        tip.textContent = parts.join(' · ');
-        tip.hidden = false;
-        const xMid = (L + (W - L - R) * (t + INVERTER_SLOT_MS / 2 - x0) / (x1 - x0)) / W * rect.width;
-        tip.style.left = Math.max(90, Math.min(rect.width - 90, xMid)) + 'px';
-        tip.style.top = ((T + (plotB - T) * (1 - Math.max(0, p) / yMax)) / H * rect.height) + 'px';
-    };
-    svg.addEventListener('pointermove', show);
-    svg.addEventListener('pointerdown', show);
-    svg.addEventListener('pointerleave', () => {
-        tip.hidden = true;
+        return parts;
     });
 }
 
@@ -571,7 +457,7 @@ function forceChargeTilesHtml(state, item) {
     if (fc.nothingToCharge) {
         html = `<p class="settings-hint">Battery is at ${item.batSoc} %, the target is ${fc.targetSoc} %: nothing to charge.</p>`;
     } else if (!fc.slots || !fc.slots.length) {
-        html = `<p class="settings-hint">No whole slot outside the high tariff is left before ${inverterClock(fc.deadline)}.</p>`;
+        html = `<p class="settings-hint">No whole slot outside the high tariff is left before ${priceChartClock(fc.deadline)}.</p>`;
     } else {
         const now = Date.now();
         const minutes = Math.round(fc.slots.reduce((sum, sl) => sum + sl.to - Math.max(now, sl.from), 0) / 60_000);
