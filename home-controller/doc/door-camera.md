@@ -245,7 +245,7 @@ The view is on while one of its parts holds:
   once the new one has a picture; the camera sees a second client for a moment. A stopped
   stream gives the message after at most 9 s. Each connection adds `?connection=N` to the
   address, which `ustreamer` ignores.
-- Buttons over the video: Home (⌂, bottom left) goes to the console; photos (📷, beside
+- Buttons over the video: Home (🏠, bottom left) goes to the console; photos (📷, beside
   Home) goes to the photo frame, to the same photo when the frame was under the camera; the
   door opener (🚪, bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no
   confirmation, and stays green for those 5 s. All three ignore taps for the first second
