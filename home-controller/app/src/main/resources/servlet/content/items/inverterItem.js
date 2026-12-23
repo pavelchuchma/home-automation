@@ -177,7 +177,7 @@ class InverterItem extends AdditionalSvgToolItem {
                                 : '😎')
                         + ' ' + this.pvPwr + ' W');
         this.textLines[1].text((this.mode === 'EPSMode') ? '🏡 ❌ 🏭 ' :
-            (this.feedInPwr > 0) ? '🏡 ▶ 🏭 ' + this.feedInPwr + ' W' : '🏡 ◀ 🏭 ' + -this.feedInPwr + ' W');
+            (this.feedInPwr > 0) ? '🏡 ▶\uFE0E 🏭 ' + this.feedInPwr + ' W' : '🏡 ◀\uFE0E 🏭 ' + -this.feedInPwr + ' W');
 
         let batteryText = '🔋 ' + this.batSoc + '%';
         if (this.batPwr !== 0) {
@@ -186,8 +186,8 @@ class InverterItem extends AdditionalSvgToolItem {
         this.textLines[2].text(batteryText);
         this.textLines[3].text('💡 ' + this.load + ' W');
         this.textLines[4].text('∑😎 ' + this.pvYieldToday + ' kWh');
-        this.textLines[5].text('∑ ◀ 🏭 ' + this.consumedToday + ' kWh');
-        this.textLines[6].text('∑ ▶ 🏭 ' + this.feedInToday + ' kWh');
+        this.textLines[5].text('∑ ◀\uFE0E 🏭 ' + this.consumedToday + ' kWh');
+        this.textLines[6].text('∑ ▶\uFE0E 🏭 ' + this.feedInToday + ' kWh');
 
         // a running VPP mode overrides the battery mode
         this.batModeIcon.text(
