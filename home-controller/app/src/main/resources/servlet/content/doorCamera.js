@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Door camera view of the tablet shell: the MJPEG stream of the camera with the buttons Home and door opener over
- * it. The stream is an image element that exists only while the view is shown, so the camera sends nothing
+ * Door camera view of the tablet shell: the MJPEG stream of the camera with the buttons Home, photos and door
+ * opener over it. The stream is an image element that exists only while the view is shown, so the camera sends nothing
  * otherwise. The shell decides when the view is shown.
  */
 class DoorCamera {
@@ -19,7 +19,7 @@ class DoorCamera {
 
     /**
      * @param root element of the view
-     * @param callbacks onHome: called by the Home button
+     * @param callbacks onHome: called by the Home button, onPhotos: called by the photos button
      */
     constructor(root, callbacks) {
         this.root = root;
@@ -40,6 +40,7 @@ class DoorCamera {
         this.litTimer = null;
 
         root.querySelector('button[data-action="home"]').addEventListener('click', () => this._onHome());
+        root.querySelector('button[data-action="photos"]').addEventListener('click', () => this._onPhotos());
         this.openButton.addEventListener('click', () => this._onOpen());
     }
 
@@ -59,7 +60,7 @@ class DoorCamera {
         this._disconnect();
     }
 
-    /** Tells home-controller that Home ended its view; it mutes the entrance PIR there. */
+    /** Tells home-controller that Home or photos ended its view; it mutes the entrance PIR there. */
     reportHome() {
         DoorCamera._post('/home');
     }
@@ -156,6 +157,12 @@ class DoorCamera {
     _onHome() {
         if (this.armed) {
             this.callbacks.onHome();
+        }
+    }
+
+    _onPhotos() {
+        if (this.armed) {
+            this.callbacks.onPhotos();
         }
     }
 

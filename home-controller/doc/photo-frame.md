@@ -161,7 +161,7 @@ Phones and computers open `/` and never see the frame.
   load of the iframe, and the buttons call `window.tabletShell` of the shell
   (`addTabletButtons()` in `floorPlan.js`).
 - The door camera covers the console or the frame and gives the view back afterwards
-  ([door-camera.md](door-camera.md#page)). The frame is paused meanwhile (`pause()`,
+  ([door-camera.md](door-camera.md#page)); its 📷 button goes to the frame whatever it covered. The frame is paused meanwhile (`pause()`,
   `resume()`): it keeps its photo and its day view, and the time of the photo, or the time
   to leave the day view, starts from zero.
 

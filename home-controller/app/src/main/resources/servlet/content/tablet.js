@@ -43,7 +43,7 @@ window.onload = function () {
     consoleFrame = document.getElementById('console');
     photoFrame = new PhotoFrame(document.getElementById('photoFrame'), config, showConsole, reloadForNewSet,
         () => openCamera('demand'));
-    doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: onCameraHome});
+    doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: onCameraHome, onPhotos: onCameraPhotos});
     // called by the buttons of the console
     window.tabletShell = {showFrame, openCamera: () => openCamera('demand')};
 
@@ -144,16 +144,18 @@ window.onload = function () {
         }
     }
 
-    /** Back to the view under the camera, or to the console. */
-    function closeCamera(toConsole) {
+    /** target: 'under' = the view under the camera, 'console', or 'frame' (the frame under it, or a new one). */
+    function closeCamera(target) {
         if (cameraView === null) {
             return;
         }
         cameraView = null;
         clearTimeout(cameraDemandTimer);
         doorCamera.hide();
-        if (frameUnderCamera && !toConsole) {
+        if (frameUnderCamera && target !== 'console') {
             photoFrame.resume();
+        } else if (target === 'frame') {
+            showFrame();
         } else {
             showConsole();
         }
@@ -161,15 +163,24 @@ window.onload = function () {
 
     /** Home of the camera view. A view on demand is local to the page, so home-controller hears only of its own. */
     function onCameraHome() {
+        endCameraByUser('console');
+    }
+
+    /** The photos button of the camera view: ends it like Home, but goes to the photo frame. */
+    function onCameraPhotos() {
+        endCameraByUser('frame');
+    }
+
+    function endCameraByUser(target) {
         if (cameraView === 'server') {
             doorCamera.reportHome();
         }
-        closeCamera(true);
+        closeCamera(target);
     }
 
     function restartCameraDemandTimer() {
         clearTimeout(cameraDemandTimer);
-        cameraDemandTimer = setTimeout(() => closeCamera(false), config.cameraSeconds * 1000);
+        cameraDemandTimer = setTimeout(() => closeCamera('under'), config.cameraSeconds * 1000);
     }
 
     /**
@@ -203,7 +214,7 @@ window.onload = function () {
                 socketLostTimer = setTimeout(() => {
                     socketLostTimer = null;
                     if (cameraView === 'server') {
-                        closeCamera(false);
+                        closeCamera('under');
                     }
                 }, SOCKET_LOST_MS);
             }
@@ -217,7 +228,7 @@ window.onload = function () {
         if (state.show) {
             openCamera('server');
         } else if (cameraView === 'server') {
-            closeCamera(false);
+            closeCamera('under');
         }
     }
 };

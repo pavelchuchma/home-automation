@@ -210,7 +210,8 @@ The view is on while one of its parts holds:
 - **Limit:** after a movement view ran into its 3 minutes, the PIR starts a view again only
   when it was inactive for 60 s before the activation.
 - **Home** ends the whole view and mutes the PIR; a ring right after it shows the camera again.
-  Home in a view on demand (🎥) only closes that view and mutes nothing.
+  Home in a view on demand (🎥) only closes that view and mutes nothing. The photos button
+  (📷) does the same as Home, only the tablet then shows the photo frame.
 - Accepted: somebody coming home is seen by the entrance PIR first, so the camera shows for
   the few seconds until a vestibule PIR mutes it.
 - The times are constants in `PiConfigurator.createDoorCameraController()`.
@@ -244,10 +245,11 @@ The view is on while one of its parts holds:
   once the new one has a picture; the camera sees a second client for a moment. A stopped
   stream gives the message after at most 9 s. Each connection adds `?connection=N` to the
   address, which `ustreamer` ignores.
-- Buttons over the video: Home (⌂, bottom left) goes to the console; the door opener (🚪,
-  bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no confirmation, and stays
-  green for those 5 s. Both ignore taps for the first second after the view appears and are
-  dimmed meanwhile, so a tap aimed at the console or the frame below opens no door.
+- Buttons over the video: Home (⌂, bottom left) goes to the console; photos (📷, beside
+  Home) goes to the photo frame, to the same photo when the frame was under the camera; the
+  door opener (🚪, bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no
+  confirmation, and stays green for those 5 s. All three ignore taps for the first second
+  after the view appears and are dimmed meanwhile, so a tap aimed at the console or the frame below opens no door.
 - 🎥 among the photo frame buttons, or below the widgets of the console, opens the view on
   demand. It is local to the page: closed after 60 s without a touch (`cameraSeconds` in
   `getPhotoFrameConfig()`), back to the frame or the console it covered. A view of
