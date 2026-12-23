@@ -85,7 +85,7 @@ class BoilerItem extends AdditionalSvgToolItem {
 
     drawImpl() {
         this.textCurrentTemp.text(this.t5U + '/' + this.t5L + ' °C');
-        this.textTargetTemp.text('▶\uFE0E' + this.targetTemp);
+        this.textTargetTemp.text('►' + this.targetTemp);
         this.setVisibility(this.onOffIcon.hideBox, !this.on);
         this.setVisibility(this.pumpIcon.hideBox, !this.pump);
         this.setVisibility(this.eHeatIcon.hideBox, !this.eHeat);

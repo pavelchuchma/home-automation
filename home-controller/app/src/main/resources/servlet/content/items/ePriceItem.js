@@ -154,7 +154,7 @@ class EPriceItem extends AdditionalSvgToolItem {
         });
 
         this.textMinPrice.text('▼' + this.getPrintablePrice(minPrice));
-        this.textCurrentPrice.text('▶\uFE0E' + this.getPrintablePrice(this.data.values[currentEntryIndex].price));
+        this.textCurrentPrice.text('►' + this.getPrintablePrice(this.data.values[currentEntryIndex].price));
         this.textMaxPrice.text('▲' + this.getPrintablePrice(maxPrice));
 
         // horizontal lines
