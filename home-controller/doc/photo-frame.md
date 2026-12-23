@@ -92,6 +92,8 @@ by a button closes without a touch).
 - Day key: `2026-03-24` for a photo with a date in the file name (a photo taken before
   04:00 belongs to the day before), `f-<12 hex>` for a folder of photos without a date.
   Photo id: 12 hex of the hash of the source path. No source path reaches the page.
+- The caption names the folder of a photo with its parent, e.g. `Rodinka/2005Q4`; a folder
+  right below `/` shows alone.
 - A folder name goes to the page as it is, in any script. Bytes of a name that are not UTF-8
   (e.g. Latin-2 from an old disk) show as `�` in the caption and as `\udc..` in the log.
 - A photo counts as ready when its file and its `ready.jsonl` line both exist. A later line

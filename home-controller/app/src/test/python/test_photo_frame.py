@@ -137,6 +137,14 @@ class NameTest(unittest.TestCase):
         self.assertEqual(pf.photo_id('/p/trip/DSC1.JPG'), pf.photo_id('/p/trip/DSC1.JPG'))
 
 
+class FolderNameTest(unittest.TestCase):
+    def test_folder_with_its_parent(self):
+        self.assertEqual('Rodinka/2005Q4', pf.folder_name('/mnt/photos/Rodinka/2005Q4/DSC1.JPG'))
+
+    def test_folder_right_below_the_root(self):
+        self.assertEqual('trip', pf.folder_name('/trip/DSC1.JPG'))
+
+
 class DisplayTextTest(unittest.TestCase):
     def test_unicode_stays(self):
         for name in ('Dovolená 2004', 'Huyện Bảo Lâm', '写真 📷'):
@@ -144,7 +152,7 @@ class DisplayTextTest(unittest.TestCase):
 
     def test_bytes_that_are_not_utf8_are_replaced(self):
         self.assertEqual(SHOWN_NAME, pf.display_text(RAW_NAME))
-        self.assertEqual(SHOWN_NAME, pf.folder_name(f'/photos/{RAW_NAME}/DSC1.JPG'))
+        self.assertEqual(f'photos/{SHOWN_NAME}', pf.folder_name(f'/photos/{RAW_NAME}/DSC1.JPG'))
 
     def test_day_list_of_such_a_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -152,7 +160,7 @@ class DisplayTextTest(unittest.TestCase):
             photo = pf.make_photo(f'/photos/{RAW_NAME}/2026-03-01 10.00.00.jpg', DAY_END)
             pf.write_day_list(path, photo.day_key, [photo])
             with open(path, encoding='utf-8') as f:
-                self.assertEqual([SHOWN_NAME], [p['folder'] for p in json.load(f)['photos']])
+                self.assertEqual([f'photos/{SHOWN_NAME}'], [p['folder'] for p in json.load(f)['photos']])
 
     def test_folder_config_with_such_a_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -490,7 +498,7 @@ class PrepareDaySetTest(unittest.TestCase):
         # 5 days of 5 and 4 photos at most 3 each, plus the readable undated photo.
         self.assertEqual(16, len(photos))
         undated = [p for p in photos if p['day'].startswith('f-')]
-        self.assertEqual([('2001-05-06T07:08:09', 'old')], [(p['time'], p['folder']) for p in undated])
+        self.assertEqual([('2001-05-06T07:08:09', 'photos/old')], [(p['time'], p['folder']) for p in undated])
         located = [p for p in photos if p['location']]
         for p in located:
             self.assertEqual(('2026-03-01T12:30:00', 'Prague, Czechia'), (p['time'], p['location']))
@@ -588,13 +596,13 @@ class PrepareDaySetTest(unittest.TestCase):
             manifest_path = os.path.join(self.frame, f.read().strip())
         with open(manifest_path, encoding='utf-8') as f:
             entry = next(p for p in json.load(f)['photos'] if p['day'] == '2026-03-09')
-        self.assertEqual(SHOWN_NAME, entry['folder'])
+        self.assertEqual(f'photos/{SHOWN_NAME}', entry['folder'])
 
         code = pf.main(['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0',
                         'prepare-day', '--day-key', '2026-03-09', '--from', entry['id']], messages.append)
         self.assertEqual(0, code, messages)
         with open(os.path.join(self.frame, 'cache', '2026-03-09', 'day.json'), encoding='utf-8') as f:
-            self.assertEqual([SHOWN_NAME] * 2, [p['folder'] for p in json.load(f)['photos']])
+            self.assertEqual([f'photos/{SHOWN_NAME}'] * 2, [p['folder'] for p in json.load(f)['photos']])
 
     def test_command_line(self):
         messages = []
@@ -668,7 +676,7 @@ class PrepareDayTest(unittest.TestCase):
             day = json.load(f)
         self.assertEqual(self.KEY, day['key'])
         self.assertEqual([pf.photo_id(p) for p in self.paths], [p['id'] for p in day['photos']])
-        self.assertEqual({'id': pf.photo_id(self.paths[0]), 'time': '2026-03-01T10:00:00', 'folder': 'trip'},
+        self.assertEqual({'id': pf.photo_id(self.paths[0]), 'time': '2026-03-01T10:00:00', 'folder': 'photos/trip'},
                          day['photos'][0])
         self.assertNotIn(self.tmp.name, json.dumps(day))
 

@@ -85,8 +85,10 @@ def display_text(text: str) -> str:
 
 
 def folder_name(path: str) -> str:
-    """Name of the folder of a photo, for the caption."""
-    return display_text(os.path.basename(os.path.dirname(path)))
+    """Folder of a photo with its parent, e.g. 'Rodinka/2005Q4', for the caption."""
+    folder = os.path.dirname(path)
+    names = [os.path.basename(os.path.dirname(folder)), os.path.basename(folder)]
+    return display_text('/'.join(name for name in names if name))
 
 
 class PhotoFrameError(Exception):
