@@ -91,10 +91,11 @@ Other notable directories:
   control: the nightly `photoFrame.py` run that resizes the daily set onto the
   USB flash drive (the photo disks stay spun down by day), the shell page
   `/tablet` (console in an iframe, photo frame, day view, door camera layer),
+  the QR code with a download link of the original of a photo for a phone,
   the `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
   PIRs over FreeKiosk, quiet hours, the parked mode, the wake for a door
   view), the options and the log lines. Design in
-  `doc/todo/008-photo-frame.md`.
+  `doc/todo/008-photo-frame.md` and `doc/todo/019-photo-frame-qr-download.md`.
 - `doc/door-camera.md` — the door cameras: a separate Raspberry Pi Zero 2 W
   with two HP Webcam HD 3300, each streaming MJPEG with its own `ustreamer`
   (ports 8080 and 8081) over a USB hub with built-in Ethernet, Wi-Fi as

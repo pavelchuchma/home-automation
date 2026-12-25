@@ -137,6 +137,14 @@ class NameTest(unittest.TestCase):
         self.assertEqual(pf.photo_id('/p/trip/DSC1.JPG'), pf.photo_id('/p/trip/DSC1.JPG'))
 
 
+class PhotoIdTest(unittest.TestCase):
+    def test_ids_as_in_home_controller(self):
+        """The same paths and ids as PhotoIndexTest.java: both sides must hash alike."""
+        self.assertEqual('7963f4955fd1', pf.photo_id('/mnt/photos/Rodinka/2026Q1/2026-03-24 10.15.00.jpg'))
+        self.assertEqual('07c9b83a8906', pf.photo_id('/mnt/photos/Rodinka/2026Q1/2026-03-24 18.40.12.jpg'))
+        self.assertEqual('379a11ba194e', pf.photo_id(os.fsdecode(b'/mnt/photos/Dovolen\xe1 2004/DSC08571.JPG')))
+
+
 class FolderNameTest(unittest.TestCase):
     def test_folder_with_its_parent(self):
         self.assertEqual('Rodinka/2005Q4', pf.folder_name('/mnt/photos/Rodinka/2005Q4/DSC1.JPG'))

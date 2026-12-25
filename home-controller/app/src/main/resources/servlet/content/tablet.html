@@ -10,6 +10,7 @@
     <script src="getBackendUrl.js"></script>
     <script src="configuration.js"></script>
     <script src="websocket.js"></script>
+    <script src="lib/qrcode.js"></script>
     <script src="photoFrame.js"></script>
     <script src="doorCamera.js"></script>
     <script src="tablet.js"></script>
@@ -27,11 +28,17 @@
         <button type="button" data-action="confirm-block">Nezobrazovat</button>
         <button type="button" data-action="cancel-block">Zrušit</button>
     </div>
+    <div class="share" hidden>
+        <div class="code"></div>
+        <p>Naskenujte telefonem na domácí Wi-Fi</p>
+        <button type="button" data-action="close-share">Zavřít</button>
+    </div>
     <div class="caption"></div>
     <div class="buttons">
         <button type="button" data-action="previous" title="Předchozí">&#x2039;</button>
         <button type="button" data-action="day" title="Tento den">&#x1F4C5;</button>
         <button type="button" data-action="random" title="Zpět na náhodné fotky">&#x1F500;</button>
+        <button type="button" data-action="share" title="Stáhnout do telefonu">&#x1F4F2;</button>
         <button type="button" data-action="block" title="Už nezobrazovat">&#x1F6AB;</button>
         <button type="button" data-action="camera" title="Kamera u dveří">&#x1F3A5;</button>
         <button type="button" data-action="home" title="Domů">&#x1F3E0;</button>

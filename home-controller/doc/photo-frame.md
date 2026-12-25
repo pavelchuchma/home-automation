@@ -4,7 +4,8 @@ How the wall tablet turns into a photo frame, how the photos are prepared at nig
 how home-controller turns the tablet screen off and on by presence, and how to read
 the log. The door camera view of the same page is in [door-camera.md](door-camera.md).
 Design, decisions and the history of the implementation in
-`doc/todo/008-photo-frame.md`. The tablet itself (FreeKiosk, its REST API, the device)
+`doc/todo/008-photo-frame.md`; the download of a photo to a phone in
+`doc/todo/019-photo-frame-qr-download.md`. The tablet itself (FreeKiosk, its REST API, the device)
 is described in `../tablet/README.md` at the repo root; installation on the Pi in
 `../RaspberryPI/Install.md` §16.
 
@@ -18,7 +19,10 @@ tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo 
                    <--------- /rest/photoframe/set, /photo/...  the daily set, from the flash drive only
                    ---------> /rest/photoframe/day/prepare      "this day": a batch of photoFrame.py prepare-day
                    ---------> /rest/photoframe/block            a photo never to be shown again: photoFrame.py block-photo
+                   ---------> /rest/photoframe/share            the download link of a photo, shown as a QR code
                    ---------> /rest/photoframe/touch            presence and sign of life
+
+phone --scans the QR code--> /rest/photoframe/original/...      the original of the photo, from the photo disk
 
 PIRs pirJid, pirObyv, pirSch --> TabletScreenController --FreeKiosk REST--> screen off / on
 door bell, pirVchH --> DoorCameraController --web socket--> door camera layer (door-camera.md)
@@ -33,8 +37,10 @@ create none of it.
 | --- | --- | --- |
 | `photoFrame.py` | `app/src/main/dist/script/`, in the distribution as `home-controller-0.1.0/script/` | the only writer on the flash drive: index, resize (Pillow), locations (GeoNames), manifest, cache limit; blocks a photo (the only writer of the folder config besides the owner) |
 | `PhotoFrameConfig`, `PhotoFrameManager` | `extensions/.../external/photoframe/` | the nightly run at 04:00, the day batches, the blocks of a photo, one script process at a time |
-| `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the block of a photo, the touch |
-| `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, sign of life; `tablet.js` also switches to the door camera layer (`doorCamera.js`) |
+| `PhotoIndex` | `extensions/.../external/photoframe/` | finds the original of a photo in the `index` of the script |
+| `PhotoFrameHandler` | `app/.../servlet/rest/`, at `/rest/photoframe` | the set, the photos, the day batches, the block of a photo, the download link and the original, the touch |
+| `tablet.html`, `tablet.js`, `photoFrame.js`, `photoFrame.css` | `app/src/main/resources/servlet/content/` | the shell page `/tablet`: idle timer, photo frame, day view, QR code, sign of life; `tablet.js` also switches to the door camera layer (`doorCamera.js`) |
+| `lib/qrcode.js` | `app/src/main/resources/servlet/content/` | draws the QR code: `qrcode-generator` 1.4.4 by Kazuhiko Arase (MIT), as published on npm |
 | `getPhotoFrameConfig()` | `configuration-pi.js` | page timings |
 | `TabletApi`, `FreeKioskClient`, `TabletScreenController` | `extensions/.../external/tablet/` | screen control over the FreeKiosk REST API |
 
@@ -73,8 +79,8 @@ photos of that name in every folder; these lines are added by 🚫 on the tablet
 
 Page timings in `getPhotoFrameConfig()`: `idleSeconds` (60, without a touch before the
 console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
-`dayRefillDistance` (5), `dayReturnSeconds` (60), `cameraSeconds` (60, a door camera opened
-by a button closes without a touch).
+`dayRefillDistance` (5), `dayReturnSeconds` (60), `shareSeconds` (60, the QR code closes),
+`cameraSeconds` (60, a door camera opened by a button closes without a touch).
 
 ## Files on the flash drive
 
@@ -151,10 +157,11 @@ Phones and computers open `/` and never see the frame.
 - The slideshow runs only while the page is visible; a screen off hides it.
 - Gestures: swipe left / right = next / previous; swipe down = console; swipe up = buttons;
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
-  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`, Enter / Esc in
-  the question of 🚫; `/tablet#frame` starts in the frame.
-- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 🚫 never show
-  this photo again, 🎥 door camera (only when home-controller has one), home, next.
+  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`, `q`, Enter / Esc
+  in the question of 🚫 and at the QR code; `/tablet#frame` starts in the frame.
+- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 📲 the photo
+  into a phone, 🚫 never show this photo again, 🎥 door camera (only when home-controller
+  has one), home, next.
 - Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
   (only when home-controller has one). The console shows them only inside `/tablet`: the
   shell sets the body classes `in-tablet` and `has-camera` of the console document at every
@@ -212,6 +219,40 @@ blocked on the page.
 
 The folder config file is written by the script and by hand. The script only appends, but
 an editor that had the file open before a block overwrites the new line when it saves.
+
+### Download to a phone
+
+📲 shows a QR code with a link to the original of the photo on the screen, in the random
+slideshow and in the day view. A phone on the home network scans it and gets the file.
+
+- The page sends `POST /rest/photoframe/share` with the day key and the id. The server
+  finds the path of the original in the `index` (`PhotoIndex`: the lines of the day, the id
+  is the start of the SHA-1 of the path bytes, as in the script) and answers with the link
+  `http://<pi-ip>/rest/photoframe/original/<dayKey>/<id>.jpg`.
+- The address in the link is the one the request came to (`getLocalAddr()`), so it is
+  numeric whatever name the page was opened with; a phone resolves neither `pi` nor,
+  reliably, `pi.local`. Nothing is configured. A request that came over IPv6 (a desktop
+  browser at `pi.local` gets the link-local address of the Pi) is answered with the IPv4
+  address of the same network interface, as a phone cannot open a link-local IPv6 address.
+  A page opened on the server itself (`localhost`) gets a link no phone can use.
+- With the link the server starts reading the original through in the background. The photo
+  disk, spun down by day, spins up (20 to 30 s) while the phone is taken out, and the file
+  is in memory when the phone asks for it.
+- The page draws the code itself (`lib/qrcode.js`) in a panel in the middle. While it is
+  shown the photo stays: the photo timer stops, swipes and keys do nothing, the day view
+  does not return to the random slideshow. It closes by "Zavřít", by a touch beside it,
+  after `shareSeconds`, when the page is hidden, when the frame is left and when the camera
+  covers it.
+- A photo that is no longer in the index (blocked or moved since the night) gets no code,
+  only the notice "Fotku nelze stáhnout".
+- `GET /original/…` sends the file under its original name: as a download
+  (`Content-Disposition: attachment`), but shown in the browser (`inline`) for an iPhone or
+  iPad, where a shown photo can be saved to the gallery by a long press and a download
+  would end in Files. A file that is gone, or a name that is not UTF-8, answers 404.
+- The path of an original comes from the index only, never from the request: a photo
+  outside the included folders, or a blocked one, cannot be read. The link has no time
+  limit and needs no login, like the rest of the application: whoever is on the home
+  network and knows the day key and the id gets the original.
 
 ## Screen control
 
@@ -289,6 +330,8 @@ presses the power button or restarts FreeKiosk.
 | `POST /day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | queues a batch, 204 |
 | `GET /day?key=<dayKey>` | `{key, running, day: <day.json or null>, ready: [<ready.jsonl lines>]}`, starts nothing |
 | `POST /block?key=<dayKey>&id=<id>` | queues the block of the photo, 204; the page never sends a path or a file name |
+| `POST /share?key=<dayKey>&id=<id>` | `{"url": "http://<pi-ip>/rest/photoframe/original/<dayKey>/<id>.jpg"}` and starts reading the original ahead; 404 when the photo is not in the index |
+| `GET /original/<dayKey>/<id>.jpg` | the original of the photo under its file name, `no-cache`; 404 when it is not in the index or the file is gone |
 | `POST /touch?reason=load\|visible\|touch` | presence and sign of life for the screen control, 204; no reason = `touch`, another one 400 |
 
 `dayKey` and `id` are checked against a fixed pattern before they reach a path or a process
@@ -308,7 +351,12 @@ Photo frame: prepare-day-set done in 157 s
 Photo frame: prepare-day 2026-03-24 stopped after 3 s
 Photo frame: photo 0123456789ab of day 2026-03-24 blocked from <tablet-ip>
 photoFrame.py: blocked 2026-03-24 10.15.00.jpg: added to …/cfg/photo-frame-folders.cfg, 1 taken out of the index, 1 out of the set
+Photo frame: download link of photo 0123456789ab of day 2026-03-24 made for <tablet-ip>
+Photo frame: original of photo 0123456789ab of day 2026-03-24 (6.2 MB) sent to <phone-ip> in 2 s
 ```
+
+`Photo frame: original of photo … not sent whole to …` is a WARN: the phone broke the
+download off, or the file could not be read to its end.
 
 `… failed with exit code N` is an ERROR (the previous set stays); `… gave up …, another
 photoFrame.py holds the lock` a WARN.
@@ -344,12 +392,15 @@ No test talks to the tablet or the photo disks:
 
 ```
 python3 -m unittest discover -s app/src/test/python
-./gradlew :extensions:test --tests "*PhotoFrameManagerTest*" --tests "*TabletScreenControllerTest*" --tests "*FreeKioskClientTest*"
-./gradlew :app:test --tests "*PhotoFrameHandlerTest*"
+./gradlew :extensions:test --tests "*PhotoFrameManagerTest*" --tests "*PhotoIndexTest*" --tests "*TabletScreenControllerTest*" --tests "*FreeKioskClientTest*"
+./gradlew :app:test --tests "*PhotoFrameHandlerTest*" --tests "*PhotoFrameDownloadTest*"
 ```
 
 `TabletScreenControllerTest` uses a fake `TabletApi` and a clock (the door view included);
-`FreeKioskClientTest` a local HTTP server; `PhotoFrameManagerTest` a fake process. The tests
+`FreeKioskClientTest` a local HTTP server; `PhotoFrameManagerTest` a fake process;
+`PhotoFrameDownloadTest` a local server and a temporary index. `PhotoIndexTest` and
+`PhotoIdTest` of the Python tests hold the same paths and ids, so the two hash functions
+cannot drift apart. The tests
 of the door camera view are listed in [door-camera.md](door-camera.md#tests). The tablet scripts in
 `../tablet/scripts/` (`screen_off.py`, `screen_on.py`, `show_page.py`) drive the real tablet
 by hand.

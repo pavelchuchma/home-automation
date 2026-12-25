@@ -21,6 +21,8 @@ class PhotoFrame {
     static NOTICE_MS = 3000;
     // the question of 🚫 closes without a block after this time
     static BLOCK_CONFIRM_MS = 15_000;
+    // a download link has about 75 characters: 37 modules, and 4 of quiet zone on each side
+    static QR_CELL_PX = 8;
 
     /**
      * @param root element of the view
@@ -41,6 +43,8 @@ class PhotoFrame {
         this.message = root.querySelector('.message');
         this.loading = root.querySelector('.loading');
         this.confirm = root.querySelector('.confirm');
+        this.sharePanel = root.querySelector('.share');
+        this.shareCode = this.sharePanel.querySelector('.code');
         this.set = null;
         this.step = 0;
         this.day = null;
@@ -49,6 +53,9 @@ class PhotoFrame {
         // id of the photo that 🚫 asks about while its question is open
         this.blockAsked = null;
         this.confirmTimer = null;
+        // id of the photo whose download link is asked for or shown as a QR code
+        this.shareAsked = null;
+        this.shareTimer = null;
         this.shown = false;
         this.paused = false;
         this.photoTimer = null;
@@ -62,6 +69,7 @@ class PhotoFrame {
         root.addEventListener('pointercancel', () => this.gesture = null);
         this.buttons.addEventListener('click', e => this._onButton(e));
         this.confirm.addEventListener('click', e => this._onConfirmButton(e));
+        this.sharePanel.addEventListener('click', e => this._onShareButton(e));
         document.addEventListener('keydown', e => this._onKey(e));
         document.addEventListener('visibilitychange', () => this._onVisibilityChange());
     }
@@ -79,6 +87,7 @@ class PhotoFrame {
         this.paused = false;
         this.root.hidden = true;
         this._closeConfirm();
+        this._closeShare();
         this._leaveDay(false);
         this._stopTimers();
     }
@@ -90,6 +99,7 @@ class PhotoFrame {
         }
         this.paused = true;
         this._closeConfirm();
+        this._closeShare();
         this._stopTimers();
         this._hideControls();
         if (this.day !== null) {
@@ -125,6 +135,7 @@ class PhotoFrame {
         }
         if (document.hidden) {
             this._closeConfirm();
+            this._closeShare();
             this._leaveDay(false);
             this._stopTimers();
         } else {
@@ -181,7 +192,7 @@ class PhotoFrame {
     _restartPhotoTimer() {
         clearTimeout(this.photoTimer);
         this.photoTimer = null;
-        if (this._isRunning() && this.set !== null && this.day === null && this.blockAsked === null) {
+        if (this._isRunning() && this.set !== null && this.day === null && !this._isHeld()) {
             this.photoTimer = setTimeout(() => this.move(1), this.config.photoSeconds * 1000);
         }
     }
@@ -439,6 +450,81 @@ class PhotoFrame {
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // Download: a QR code with the link to the original of the photo on the screen, for a phone
+
+    /** A panel holds the photo on the screen: the question of 🚫 or the QR code. */
+    _isHeld() {
+        return this.blockAsked !== null || this.shareAsked !== null;
+    }
+
+    /** 📲 asks the server for the link, which carries the numeric address of the server, and shows it as a QR code. */
+    async share() {
+        if (this.set === null || this._isHeld()) {
+            return;
+        }
+        const photo = this._currentPhoto();
+        this.shareAsked = photo.id;
+        clearTimeout(this.photoTimer);
+        this.photoTimer = null;
+        if (this.day !== null) {
+            clearTimeout(this.day.returnTimer);
+            // a move still waiting for its photo would change the photo under the code
+            this.day.pending = 0;
+        }
+        this._hideControls();
+        clearTimeout(this.shareTimer);
+        this.shareTimer = setTimeout(() => this._endShare(), this.config.shareSeconds * 1000);
+        let url = null;
+        try {
+            const query = `key=${encodeURIComponent(photo.day)}&id=${encodeURIComponent(photo.id)}`;
+            const response = await fetch(`${getBaseUrl()}/rest/photoframe/share?${query}`, {method: 'POST'});
+            if (response.ok) {
+                url = (await response.json()).url;
+            } else {
+                console.error(`Photo frame: share request failed with ${response.status}`);
+            }
+        } catch (e) {
+            console.error('Photo frame: share request failed', e);
+        }
+        // closed meanwhile, e.g. the page was hidden
+        if (this.shareAsked !== photo.id || !this.sharePanel.hidden) {
+            return;
+        }
+        if (!url) {
+            this._endShare();
+            this._showLoading('Fotku nelze stáhnout', true);
+            return;
+        }
+        const code = qrcode(0, 'M');
+        code.addData(url);
+        code.make();
+        this.shareCode.innerHTML = code.createSvgTag(
+            {cellSize: PhotoFrame.QR_CELL_PX, margin: 4 * PhotoFrame.QR_CELL_PX, scalable: true});
+        this.sharePanel.hidden = false;
+    }
+
+    _closeShare() {
+        clearTimeout(this.shareTimer);
+        this.shareTimer = null;
+        this.shareAsked = null;
+        this.sharePanel.hidden = true;
+        this.shareCode.textContent = '';
+    }
+
+    /** Closes the QR code and lets the photos go on. */
+    _endShare() {
+        this._closeShare();
+        this._restartPhotoTimer();
+        this._restartDayReturnTimer();
+    }
+
+    _onShareButton(e) {
+        if (e.target.closest('button')) {
+            this._endShare();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // Day view: photoFrame.py resizes batches around the viewer; the page shows what is ready
 
     /** Opens the day of the current photo of the set; that photo is already resized, so it stays on the screen. */
@@ -479,6 +565,7 @@ class PhotoFrame {
         }
         clearTimeout(this.day.pollTimer);
         clearTimeout(this.day.returnTimer);
+        this._closeShare();
         this.day = null;
         this.root.classList.remove('in-day');
         this._showLoading(null);
@@ -491,7 +578,10 @@ class PhotoFrame {
     _restartDayReturnTimer() {
         if (this.day !== null) {
             clearTimeout(this.day.returnTimer);
-            this.day.returnTimer = setTimeout(() => this._leaveDay(), this.config.dayReturnSeconds * 1000);
+            // the QR code keeps the photo of the day on the screen
+            if (this.shareAsked === null) {
+                this.day.returnTimer = setTimeout(() => this._leaveDay(), this.config.dayReturnSeconds * 1000);
+            }
         }
     }
 
@@ -730,8 +820,14 @@ class PhotoFrame {
 
     _onPointerDown(e) {
         this._restartDayReturnTimer();
-        // no gesture while the question of 🚫 is open: the photo it asks about stays on the screen
-        if (e.target.closest('button') || e.clientY < PhotoFrame.TOP_EDGE_PX || this.blockAsked !== null) {
+        // a touch beside the QR code closes it
+        if (this.shareAsked !== null && !e.target.closest('.share')) {
+            this._endShare();
+            this.gesture = null;
+            return;
+        }
+        // no gesture while a panel is open: its photo stays on the screen
+        if (e.target.closest('button') || e.clientY < PhotoFrame.TOP_EDGE_PX || this._isHeld()) {
             this.gesture = null;
             return;
         }
@@ -779,6 +875,9 @@ class PhotoFrame {
             case 'block':
                 this.askBlock();
                 return;
+            case 'share':
+                this.share();
+                return;
             case 'home':
                 this.onExit();
                 return;
@@ -801,6 +900,12 @@ class PhotoFrame {
             }
             return;
         }
+        if (this.shareAsked !== null) {
+            if (e.key === 'Enter' || e.key === 'Escape') {
+                this._endShare();
+            }
+            return;
+        }
         if (e.key === 'ArrowLeft') {
             this.move(-1);
         } else if (e.key === 'ArrowRight') {
@@ -809,6 +914,8 @@ class PhotoFrame {
             this.onExit();
         } else if (e.key === ' ') {
             this._toggleControls();
+        } else if (e.key === 'q') {
+            this.share();
         } else if (e.key === 'd') {
             if (this.day === null) {
                 this.enterDay();

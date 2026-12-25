@@ -217,6 +217,7 @@ function getPhotoFrameConfig() {
         controlsSeconds: 5,     // how long the caption and the buttons stay after a tap
         dayRefillDistance: 5,   // day view: next batch when this close to an end of the ready photos
         dayReturnSeconds: 60,   // day view: back to the random slideshow without a touch
+        shareSeconds: 60,       // how long the QR code with the download link of a photo stays
         cameraSeconds: 60,      // door camera opened by a button: back to the view under it without a touch
     };
 }

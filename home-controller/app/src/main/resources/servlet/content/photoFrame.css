@@ -22,6 +22,7 @@ html, body {
 #photoFrame .message[hidden],
 #photoFrame .loading[hidden],
 #photoFrame .confirm[hidden],
+#photoFrame .share[hidden],
 #photoFrame.in-day button[data-action="day"],
 #photoFrame:not(.in-day) button[data-action="random"],
 #photoFrame:not(.has-camera) button[data-action="camera"] {
@@ -134,11 +135,42 @@ html, body {
     font-size: 30px;
 }
 
+/* the QR code with the download link of the photo */
+#photoFrame .share {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 32px 40px;
+    border-radius: 24px;
+    background: rgba(0, 0, 0, 0.8);
+    text-align: center;
+    font-size: 26px;
+}
+
+#photoFrame .share .code {
+    width: 400px;
+    height: 400px;
+    margin: 0 auto;
+}
+
+#photoFrame .share .code svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    shape-rendering: crispEdges;
+}
+
+#photoFrame .share p {
+    margin: 24px 0;
+}
+
 #photoFrame .confirm p {
     margin: 0 0 32px;
 }
 
-#photoFrame .confirm button {
+#photoFrame .confirm button,
+#photoFrame .share button {
     min-width: 220px;
     height: 80px;
     margin: 0 16px;

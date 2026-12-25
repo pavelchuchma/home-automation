@@ -4,11 +4,17 @@ import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,13 +24,15 @@ import org.slf4j.LoggerFactory;
 
 import org.chuma.homecontroller.app.servlet.Handler;
 import org.chuma.homecontroller.extensions.external.photoframe.PhotoFrameManager;
+import org.chuma.homecontroller.extensions.external.photoframe.PhotoIndex;
 import org.chuma.homecontroller.extensions.external.tablet.TabletScreenController;
 
 /**
  * Serves the photo frame files written by photoFrame.py: the manifest of the current daily set, the resized photos
  * and the state of a day; passes the batch requests of the day view and the blocks of a photo to
  * {@link PhotoFrameManager} and the signs of life of the tablet page to {@link TabletScreenController}. The JSON is
- * sent as the script wrote it.
+ * sent as the script wrote it. For a phone it makes the download link of a photo and serves the original, which
+ * it finds in the index of the script.
  */
 public class PhotoFrameHandler implements Handler {
     static Logger log = LoggerFactory.getLogger(PhotoFrameHandler.class.getName());
@@ -33,9 +41,12 @@ public class PhotoFrameHandler implements Handler {
     private static final Pattern SET_FILE = Pattern.compile("sets/\\d{4}-\\d{2}-\\d{2}\\.json");
     private static final Pattern PHOTO = Pattern.compile(
             "/photo/(\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12})/([0-9a-f]{12})\\.jpg");
+    private static final Pattern ORIGINAL = Pattern.compile(
+            "/original/(\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12})/([0-9a-f]{12})\\.jpg");
     static final String DAY = "/day";
     static final String PREPARE_DAY = "/day/prepare";
     static final String BLOCK = "/block";
+    static final String SHARE = "/share";
     static final String TOUCH = "/touch";
     static final String JSON = "application/json;charset=utf-8";
     static final String NO_CACHE = "no-cache";
@@ -45,6 +56,11 @@ public class PhotoFrameHandler implements Handler {
     private final Path dir;
     private final PhotoFrameManager manager;
     private final TabletScreenController screenController;
+    private final ExecutorService readAhead = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "PhotoFrameReadAhead");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     /**
      * @param screenController null when the tablet screen is not controlled
@@ -71,6 +87,10 @@ public class PhotoFrameHandler implements Handler {
             handleBlock(request, response);
             return;
         }
+        if (SHARE.equals(subPath)) {
+            handleShare(request, response);
+            return;
+        }
         if (TOUCH.equals(subPath)) {
             handleTouch(request, response);
             return;
@@ -90,6 +110,11 @@ public class PhotoFrameHandler implements Handler {
             response.setHeader("Cache-Control", NO_CACHE);
             response.setContentLength(body.length);
             response.getOutputStream().write(body);
+            return;
+        }
+        Matcher original = ORIGINAL.matcher(subPath);
+        if (original.matches()) {
+            handleOriginal(request, response, original.group(1), original.group(2));
             return;
         }
         Reply reply = route(dir, subPath);
@@ -139,6 +164,135 @@ public class PhotoFrameHandler implements Handler {
         }
         log.info("Photo frame: photo {} of day {} blocked from {}", photoId, dayKey, request.getRemoteAddr());
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
+    }
+
+    /** The page asks for the download link of the original of a photo, which it shows as a QR code. */
+    private void handleShare(Request request, HttpServletResponse response) throws IOException {
+        if (!"POST".equals(request.getMethod())) {
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        String dayKey = request.getParameter("key");
+        String photoId = request.getParameter("id");
+        if (dayKey == null || !PhotoFrameManager.DAY_KEY.matcher(dayKey).matches()
+                || photoId == null || !PhotoFrameManager.PHOTO_ID.matcher(photoId).matches()) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid day key or photo id");
+            return;
+        }
+        Path file = PhotoIndex.find(dir.resolve(PhotoIndex.FILE), dayKey, photoId);
+        if (file == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        readAhead(file);
+        log.info("Photo frame: download link of photo {} of day {} made for {}", photoId, dayKey,
+                request.getRemoteAddr());
+        String url = downloadUrl(linkHost(request.getLocalAddr()), request.getLocalPort(), dayKey, photoId);
+        byte[] body = ("{\"url\":\"" + url + "\"}").getBytes(StandardCharsets.UTF_8);
+        response.setContentType(JSON);
+        response.setHeader("Cache-Control", NO_CACHE);
+        response.setContentLength(body.length);
+        response.getOutputStream().write(body);
+    }
+
+    /** Reads the original through: its disk spins up and the file is in memory before the phone asks for it. */
+    private void readAhead(Path file) {
+        readAhead.execute(() -> {
+            try (InputStream in = Files.newInputStream(file)) {
+                in.transferTo(OutputStream.nullOutputStream());
+            } catch (IOException e) {
+                log.debug("Photo frame: reading {} ahead failed: {}", file, e.toString());
+            }
+        });
+    }
+
+    /**
+     * The host of the download link: the address the request came to, which is numeric and on the network of the
+     * page. For a request over IPv6 it is the IPv4 address of the same network interface, as a phone cannot open
+     * a link-local IPv6 address.
+     *
+     * @param localAddress as the server gives it, IPv6 in brackets and with its scope
+     */
+    static String linkHost(String localAddress) {
+        if (!localAddress.contains(":")) {
+            return localAddress;
+        }
+        String address = localAddress.replaceAll("^\\[|]$", "");
+        try {
+            NetworkInterface networkInterface = NetworkInterface.getByInetAddress(InetAddress.getByName(address));
+            if (networkInterface != null) {
+                for (InetAddress candidate : Collections.list(networkInterface.getInetAddresses())) {
+                    if (candidate instanceof Inet4Address) {
+                        return candidate.getHostAddress();
+                    }
+                }
+            }
+        } catch (IOException e) {
+            log.debug("Photo frame: no network interface found for {}: {}", localAddress, e.toString());
+        }
+        return '[' + address.replaceAll("%.*", "") + ']';
+    }
+
+    static String downloadUrl(String host, int localPort, String dayKey, String photoId) {
+        return "http://" + host + (localPort == 80 ? "" : ":" + localPort) + PATH + "/original/" + dayKey + '/'
+                + photoId + ".jpg";
+    }
+
+    /** The original of a photo, for a phone that scanned the QR code. */
+    private void handleOriginal(Request request, HttpServletResponse response, String dayKey, String photoId)
+            throws IOException {
+        Path file = PhotoIndex.find(dir.resolve(PhotoIndex.FILE), dayKey, photoId);
+        if (file == null || !Files.isRegularFile(file)) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        long start = System.nanoTime();
+        long size;
+        try (InputStream in = Files.newInputStream(file)) {
+            size = Files.size(file);
+            response.setContentType("image/jpeg");
+            response.setHeader("Cache-Control", NO_CACHE);
+            response.setHeader("Content-Disposition",
+                    contentDisposition(file.getFileName().toString(), showsInline(request.getHeader("User-Agent"))));
+            response.setContentLengthLong(size);
+            try {
+                in.transferTo(response.getOutputStream());
+            } catch (IOException e) {
+                log.warn("Photo frame: original of photo {} of day {} not sent whole to {}: {}", photoId, dayKey,
+                        request.getRemoteAddr(), e.toString());
+                return;
+            }
+        } catch (NoSuchFileException e) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        log.info("Photo frame: original of photo {} of day {} ({} MB) sent to {} in {} s", photoId, dayKey,
+                String.format(Locale.ROOT, "%.1f", size / 1e6), request.getRemoteAddr(),
+                (System.nanoTime() - start) / 1_000_000_000);
+    }
+
+    /** An iPhone saves a photo it shows to its gallery, but a download goes to its files. */
+    static boolean showsInline(String userAgent) {
+        return userAgent != null
+                && (userAgent.contains("iPhone") || userAgent.contains("iPad") || userAgent.contains("iPod"));
+    }
+
+    /** The header that names the file: as it is where it is ASCII, and in the UTF-8 form of RFC 5987. */
+    static String contentDisposition(String fileName, boolean inline) {
+        StringBuilder ascii = new StringBuilder();
+        for (char c : fileName.toCharArray()) {
+            ascii.append(c >= 0x20 && c < 0x7f && c != '"' && c != '\\' ? c : '_');
+        }
+        StringBuilder encoded = new StringBuilder();
+        for (byte b : fileName.getBytes(StandardCharsets.UTF_8)) {
+            int c = b & 0xff;
+            if (c < 0x80 && (Character.isLetterOrDigit(c) || "-._~".indexOf(c) >= 0)) {
+                encoded.append((char) c);
+            } else {
+                encoded.append(String.format(Locale.ROOT, "%%%02X", c));
+            }
+        }
+        return (inline ? "inline" : "attachment") + "; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
     }
 
     /** The tablet page loaded, became visible or was touched. */
