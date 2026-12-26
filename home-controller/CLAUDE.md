@@ -10,6 +10,9 @@ in the code (Gradle files) and CI over this document.
 **All code, identifiers, comments, commit messages, PR/MR titles and
 descriptions, and AI guidance documents are written in English.** No Czech (or
 any other language) in source files, JavaDoc, log strings, or this document.
+The one exception is the text the UI shows to the people in the house (labels,
+button titles, messages of a page): it is Czech. A comment that speaks about
+such a text is still English.
 Interactive chat with the project owner may be in Czech if the owner prefers,
 but anything written to disk or git history must be English.
 
@@ -92,10 +95,12 @@ Other notable directories:
   USB flash drive (the photo disks stay spun down by day), the shell page
   `/tablet` (console in an iframe, photo frame, day view, door camera layer),
   the QR code with a download link of the original of a photo for a phone,
+  the rotation of the original (EXIF orientation only),
   the `/rest/photoframe` handler, `TabletScreenController` (screen off / on by
   PIRs over FreeKiosk, quiet hours, the parked mode, the wake for a door
   view), the options and the log lines. Design in
-  `doc/todo/008-photo-frame.md` and `doc/todo/019-photo-frame-qr-download.md`.
+  `doc/todo/008-photo-frame.md`, `doc/todo/019-photo-frame-qr-download.md` and
+  `doc/todo/020-photo-frame-rotate.md`.
 - `doc/door-camera.md` — the door cameras: a separate Raspberry Pi Zero 2 W
   with two HP Webcam HD 3300, each streaming MJPEG with its own `ustreamer`
   (ports 8080 and 8081) over a USB hub with built-in Ethernet, Wi-Fi as

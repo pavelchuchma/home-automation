@@ -638,6 +638,8 @@ Pillow for the script (Pillow 9.4.0 on Debian 12):
 sudo apt install python3-pil
 ```
 
+User `pi` must be able to write the photo folders: ↺ ↻ on the tablet rotate the original.
+
 The flash drive `/mnt/flash` must be mounted as in section 5. It is formatted
 as F2FS, not FAT: the drive is fast only where it appends, and a write into a
 place written earlier takes about a second. On vfat every photo added to an

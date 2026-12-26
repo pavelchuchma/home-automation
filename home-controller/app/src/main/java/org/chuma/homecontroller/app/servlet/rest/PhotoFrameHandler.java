@@ -29,7 +29,7 @@ import org.chuma.homecontroller.extensions.external.tablet.TabletScreenControlle
 
 /**
  * Serves the photo frame files written by photoFrame.py: the manifest of the current daily set, the resized photos
- * and the state of a day; passes the batch requests of the day view and the blocks of a photo to
+ * and the state of a day; passes the batch requests of the day view, the blocks and the rotations of a photo to
  * {@link PhotoFrameManager} and the signs of life of the tablet page to {@link TabletScreenController}. The JSON is
  * sent as the script wrote it. For a phone it makes the download link of a photo and serves the original, which
  * it finds in the index of the script.
@@ -46,11 +46,12 @@ public class PhotoFrameHandler implements Handler {
     static final String DAY = "/day";
     static final String PREPARE_DAY = "/day/prepare";
     static final String BLOCK = "/block";
+    static final String ROTATE = "/rotate";
     static final String SHARE = "/share";
     static final String TOUCH = "/touch";
     static final String JSON = "application/json;charset=utf-8";
     static final String NO_CACHE = "no-cache";
-    // a photo id never changes its content
+    // a photo changes only by a rotation, and the page then asks for it with another orientation in the query
     static final String CACHE_FOREVER = "public, max-age=31536000, immutable";
 
     private final Path dir;
@@ -87,6 +88,10 @@ public class PhotoFrameHandler implements Handler {
             handleBlock(request, response);
             return;
         }
+        if (ROTATE.equals(subPath)) {
+            handleRotate(request, response);
+            return;
+        }
         if (SHARE.equals(subPath)) {
             handleShare(request, response);
             return;
@@ -105,11 +110,7 @@ public class PhotoFrameHandler implements Handler {
                 response.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid day key");
                 return;
             }
-            byte[] body = dayStatus(dir, dayKey, manager.isDayBusy(dayKey)).getBytes(StandardCharsets.UTF_8);
-            response.setContentType(JSON);
-            response.setHeader("Cache-Control", NO_CACHE);
-            response.setContentLength(body.length);
-            response.getOutputStream().write(body);
+            sendJson(response, dayStatus(dir, dayKey, manager.isDayBusy(dayKey)));
             return;
         }
         Matcher original = ORIGINAL.matcher(subPath);
@@ -166,6 +167,50 @@ public class PhotoFrameHandler implements Handler {
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
     }
 
+    /** POST turns the original of a photo and answers with a ticket; GET tells the state of the ticket. */
+    private void handleRotate(Request request, HttpServletResponse response) throws IOException {
+        boolean post = "POST".equals(request.getMethod());
+        if (!post && !"GET".equals(request.getMethod())) {
+            response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+            return;
+        }
+        String json;
+        try {
+            json = post ? startRotation(request) : rotationState(request.getParameter("ticket"));
+        } catch (IllegalArgumentException e) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST, e.getMessage());
+            return;
+        }
+        if (json == null) {
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+        sendJson(response, json);
+    }
+
+    private String startRotation(Request request) {
+        String dayKey = request.getParameter("key");
+        String photoId = request.getParameter("id");
+        String degrees = request.getParameter("degrees");
+        long ticket = manager.rotatePhoto(dayKey, photoId, Integer.parseInt(degrees));
+        log.info("Photo frame: rotation of photo {} of day {} by {} degrees asked for from {}", photoId, dayKey,
+                degrees, request.getRemoteAddr());
+        return "{\"ticket\":" + ticket + "}";
+    }
+
+    private String rotationState(String ticket) {
+        PhotoFrameManager.RotationState state = manager.rotationState(Long.parseLong(ticket));
+        return (state == null) ? null : "{\"state\":\"" + state.name().toLowerCase(Locale.ROOT) + "\"}";
+    }
+
+    private static void sendJson(HttpServletResponse response, String json) throws IOException {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        response.setContentType(JSON);
+        response.setHeader("Cache-Control", NO_CACHE);
+        response.setContentLength(body.length);
+        response.getOutputStream().write(body);
+    }
+
     /** The page asks for the download link of the original of a photo, which it shows as a QR code. */
     private void handleShare(Request request, HttpServletResponse response) throws IOException {
         if (!"POST".equals(request.getMethod())) {
@@ -188,11 +233,7 @@ public class PhotoFrameHandler implements Handler {
         log.info("Photo frame: download link of photo {} of day {} made for {}", photoId, dayKey,
                 request.getRemoteAddr());
         String url = downloadUrl(linkHost(request.getLocalAddr()), request.getLocalPort(), dayKey, photoId);
-        byte[] body = ("{\"url\":\"" + url + "\"}").getBytes(StandardCharsets.UTF_8);
-        response.setContentType(JSON);
-        response.setHeader("Cache-Control", NO_CACHE);
-        response.setContentLength(body.length);
-        response.getOutputStream().write(body);
+        sendJson(response, "{\"url\":\"" + url + "\"}");
     }
 
     /** Reads the original through: its disk spins up and the file is in memory before the phone asks for it. */

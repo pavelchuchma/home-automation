@@ -21,6 +21,17 @@ class PhotoFrame {
     static NOTICE_MS = 3000;
     // the question of 🚫 closes without a block after this time
     static BLOCK_CONFIRM_MS = 15_000;
+    // an unsaved rotation is dropped after this time without a touch
+    static TURN_CONFIRM_MS = 15_000;
+    static TURN_POLL_MS = 1000;
+    // a rotation with a lost answer of the server counts as saved when the photo changes within this time
+    static TURN_UNKNOWN_MS = 60_000;
+    static TURN_FAILURES = {
+        failed: 'Otočení se neuložilo, fotka na disku je beze změny',
+        not_shown: 'Fotka na disku je otočená, rámeček ji tak ukáže až později',
+        unknown: 'Nepodařilo se zjistit, jestli se otočení uložilo',
+    };
+    static FAILURE_MS = 10_000;
     // a download link has about 75 characters: 37 modules, and 4 of quiet zone on each side
     static QR_CELL_PX = 8;
 
@@ -42,6 +53,8 @@ class PhotoFrame {
         this.buttons = root.querySelector('.buttons');
         this.message = root.querySelector('.message');
         this.loading = root.querySelector('.loading');
+        this.failure = root.querySelector('.failure');
+        this.failureTimer = null;
         this.confirm = root.querySelector('.confirm');
         this.sharePanel = root.querySelector('.share');
         this.shareCode = this.sharePanel.querySelector('.code');
@@ -56,6 +69,11 @@ class PhotoFrame {
         // id of the photo whose download link is asked for or shown as a QR code
         this.shareAsked = null;
         this.shareTimer = null;
+        // rotation on the screen that is not saved yet: id, day and degrees clockwise
+        this.turning = null;
+        this.turnTimer = null;
+        // saved rotations by photo id that the image on the screen does not have yet: degrees, inFlight
+        this.turned = new Map();
         this.shown = false;
         this.paused = false;
         this.photoTimer = null;
@@ -88,6 +106,7 @@ class PhotoFrame {
         this.root.hidden = true;
         this._closeConfirm();
         this._closeShare();
+        this._closeTurn();
         this._leaveDay(false);
         this._stopTimers();
     }
@@ -100,6 +119,7 @@ class PhotoFrame {
         this.paused = true;
         this._closeConfirm();
         this._closeShare();
+        this._closeTurn();
         this._stopTimers();
         this._hideControls();
         if (this.day !== null) {
@@ -136,6 +156,7 @@ class PhotoFrame {
         if (document.hidden) {
             this._closeConfirm();
             this._closeShare();
+            this._closeTurn();
             this._leaveDay(false);
             this._stopTimers();
         } else {
@@ -182,6 +203,8 @@ class PhotoFrame {
         } else if (set.id !== this.set.id) {
             this.onNewSet();
             return;
+        } else {
+            this._takeOverTurns(set);
         }
         this.manifestTimer = setTimeout(() => this._loadSet(), PhotoFrame.MANIFEST_CHECK_MS);
         if (this.photoTimer === null) {
@@ -243,13 +266,20 @@ class PhotoFrame {
         for (const [delta, photo] of [[-1, previous], [1, next], [0, current]]) {
             const image = this._image(slot + delta);
             if (photo) {
-                const src = `${getBaseUrl()}/rest/photoframe/photo/${photo.day}/${photo.id}.jpg`;
+                const src = PhotoFrame.photoUrl(photo);
                 if (image.getAttribute('src') !== src) {
                     image.src = src;
                 }
+                image.dataset.photo = photo.id;
             }
             image.classList.toggle('current', delta === 0);
         }
+        this._applyTurns();
+    }
+
+    /** The EXIF orientation is a part of the address: a rotated photo is another one for the browser cache. */
+    static photoUrl(photo) {
+        return `${getBaseUrl()}/rest/photoframe/photo/${photo.day}/${photo.id}.jpg${photo.o ? `?o=${photo.o}` : ''}`;
     }
 
     /** "24. 3. 2026 · Hanoi, Vietnam · 260300 Vietnam trip", without the parts the photo does not have. */
@@ -452,9 +482,9 @@ class PhotoFrame {
     // ---------------------------------------------------------------------------------------------------------
     // Download: a QR code with the link to the original of the photo on the screen, for a phone
 
-    /** A panel holds the photo on the screen: the question of 🚫 or the QR code. */
+    /** The photo is held on the screen: by the question of 🚫, the QR code or an unsaved rotation. */
     _isHeld() {
-        return this.blockAsked !== null || this.shareAsked !== null;
+        return this.blockAsked !== null || this.shareAsked !== null || this.turning !== null;
     }
 
     /** 📲 asks the server for the link, which carries the numeric address of the server, and shows it as a QR code. */
@@ -525,6 +555,233 @@ class PhotoFrame {
     }
 
     // ---------------------------------------------------------------------------------------------------------
+    // Rotation: on the screen at once, in the original on the disk after the save button
+
+    /** Turns the photo on the screen; the buttons change to save and cancel and stay. */
+    turn(degrees) {
+        if (this.set === null || this.blockAsked !== null || this.shareAsked !== null) {
+            return;
+        }
+        if (this.turning === null) {
+            const photo = this._currentPhoto();
+            this.turning = {id: photo.id, day: photo.day, degrees: 0};
+            clearTimeout(this.photoTimer);
+            this.photoTimer = null;
+            if (this.day !== null) {
+                clearTimeout(this.day.returnTimer);
+                // a move still waiting for its photo would change the photo
+                this.day.pending = 0;
+            }
+            this._hideControls();
+            this.root.classList.add('turning');
+            this.buttons.classList.add('visible');
+        }
+        this.turning.degrees = (this.turning.degrees + degrees + 360) % 360;
+        this._restartTurnTimer();
+        this._applyTurns();
+    }
+
+    _restartTurnTimer() {
+        clearTimeout(this.turnTimer);
+        this.turnTimer = setTimeout(() => this._endTurn(false), PhotoFrame.TURN_CONFIRM_MS);
+    }
+
+    /** Drops the unsaved rotation. */
+    _closeTurn() {
+        if (this.turning === null) {
+            return;
+        }
+        clearTimeout(this.turnTimer);
+        this.turnTimer = null;
+        this.turning = null;
+        this._hideControls();
+        this.root.classList.remove('turning');
+        this._applyTurns();
+    }
+
+    /** Saves the rotation only when its photo is still on the screen. */
+    _endTurn(save) {
+        const turning = this.turning;
+        if (save && turning.degrees !== 0) {
+            if (turning.id === this._currentPhoto().id) {
+                this._saveTurn(turning);
+            } else {
+                this._showLoading('Fotka se mezitím změnila, nic neotočeno', true);
+            }
+        }
+        this._closeTurn();
+        this._restartPhotoTimer();
+        this._restartDayReturnTimer();
+    }
+
+    /** Turns the image elements by the rotations their images do not have yet. */
+    _applyTurns() {
+        for (const image of this.images) {
+            const id = image.dataset.photo;
+            const saved = this.turned.has(id) ? this.turned.get(id).degrees : 0;
+            const unsaved = this.turning !== null && this.turning.id === id ? this.turning.degrees : 0;
+            const degrees = (saved + unsaved) % 360;
+            image.style.transform = degrees === 0 ? '' : `rotate(${degrees}deg)`;
+            image.classList.toggle('sideways', degrees % 180 !== 0);
+        }
+    }
+
+    /**
+     * Sends the rotation to the server. The image stays turned by the page until the server has the rotated one,
+     * which can take half a minute when the photo disk is spun down.
+     */
+    async _saveTurn({id, day, degrees}) {
+        const turned = this.turned.get(id) || {degrees: 0, inFlight: 0};
+        this.turned.set(id, turned);
+        turned.degrees = (turned.degrees + degrees) % 360;
+        turned.inFlight++;
+        const before = (this._shownRecord(id) || {}).o;
+        let outcome = await this._sendTurn(id, day, degrees);
+        if (outcome === 'unknown' && await this._awaitTurned(id, day, before)) {
+            outcome = 'done';
+        }
+        if (outcome !== 'done') {
+            turned.degrees = (turned.degrees - degrees + 360) % 360;
+            this._showFailure(PhotoFrame.TURN_FAILURES[outcome] || PhotoFrame.TURN_FAILURES.unknown);
+        }
+        turned.inFlight--;
+        // the last one of more rotations of the photo takes over what the server has, also after a failure
+        if (turned.inFlight === 0) {
+            const record = await this._loadTurned(id, day);
+            if (turned.inFlight > 0 || this.turned.get(id) !== turned) {
+                return;
+            }
+            if (record) {
+                const photos = this.set.photos.filter(photo => photo.id === id);
+                if (this.day !== null && this.day.ready.has(id)) {
+                    photos.push(this.day.ready.get(id));
+                }
+                photos.forEach(photo => PhotoFrame._copyTurn(record, photo));
+            }
+        }
+        if (turned.inFlight === 0) {
+            this.turned.delete(id);
+            this._render();
+        }
+        this._applyTurns();
+    }
+
+    _showFailure(text) {
+        clearTimeout(this.failureTimer);
+        this.failure.textContent = text;
+        this.failure.hidden = false;
+        this.failureTimer = setTimeout(() => this.failure.hidden = true, PhotoFrame.FAILURE_MS);
+    }
+
+    /** The record of the photo that the page shows: the one of the day view, or of the set. */
+    _shownRecord(id) {
+        if (this.day !== null && this.day.ready.has(id)) {
+            return this.day.ready.get(id);
+        }
+        return this.set.photos.find(photo => photo.id === id);
+    }
+
+    /**
+     * @return 'done'; 'failed' when the original is as it was; 'not_shown' when the original is rotated, but the
+     * photo of the frame is not; 'unknown' when the server may have rotated it, but its answer is lost
+     */
+    async _sendTurn(id, day, degrees) {
+        const url = `${getBaseUrl()}/rest/photoframe/rotate`;
+        let ticket;
+        try {
+            const query = `key=${encodeURIComponent(day)}&id=${encodeURIComponent(id)}&degrees=${degrees}`;
+            const response = await fetch(`${url}?${query}`, {method: 'POST'});
+            if (!response.ok) {
+                console.error(`Photo frame: rotate request failed with ${response.status}`);
+                return 'failed';
+            }
+            ticket = (await response.json()).ticket;
+        } catch (e) {
+            console.error('Photo frame: rotate request failed', e);
+            return 'unknown';
+        }
+        for (;;) {
+            await PhotoFrame._sleep(PhotoFrame.TURN_POLL_MS);
+            try {
+                const response = await fetch(`${url}?ticket=${ticket}`, {cache: 'no-cache'});
+                if (response.status === 404) {
+                    console.error('Photo frame: the server does not know the rotation any more');
+                    return 'unknown';
+                }
+                const state = response.ok ? (await response.json()).state : 'running';
+                if (state !== 'running') {
+                    return state;
+                }
+            } catch (e) {
+                console.error('Photo frame: rotation state request failed', e);
+            }
+        }
+    }
+
+    /** Waits for the photo of the server to get another orientation. @return false when it did not in time */
+    async _awaitTurned(id, day, before) {
+        const deadline = Date.now() + PhotoFrame.TURN_UNKNOWN_MS;
+        while (Date.now() < deadline) {
+            await PhotoFrame._sleep(PhotoFrame.TURN_POLL_MS);
+            const record = await this._fetchRecord(id, day);
+            if (record && record.o !== before) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The ready record of the photo on the server; null when it has none, undefined when the request failed. */
+    async _fetchRecord(id, day) {
+        try {
+            const response = await fetch(`${getBaseUrl()}/rest/photoframe/day?key=${encodeURIComponent(day)}`,
+                {cache: 'no-cache'});
+            if (response.ok) {
+                return (await response.json()).ready.filter(r => r.id === id && !r.failed).pop() || null;
+            }
+        } catch (e) {
+            console.error('Photo frame: request of the rotated photo failed', e);
+        }
+        return undefined;
+    }
+
+    /** The record of the photo after its rotation, with its image in the browser cache; null when there is none. */
+    async _loadTurned(id, day) {
+        for (;;) {
+            const record = await this._fetchRecord(id, day);
+            if (record) {
+                const image = new Image();
+                image.src = PhotoFrame.photoUrl({...record, day});
+                await image.decode().catch(e => console.error('Photo frame: rotated photo not loaded', e));
+            }
+            if (record !== undefined) {
+                return record;
+            }
+            await PhotoFrame._sleep(PhotoFrame.TURN_POLL_MS);
+        }
+    }
+
+    /** Rotations that this page does not know, e.g. it was loaded again before one was written. */
+    _takeOverTurns(set) {
+        const loaded = new Map(set.photos.map(photo => [photo.id, photo]));
+        for (const photo of this.set.photos) {
+            if (loaded.has(photo.id) && !this.turned.has(photo.id)) {
+                PhotoFrame._copyTurn(loaded.get(photo.id), photo);
+            }
+        }
+    }
+
+    static _copyTurn(from, to) {
+        to.w = from.w;
+        to.h = from.h;
+        to.o = from.o;
+    }
+
+    static _sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
     // Day view: photoFrame.py resizes batches around the viewer; the page shows what is ready
 
     /** Opens the day of the current photo of the set; that photo is already resized, so it stays on the screen. */
@@ -566,6 +823,7 @@ class PhotoFrame {
         clearTimeout(this.day.pollTimer);
         clearTimeout(this.day.returnTimer);
         this._closeShare();
+        this._closeTurn();
         this.day = null;
         this.root.classList.remove('in-day');
         this._showLoading(null);
@@ -578,8 +836,8 @@ class PhotoFrame {
     _restartDayReturnTimer() {
         if (this.day !== null) {
             clearTimeout(this.day.returnTimer);
-            // the QR code keeps the photo of the day on the screen
-            if (this.shareAsked === null) {
+            // the QR code and an unsaved rotation keep the photo of the day on the screen
+            if (this.shareAsked === null && this.turning === null) {
                 this.day.returnTimer = setTimeout(() => this._leaveDay(), this.config.dayReturnSeconds * 1000);
             }
         }
@@ -639,7 +897,8 @@ class PhotoFrame {
             for (const record of status.ready) {
                 if (record.failed) {
                     day.failed.add(record.id);
-                } else {
+                } else if (!(this.turned.has(record.id) && day.ready.has(record.id))) {
+                    // the record of a photo being rotated changes together with its image, see _saveTurn()
                     // a later line wins: a photo that failed earlier was resized by a new try
                     day.ready.set(record.id, record);
                     day.failed.delete(record.id);
@@ -680,6 +939,9 @@ class PhotoFrame {
                 // the photo is not in the day any more, e.g. moved since the night
                 day.index = 0;
                 day.currentId = day.photos[0].id;
+                if (this.turning !== null) {
+                    this._endTurn(false);
+                }
             }
         }
         if (day.pending !== 0) {
@@ -795,7 +1057,7 @@ class PhotoFrame {
         }
         return {
             id: listed.id, day: day.key, time: listed.time || ready.time || ready.taken,
-            folder: listed.folder || ready.folder, location: ready.location,
+            folder: listed.folder || ready.folder, location: ready.location, o: ready.o,
         };
     }
 
@@ -820,6 +1082,9 @@ class PhotoFrame {
 
     _onPointerDown(e) {
         this._restartDayReturnTimer();
+        if (this.turning !== null) {
+            this._restartTurnTimer();
+        }
         // a touch beside the QR code closes it
         if (this.shareAsked !== null && !e.target.closest('.share')) {
             this._endShare();
@@ -860,12 +1125,6 @@ class PhotoFrame {
             return;
         }
         switch (button.dataset.action) {
-            case 'previous':
-                this.move(-1);
-                break;
-            case 'next':
-                this.move(1);
-                break;
             case 'day':
                 this.enterDay();
                 break;
@@ -877,6 +1136,18 @@ class PhotoFrame {
                 return;
             case 'share':
                 this.share();
+                return;
+            case 'turn-left':
+                this.turn(-90);
+                return;
+            case 'turn-right':
+                this.turn(90);
+                return;
+            case 'save-turn':
+            case 'cancel-turn':
+                if (this.turning !== null) {
+                    this._endTurn(button.dataset.action === 'save-turn');
+                }
                 return;
             case 'home':
                 this.onExit();
@@ -903,6 +1174,16 @@ class PhotoFrame {
         if (this.shareAsked !== null) {
             if (e.key === 'Enter' || e.key === 'Escape') {
                 this._endShare();
+            }
+            return;
+        }
+        if (e.key === 'l' || e.key === 'r') {
+            this.turn(e.key === 'l' ? -90 : 90);
+            return;
+        }
+        if (this.turning !== null) {
+            if (e.key === 'Enter' || e.key === 'Escape') {
+                this._endTurn(e.key === 'Enter');
             }
             return;
         }

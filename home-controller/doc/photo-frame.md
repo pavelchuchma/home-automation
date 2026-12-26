@@ -5,7 +5,7 @@ how home-controller turns the tablet screen off and on by presence, and how to r
 the log. The door camera view of the same page is in [door-camera.md](door-camera.md).
 Design, decisions and the history of the implementation in
 `doc/todo/008-photo-frame.md`; the download of a photo to a phone in
-`doc/todo/019-photo-frame-qr-download.md`. The tablet itself (FreeKiosk, its REST API, the device)
+`doc/todo/019-photo-frame-qr-download.md`, the rotation in `doc/todo/020-photo-frame-rotate.md`. The tablet itself (FreeKiosk, its REST API, the device)
 is described in `../tablet/README.md` at the repo root; installation on the Pi in
 `../RaspberryPI/Install.md` §16.
 
@@ -19,6 +19,7 @@ tablet (FreeKiosk) --opens--> /tablet  shell page: console in an iframe + photo 
                    <--------- /rest/photoframe/set, /photo/...  the daily set, from the flash drive only
                    ---------> /rest/photoframe/day/prepare      "this day": a batch of photoFrame.py prepare-day
                    ---------> /rest/photoframe/block            a photo never to be shown again: photoFrame.py block-photo
+                   ---------> /rest/photoframe/rotate           turns the original of a photo: photoFrame.py rotate-photo
                    ---------> /rest/photoframe/share            the download link of a photo, shown as a QR code
                    ---------> /rest/photoframe/touch            presence and sign of life
 
@@ -102,6 +103,9 @@ console turns into the frame), `photoSeconds` (30), `controlsSeconds` (5),
   right below `/` shows alone.
 - A folder name goes to the page as it is, in any script. Bytes of a name that are not UTF-8
   (e.g. Latin-2 from an old disk) show as `�` in the caption and as `\udc..` in the log.
+- `o` of a photo is the EXIF orientation of its original. The page puts it into the address of
+  the resized photo (`?o=6`), so a rotated photo is another one for the browser cache. Records
+  made before 2026-12-26 have none.
 - A photo counts as ready when its file and its `ready.jsonl` line both exist. A later line
   of a photo replaces an earlier one, in the script and in the page.
 - An unreadable photo gets a `failed` line with the time (`at`) and is tried again after 7
@@ -157,11 +161,11 @@ Phones and computers open `/` and never see the frame.
 - The slideshow runs only while the page is visible; a screen off hides it.
 - Gestures: swipe left / right = next / previous; swipe down = console; swipe up = buttons;
   tap = caption and buttons, the next tap hides them. A gesture starting in the top 30 px is
-  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`, `q`, Enter / Esc
-  in the question of 🚫 and at the QR code; `/tablet#frame` starts in the frame.
-- Buttons: previous, 📅 this day (🔀 back to random photos in the day view), 📲 the photo
-  into a phone, 🚫 never show this photo again, 🎥 door camera (only when home-controller
-  has one), home, next.
+  ignored (Android status bar). On a desktop: arrow keys, Esc, space, `d`, `q`, `l` / `r`
+  (rotation), Enter / Esc in the question of 🚫, at the QR code and at an unsaved rotation; `/tablet#frame` starts in the frame.
+- Buttons: home, 🎥 door camera (only when home-controller has one), 📅 this day (🔀 back to
+  random photos in the day view), 📲 the photo into a phone, 🚫 never show this photo again,
+  and at the right edge ↺ ↻ rotation. Photos are changed by a swipe only.
 - Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
   (only when home-controller has one). The console shows them only inside `/tablet`: the
   shell sets the body classes `in-tablet` and `has-camera` of the console document at every
@@ -219,6 +223,55 @@ blocked on the page.
 
 The folder config file is written by the script and by hand. The script only appends, but
 an editor that had the file open before a block overwrites the new line when it saves.
+
+### Rotation
+
+↺ and ↻ turn the photo on the screen by 90°, in the random slideshow and in the day view. The
+first press changes the other buttons to "Uložit" and "Zrušit"; the photo stays, swipes do
+nothing. "Uložit" turns the original on the disk. "Zrušit", 15 s without a touch, a hidden page
+or the camera over the frame drop the rotation; a full turn saves nothing. Only the photo on the
+screen is saved: when the day view replaces it (its list arrived without the photo), the unsaved
+rotation is dropped.
+
+- The page sends `POST /rest/photoframe/rotate` with the sum of the presses and asks once a
+  second for the state of the ticket it got. Meanwhile the page itself shows the photo turned:
+  a disk that is spun down takes 20 to 30 s. After a success and after a failure alike the page
+  takes over what the server has. Anything but a success turns the photo back and shows a red
+  text for 10 s, by the state of the ticket:
+
+  | Outcome | Text | Original |
+  | --- | --- | --- |
+  | `failed`, or `POST` refused | "Otočení se neuložilo, fotka na disku je beze změny" | as it was |
+  | `not_shown` | "Fotka na disku je otočená, rámeček ji tak ukáže až později" | rotated |
+  | unknown | "Nepodařilo se zjistit, jestli se otočení uložilo" | not known |
+
+  The outcome is unknown when the answer to `POST` got lost or the ticket is gone (404, the
+  application restarted). The page then asks `/day` once a second for up to 60 s: a changed
+  orientation of the photo counts as a success. Do not save the same rotation again after
+  "not_shown" or an unknown outcome before looking at the original.
+- `photoFrame.py rotate-photo` changes only the EXIF orientation of the original (and the one of
+  XMP where there is one); the way back is another rotation. A mirrored orientation stays
+  mirrored. A photo that has the tag, most of them, differs in that one value. Where it is
+  missing, a longer copy of IFD0 goes to the end of the EXIF block, so nothing else moves; a
+  photo without EXIF gets a small block.
+- The script writes the tag itself, without `exiftool`: that rewrites the whole block and refuses
+  about one photo in eight of this library for damaged pointers in the old metadata, which the
+  rotation has no need to touch.
+- The script writes a copy beside the photo (`.rotate-<name>`). The copy takes the place of the
+  photo only when it has the right orientation and the same image data. Name, times, mode,
+  owner and group stay. A user other than root cannot give a file to another owner: the script
+  then keeps the group alone, or logs `does not keep its owner`. A symbolic link stays a link,
+  its target is rotated. **The photo is a new file then**: a hard link to it (`photos-backup`)
+  keeps the photo as it was before.
+- Then the resized photo is made again and its size and orientation go to `ready.jsonl` and to
+  the active manifest, which keeps its id.
+- A failure of that last step, or a stop of the script in it, leaves the original rotated: the
+  script ends with exit code 5 (`not shown: …` in the log, ticket state `not_shown`). When the
+  resized photo was not made, the old one is deleted, so its `ready.jsonl` line does not count
+  any more and the next batch or daily set with the photo resizes it again. Exit code 1 always
+  means that the original is as it was.
+- In the queue of `PhotoFrameManager` a rotation has the rules of a block: never dropped or
+  stopped, before a waiting nightly run or batch.
 
 ### Download to a phone
 
@@ -330,6 +383,8 @@ presses the power button or restarts FreeKiosk.
 | `POST /day/prepare?key=<dayKey>&from=<id>&dir=both\|forward\|backward` | queues a batch, 204 |
 | `GET /day?key=<dayKey>` | `{key, running, day: <day.json or null>, ready: [<ready.jsonl lines>]}`, starts nothing |
 | `POST /block?key=<dayKey>&id=<id>` | queues the block of the photo, 204; the page never sends a path or a file name |
+| `POST /rotate?key=<dayKey>&id=<id>&degrees=90\|180\|270` | queues the rotation clockwise, `{"ticket": <number>}` |
+| `GET /rotate?ticket=<number>` | `{"state": "running\|done\|failed\|not_shown"}` (`failed`: the original is as it was; `not_shown`: it is rotated, the photo of the frame is not); 404 for a ticket from before a restart or older than the last 50 |
 | `POST /share?key=<dayKey>&id=<id>` | `{"url": "http://<pi-ip>/rest/photoframe/original/<dayKey>/<id>.jpg"}` and starts reading the original ahead; 404 when the photo is not in the index |
 | `GET /original/<dayKey>/<id>.jpg` | the original of the photo under its file name, `no-cache`; 404 when it is not in the index or the file is gone |
 | `POST /touch?reason=load\|visible\|touch` | presence and sign of life for the screen control, 204; no reason = `touch`, another one 400 |
@@ -351,6 +406,10 @@ Photo frame: prepare-day-set done in 157 s
 Photo frame: prepare-day 2026-03-24 stopped after 3 s
 Photo frame: photo 0123456789ab of day 2026-03-24 blocked from <tablet-ip>
 photoFrame.py: blocked 2026-03-24 10.15.00.jpg: added to …/cfg/photo-frame-folders.cfg, 1 taken out of the index, 1 out of the set
+Photo frame: rotation of photo 0123456789ab of day 2026-03-24 by 90 degrees asked for from <tablet-ip>
+photoFrame.py: rotated /mnt/…/2026-03-24 10.15.00.jpg by 90 degrees, orientation 1 -> 6
+photoFrame.py: not shown: /mnt/…/2026-03-24 10.15.00.jpg is rotated, the frame does not show it yet: OSError: …
+Photo frame: rotate-photo 2026-03-24 0123456789ab changed the original, but not the photo of the frame, after 12 s
 Photo frame: download link of photo 0123456789ab of day 2026-03-24 made for <tablet-ip>
 Photo frame: original of photo 0123456789ab of day 2026-03-24 (6.2 MB) sent to <phone-ip> in 2 s
 ```
@@ -359,7 +418,8 @@ Photo frame: original of photo 0123456789ab of day 2026-03-24 (6.2 MB) sent to <
 download off, or the file could not be read to its end.
 
 `… failed with exit code N` is an ERROR (the previous set stays); `… gave up …, another
-photoFrame.py holds the lock` a WARN.
+photoFrame.py holds the lock` a WARN, and so is `… changed the original, but not the photo of
+the frame` of a rotation.
 
 GeoNames data that cannot be parsed does not fail a run: the script logs
 `photoFrame.py: GeoNames data in … is damaged and deleted, photos get no location: …`, goes on
@@ -398,7 +458,7 @@ python3 -m unittest discover -s app/src/test/python
 
 `TabletScreenControllerTest` uses a fake `TabletApi` and a clock (the door view included);
 `FreeKioskClientTest` a local HTTP server; `PhotoFrameManagerTest` a fake process;
-`PhotoFrameDownloadTest` a local server and a temporary index. `PhotoIndexTest` and
+`PhotoFrameDownloadTest` and `PhotoFrameRotationTest` a local server and temporary files. `PhotoIndexTest` and
 `PhotoIdTest` of the Python tests hold the same paths and ids, so the two hash functions
 cannot drift apart. The tests
 of the door camera view are listed in [door-camera.md](door-camera.md#tests). The tablet scripts in

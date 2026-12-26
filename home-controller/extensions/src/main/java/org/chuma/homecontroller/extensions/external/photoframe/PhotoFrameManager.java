@@ -11,8 +11,11 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -23,14 +26,14 @@ import org.chuma.homecontroller.extensions.external.inverter.Scheduler;
 /**
  * Runs photoFrame.py: the nightly preparation of the daily set, and right after start-up only when there is
  * no set at all. Never catches up a missed night, which would wake the photo disks during the day. The day view
- * of the page asks for batches of one day and blocks photos.
+ * of the page asks for batches of one day, blocks photos and turns their originals.
  * <p>
  * One script process at a time; the script also holds its own lock file. Rules of the slot:
  * <ul>
  *     <li>a batch asked for while another process runs waits; a newer batch replaces the waiting one;</li>
  *     <li>a waiting batch of another day stops the running batch, at most one photo of work is lost;</li>
  *     <li>the daily set is never stopped; asked for during a batch, it runs next, before a waiting batch;</li>
- *     <li>a block of a photo is never dropped or stopped; the waiting ones run first, in their order.</li>
+ *     <li>an edit of a photo (block, rotation) is never dropped or stopped; the waiting ones run first, in their order.</li>
  * </ul>
  */
 public class PhotoFrameManager {
@@ -39,8 +42,12 @@ public class PhotoFrameManager {
     static final String DEV_SCRIPT_DIR = "app/src/main/dist/script";
     static final String CURRENT_SET_FILE = "current";
     static final int EXIT_LOCK_BUSY = 3;
+    static final int EXIT_NOT_SHOWN = 5;
+    private static final int NOT_ENDED = -1;
     public static final Pattern DAY_KEY = Pattern.compile("\\d{4}-\\d{2}-\\d{2}|f-[0-9a-f]{12}");
     public static final Pattern PHOTO_ID = Pattern.compile("[0-9a-f]{12}");
+    private static final Set<Integer> ROTATIONS = Set.of(90, 180, 270);
+    static final int KEPT_ROTATIONS = 50;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final PhotoFrameConfig config;
@@ -51,7 +58,24 @@ public class PhotoFrameManager {
     private Job running;
     private Job waitingBatch;
     private boolean daySetWaiting;
-    private final Deque<Job> waitingBlocks = new ArrayDeque<>();
+    private final Deque<Job> waitingEdits = new ArrayDeque<>();
+    // state of the last rotations by their ticket
+    private final Map<Long, RotationState> rotations = new LinkedHashMap<>();
+    // starts at the time, so a page never meets a ticket of the application before a restart
+    private long lastTicket = System.currentTimeMillis();
+
+    public enum RotationState {
+        RUNNING,
+        DONE,
+        /** The original is as it was. */
+        FAILED,
+        /** The original is rotated, but the frame does not have the rotated photo. */
+        NOT_SHOWN;
+
+        static RotationState of(int exitCode) {
+            return (exitCode == 0) ? DONE : (exitCode == EXIT_NOT_SHOWN) ? NOT_SHOWN : FAILED;
+        }
+    }
 
     /** Which photos of the day a batch resizes, relative to the photo it starts from. */
     public enum Direction {
@@ -122,7 +146,40 @@ public class PhotoFrameManager {
      */
     public void blockPhoto(String dayKey, String photoId) {
         validate(dayKey, photoId);
-        submit(new Job(Kind.BLOCK, "block-photo " + dayKey + " " + photoId, blockCommand(dayKey, photoId), null));
+        submit(new Job(Kind.EDIT, "block-photo " + dayKey + " " + photoId, blockCommand(dayKey, photoId), null));
+    }
+
+    /**
+     * Turns the original of the photo clockwise, see rotate-photo of the script.
+     *
+     * @param degrees 90, 180 or 270
+     * @return ticket for {@link #rotationState(long)}
+     * @throws IllegalArgumentException for a malformed day key or photo id, or other degrees
+     */
+    public long rotatePhoto(String dayKey, String photoId, int degrees) {
+        validate(dayKey, photoId);
+        if (!ROTATIONS.contains(degrees)) {
+            throw new IllegalArgumentException("Invalid degrees: " + degrees);
+        }
+        synchronized (slotLock) {
+            long ticket = ++lastTicket;
+            rotations.put(ticket, RotationState.RUNNING);
+            if (rotations.size() > KEPT_ROTATIONS) {
+                rotations.remove(rotations.keySet().iterator().next());
+            }
+            Job job = new Job(Kind.EDIT, "rotate-photo " + dayKey + " " + photoId,
+                    rotateCommand(dayKey, photoId, degrees), null);
+            job.ticket = ticket;
+            submit(job);
+            return ticket;
+        }
+    }
+
+    /** @return null for an unknown ticket: too old, or from before a restart */
+    public RotationState rotationState(long ticket) {
+        synchronized (slotLock) {
+            return rotations.get(ticket);
+        }
     }
 
     private static void validate(String dayKey, String photoId) {
@@ -167,6 +224,15 @@ public class PhotoFrameManager {
         return command;
     }
 
+    List<String> rotateCommand(String dayKey, String photoId, int degrees) {
+        List<String> command = scriptCommand();
+        command.addAll(List.of("rotate-photo",
+                "--day-key", dayKey,
+                "--id", photoId,
+                "--degrees", Integer.toString(degrees)));
+        return command;
+    }
+
     List<String> daySetCommand() {
         List<String> command = scriptCommand();
         command.addAll(List.of("prepare-day-set",
@@ -195,8 +261,8 @@ public class PhotoFrameManager {
                 startLocked(job);
                 return true;
             }
-            if (job.kind == Kind.BLOCK) {
-                waitingBlocks.add(job);
+            if (job.kind == Kind.EDIT) {
+                waitingEdits.add(job);
                 return true;
             }
             if (!job.isBatch()) {
@@ -227,12 +293,16 @@ public class PhotoFrameManager {
     private void startLocked(Job job) {
         running = job;
         Thread thread = new Thread(() -> {
+            int exitCode = NOT_ENDED;
             try {
-                execute(job);
+                exitCode = execute(job);
             } finally {
                 synchronized (slotLock) {
                     running = null;
-                    Job next = waitingBlocks.poll();
+                    if (job.ticket != null) {
+                        rotations.replace(job.ticket, RotationState.of(exitCode));
+                    }
+                    Job next = waitingEdits.poll();
                     if (next == null && daySetWaiting) {
                         daySetWaiting = false;
                         next = daySetJob();
@@ -250,7 +320,8 @@ public class PhotoFrameManager {
         thread.start();
     }
 
-    private void execute(Job job) {
+    /** @return exit code of the script, NOT_ENDED when it did not start or was not waited for */
+    private int execute(Job job) {
         long startNanos = System.nanoTime();
         log.info("Photo frame: starting {}", String.join(" ", job.command));
         try {
@@ -278,15 +349,20 @@ public class PhotoFrameManager {
                 log.info("Photo frame: {} stopped after {} s", job.name, seconds);
             } else if (exitCode == EXIT_LOCK_BUSY) {
                 log.warn("Photo frame: {} gave up after {} s, another photoFrame.py holds the lock", job.name, seconds);
+            } else if (exitCode == EXIT_NOT_SHOWN) {
+                log.warn("Photo frame: {} changed the original, but not the photo of the frame, after {} s", job.name,
+                        seconds);
             } else {
                 log.error("Photo frame: {} failed with exit code {} after {} s", job.name, exitCode, seconds);
             }
+            return exitCode;
         } catch (IOException e) {
             log.error("Photo frame: {} failed", job.name, e);
         } catch (InterruptedException e) {
             log.warn("Photo frame: interrupted while waiting for {}", job.name);
             Thread.currentThread().interrupt();
         }
+        return NOT_ENDED;
     }
 
     private static Process startProcess(List<String> command) throws IOException {
@@ -338,7 +414,7 @@ public class PhotoFrameManager {
     }
 
     private enum Kind {
-        DAY_SET, BATCH, BLOCK
+        DAY_SET, BATCH, EDIT
     }
 
     /** One script run; only a batch has the day key. */
@@ -347,6 +423,8 @@ public class PhotoFrameManager {
         final String name;
         final List<String> command;
         final String dayKey;
+        // set only for a rotation
+        Long ticket;
         // guarded by slotLock
         Process process;
         boolean stopped;

@@ -21,8 +21,11 @@ html, body {
 #photoFrame[hidden],
 #photoFrame .message[hidden],
 #photoFrame .loading[hidden],
+#photoFrame .failure[hidden],
 #photoFrame .confirm[hidden],
 #photoFrame .share[hidden],
+#photoFrame.turning .buttons .main,
+#photoFrame:not(.turning) .buttons .answer,
 #photoFrame.in-day button[data-action="day"],
 #photoFrame:not(.in-day) button[data-action="random"],
 #photoFrame:not(.has-camera) button[data-action="camera"] {
@@ -56,6 +59,14 @@ html, body {
     opacity: 1;
 }
 
+/* turned by 90 or 270 degrees: the box has the sides of the screen swapped, so the photo fits after the turn */
+#photoFrame img.photo.sideways {
+    top: calc((100vh - 100vw) / 2);
+    left: calc((100vw - 100vh) / 2);
+    width: 100vh;
+    height: 100vw;
+}
+
 #photoFrame .message {
     position: absolute;
     top: 50%;
@@ -76,6 +87,21 @@ html, body {
     border-radius: 20px;
     background: rgba(0, 0, 0, 0.6);
     font-size: 22px;
+}
+
+/* a rotation that was not written: the photo turns back, so it must be seen */
+#photoFrame .failure {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    margin: 0;
+    padding: 24px 40px;
+    border-radius: 24px;
+    background: rgba(180, 40, 40, 0.9);
+    text-align: center;
+    font-size: 30px;
+    pointer-events: none;
 }
 
 #photoFrame .caption,
@@ -105,7 +131,6 @@ html, body {
 #photoFrame .buttons {
     bottom: 0;
     display: flex;
-    justify-content: center;
     gap: 48px;
     padding: 32px 24px 24px;
     background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6));
@@ -120,6 +145,34 @@ html, body {
     color: #fff;
     font-size: 48px;
     line-height: 1;
+}
+
+#photoFrame .buttons .main,
+#photoFrame .buttons .answer {
+    flex: 1;
+    display: flex;
+    gap: 48px;
+}
+
+#photoFrame .buttons .answer {
+    justify-content: center;
+    align-items: center;
+}
+
+#photoFrame .buttons svg {
+    display: block;
+    width: 48px;
+    height: 48px;
+    margin: auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+#photoFrame .buttons button[data-action="turn-left"] svg {
+    transform: scaleX(-1);
 }
 
 /* the question of 🚫 */
@@ -170,6 +223,7 @@ html, body {
 }
 
 #photoFrame .confirm button,
+#photoFrame .buttons .answer button,
 #photoFrame .share button {
     min-width: 220px;
     height: 80px;
@@ -179,6 +233,14 @@ html, body {
     background: rgba(0, 0, 0, 0.4);
     color: #fff;
     font-size: 28px;
+}
+
+#photoFrame .buttons .answer button {
+    margin: 0;
+}
+
+#photoFrame .buttons .answer button[data-action="save-turn"] {
+    background: rgba(40, 130, 60, 0.9);
 }
 
 #photoFrame .confirm button[data-action="confirm-block"] {

@@ -10,6 +10,8 @@ Commands:
                    its photos around a given photo, nearest first
   block-photo      blocks a photo for good: adds its file name to the folder config and takes
                    the photo out of the index, the active set and the cache
+  rotate-photo     turns the original of a photo by its EXIF orientation, without touching the
+                   image data, and makes its resized photo again
 
 The script is the only writer under the photo-frame directory; home-controller only reads
 there. Layout of that directory:
@@ -18,7 +20,7 @@ there. Layout of that directory:
   current                  name of the manifest of the active daily set, e.g. sets/2026-11-25.json
   sets/<date>.json         manifest of a daily set
   cache/<dayKey>/<id>.jpg  resized photos
-  cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF date, location),
+  cache/<dayKey>/ready.jsonl  one JSON line per resized photo (id, size, EXIF orientation, date, location),
                            or {"id": ..., "failed": true} for a photo that cannot be read
   cache/<dayKey>/day.json  photos of the day in order (id, time, folder), written by prepare-day
   geonames/                cities500.txt and countryInfo.txt, downloaded by prepare-day-set
@@ -42,6 +44,7 @@ import re
 import resource
 import shutil
 import signal
+import struct
 import sys
 import time
 import urllib.request
@@ -62,8 +65,15 @@ FAILED_RETRY_DAYS = 7
 EXIT_FAILED = 1
 EXIT_LOCK_BUSY = 3
 EXIT_STOPPED = 4
+EXIT_NOT_SHOWN = 5
 DAY_KEY_PATTERN = re.compile(r'\d{4}-\d{2}-\d{2}|f-[0-9a-f]{12}')
 PHOTO_ID_PATTERN = re.compile(r'[0-9a-f]{12}')
+# EXIF orientations, each shown turned by 90 degrees clockwise against the one before it; the second row is mirrored
+ORIENTATION_CYCLES = ((1, 6, 3, 8), (2, 7, 4, 5))
+ORIENTATION_TAG = 0x0112
+EXIF_HEADER = b'Exif\0\0'
+XMP_HEADER = b'http://ns.adobe.com/xap/1.0/\0'
+XMP_ORIENTATION = re.compile(rb'''(tiff:Orientation(?:\s*=\s*["']|>))[1-8](?=["'<])''')
 
 # The three date formats of the file names: 2004_06_11-20_57_46, 2014-05-22 23.39.56, 20200908_083910.
 NAME_PATTERNS = (
@@ -101,6 +111,10 @@ class LockBusy(Exception):
 
 class Stopped(BaseException):
     """Raised by SIGTERM; a BaseException, so the resize of one photo does not swallow it."""
+
+
+class RotatedNotShown(Exception):
+    """The original of a photo is rotated, but its resized photo or the active set is not."""
 
 
 # ---------------------------------------------------------------------------------------------
@@ -629,6 +643,7 @@ class Cache:
             'id': pid,
             'w': width,
             'h': height,
+            'o': exif.orientation,
             'taken': exif.taken,
             'location': self.geo.lookup(*exif.gps) if exif.gps else None,
         }
@@ -636,6 +651,19 @@ class Cache:
             record['gps'] = list(exif.gps)
         self._append(photo.day_key, record)
         records[pid] = record
+        return record
+
+    def renew(self, photo: Photo) -> Optional[dict]:
+        """Resizes the photo again after a turn of its original; None when it was not resized before."""
+        pid = photo_id(photo.path)
+        old = self.ready(photo.day_key).get(pid)
+        if old is None:
+            return None
+        (width, height), exif = resize_photo(
+            photo.path, os.path.join(self.day_dir(photo.day_key), pid + '.jpg'), self.max_size)
+        record = {**old, 'w': width, 'h': height, 'o': exif.orientation}
+        self._append(photo.day_key, record)
+        self._ready[photo.day_key][pid] = record
         return record
 
     def _with_location(self, day_key: str, record: dict) -> dict:
@@ -807,6 +835,7 @@ def prepare_day_set(folder_config: str, frame_dir: str, count: int, per_day: int
             'location': record.get('location'),
             'w': record['w'],
             'h': record['h'],
+            'o': record.get('o'),
         })
         if len(entries) % 50 == 0:
             log(f'set: {len(entries)} of {count} photos ready')
@@ -947,19 +976,23 @@ def remove_from_set(frame_dir: str, ids: Set[str]) -> int:
     return removed
 
 
+def find_in_index(frame_dir: str, day_key: str, pid: str) -> Photo:
+    if not DAY_KEY_PATTERN.fullmatch(day_key) or not PHOTO_ID_PATTERN.fullmatch(pid):
+        raise PhotoFrameError(f'invalid day key {day_key!r} or photo id {pid!r}')
+    for photo in read_index_day(os.path.join(frame_dir, 'index'), day_key):
+        if photo_id(photo.path) == pid:
+            return photo
+    raise PhotoFrameError(f'photo {pid} is not in day {day_key} of the index')
+
+
 def block_photo(folder_config: str, frame_dir: str, day_key: str, pid: str, log: Log = log_stdout) -> None:
     """Blocks the photo of the day with the id, and every other photo of the same file name.
 
     The folder config is written first, so a failure later leaves the photo blocked from the next
     daily set on.
     """
-    if not DAY_KEY_PATTERN.fullmatch(day_key) or not PHOTO_ID_PATTERN.fullmatch(pid):
-        raise PhotoFrameError(f'invalid day key {day_key!r} or photo id {pid!r}')
     index_path = os.path.join(frame_dir, 'index')
-    photo = next((p for p in read_index_day(index_path, day_key) if photo_id(p.path) == pid), None)
-    if photo is None:
-        raise PhotoFrameError(f'photo {pid} is not in day {day_key} of the index')
-    name = os.path.basename(photo.path)
+    name = os.path.basename(find_in_index(frame_dir, day_key, pid).path)
     added = add_blocked_name(folder_config, name)
     removed = remove_from_index(index_path, name)
     from_set = remove_from_set(frame_dir, {photo_id(p.path) for p in removed})
@@ -982,6 +1015,202 @@ def block_photo(folder_config: str, frame_dir: str, day_key: str, pid: str, log:
                 os.remove(day_json)
     log(f'blocked {name}: {"added to" if added else "already in"} {folder_config}, '
         f'{len(removed)} taken out of the index, {from_set} out of the set')
+
+
+# ---------------------------------------------------------------------------------------------
+# rotate-photo
+
+
+def turned_orientation(orientation: int, degrees: int) -> int:
+    """The EXIF orientation that shows the photo turned clockwise by the degrees."""
+    for cycle in ORIENTATION_CYCLES:
+        if orientation in cycle:
+            return cycle[(cycle.index(orientation) + degrees // 90) % 4]
+    return turned_orientation(1, degrees)  # a value outside the standard is shown as 1
+
+
+def read_orientation(path: str) -> Tuple[int, Tuple[int, int]]:
+    """The orientation that the resize uses, and the stored size."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return image.getexif().get(0x0112, 1), image.size
+
+
+def jpeg_segments(data: bytes) -> Iterator[Tuple[int, int, int]]:
+    """Marker, start and end of every segment before the image data; the last one starts the scans."""
+    if data[:2] != b'\xff\xd8':
+        raise PhotoFrameError('not a JPEG')
+    pos = 2
+    while pos + 4 <= len(data) and data[pos] == 0xFF:
+        marker = data[pos + 1]
+        if marker == 0xFF:  # fill byte
+            pos += 1
+            continue
+        end = pos + 2 + int.from_bytes(data[pos + 2:pos + 4], 'big')
+        yield marker, pos, end
+        if marker == 0xDA:
+            return
+        pos = end
+    raise PhotoFrameError('damaged JPEG')
+
+
+def without_metadata(data: bytes) -> bytes:
+    """The JPEG without its APPn and comment segments."""
+    parts = []
+    for marker, start, end in jpeg_segments(data):
+        if marker == 0xDA:
+            parts.append(data[start:])
+        elif not (0xE0 <= marker <= 0xEF or marker == 0xFE):
+            parts.append(data[start:end])
+    return b''.join(parts)
+
+
+def tiff_with_orientation(tiff: bytes, orientation: int) -> bytes:
+    """The EXIF block with the orientation; everything else stays at its place, damaged or not.
+
+    A missing tag needs a longer IFD0: a copy of it goes to the end of the block, so no offset changes.
+    """
+    order = {b'II': '<', b'MM': '>'}.get(tiff[:2])
+    if order is None or len(tiff) < 8:
+        raise PhotoFrameError('damaged EXIF')
+    ifd = struct.unpack_from(order + 'I', tiff, 4)[0]
+    if ifd + 2 > len(tiff):
+        raise PhotoFrameError('damaged EXIF')
+    count = struct.unpack_from(order + 'H', tiff, ifd)[0]
+    end = ifd + 2 + 12 * count
+    if end > len(tiff):
+        raise PhotoFrameError('damaged EXIF')
+    entries = [tiff[pos:pos + 12] for pos in range(ifd + 2, end, 12)]
+    tags = [struct.unpack_from(order + 'H', entry)[0] for entry in entries]
+    new_entry = struct.pack(order + 'HHIHH', ORIENTATION_TAG, 3, 1, orientation, 0)
+    if ORIENTATION_TAG in tags:
+        entries = [new_entry if tag == ORIENTATION_TAG else entry for tag, entry in zip(tags, entries)]
+        return tiff[:ifd + 2] + b''.join(entries) + tiff[end:]
+    entries.insert(sum(tag < ORIENTATION_TAG for tag in tags), new_entry)
+    next_ifd = tiff[end:end + 4].ljust(4, b'\0')
+    tiff += b'\0' * (len(tiff) % 2)
+    return (tiff[:4] + struct.pack(order + 'I', len(tiff)) + tiff[8:]
+            + struct.pack(order + 'H', len(entries)) + b''.join(entries) + next_ifd)
+
+
+def jpeg_with_orientation(data: bytes, orientation: int) -> bytes:
+    """The JPEG with the EXIF orientation, and with the one of XMP where it has one."""
+    parts = [data[:2]]
+    insert_at = 1  # EXIF of a photo that has none: in front, but after JFIF
+    exif_found = False
+    for marker, start, end in jpeg_segments(data):
+        segment = data[start:end]
+        if marker == 0xDA:
+            parts.append(data[start:])
+        elif marker == 0xE1 and segment[4:10] == EXIF_HEADER and not exif_found:
+            exif_found = True
+            parts.append(exif_segment(tiff_with_orientation(segment[10:], orientation)))
+        elif marker == 0xE1 and segment[4:].startswith(XMP_HEADER):
+            parts.append(XMP_ORIENTATION.sub(b'\\g<1>%d' % orientation, segment))
+        else:
+            parts.append(segment)
+            if marker == 0xE0 and insert_at == len(parts) - 1:
+                insert_at = len(parts)
+    if not exif_found:
+        empty = b'MM\0*' + struct.pack('>IHI', 8, 0, 0)
+        parts.insert(insert_at, exif_segment(tiff_with_orientation(empty, orientation)))
+    return b''.join(parts)
+
+
+def exif_segment(tiff: bytes) -> bytes:
+    length = 2 + len(EXIF_HEADER) + len(tiff)
+    if length > 0xFFFF:
+        raise PhotoFrameError('no room for the orientation in EXIF')
+    return b'\xff\xe1' + struct.pack('>H', length) + EXIF_HEADER + tiff
+
+
+def keep_owner(source: str, target: str, log: Log) -> None:
+    """Gives the target the owner and the group of the source, or the group alone when the owner cannot be set."""
+    st = os.stat(source)
+    for uid in (st.st_uid, -1):
+        try:
+            os.chown(target, uid, st.st_gid)
+            return
+        except PermissionError:
+            pass
+    log(f'{source} does not keep its owner {st.st_uid}:{st.st_gid}, this user may not set it')
+
+
+def write_orientation(path: str, orientation: int, log: Log = log_stdout) -> None:
+    """Replaces the photo by a copy with the orientation; its times, mode and owner stay.
+
+    The copy is checked before it takes the place of the photo, so a failure leaves the photo as it was.
+    """
+    path = os.path.realpath(path)  # a link stays a link, its target is replaced
+    folder, name = os.path.split(path)
+    tmp = os.path.join(folder, '.rotate-' + name)  # hidden, so no scan of the folder takes it
+    with open(path, 'rb') as f:
+        data = f.read()
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(jpeg_with_orientation(data, orientation))
+            f.flush()
+            os.fsync(f.fileno())
+        with open(tmp, 'rb') as f:
+            same_image = without_metadata(f.read()) == without_metadata(data)
+        if not same_image or read_orientation(tmp) != (orientation, read_orientation(path)[1]):
+            raise PhotoFrameError('the copy with the new orientation is wrong')
+        keep_owner(path, tmp, log)
+        shutil.copystat(path, tmp)
+        os.replace(tmp, path)
+    except PhotoFrameError as e:
+        raise PhotoFrameError(f'{path} left as it was: {e}')
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def update_in_set(frame_dir: str, record: dict) -> None:
+    """Takes the size and the orientation of the photo over to the active set, which keeps its id."""
+    active = read_active_set(frame_dir)
+    if active is None:
+        return
+    manifest_path, manifest = active
+    entries = [entry for entry in manifest['photos'] if entry['id'] == record['id']]
+    for entry in entries:
+        entry.update({key: record[key] for key in ('w', 'h', 'o')})
+    if entries:
+        write_json(manifest_path, manifest)
+
+
+def rotate_photo(frame_dir: str, day_key: str, pid: str, degrees: int, max_size: Tuple[int, int],
+                 log: Log = log_stdout) -> None:
+    """Turns the original of the photo clockwise by the degrees and makes its resized photo again.
+
+    Raises RotatedNotShown for a failure after the original is rotated.
+    """
+    photo = find_in_index(frame_dir, day_key, pid)
+    before = read_orientation(photo.path)[0]
+    after = turned_orientation(before, degrees)
+    write_orientation(photo.path, after, log)
+    log(f'rotated {photo.path} by {degrees} degrees, orientation {before} -> {after}')
+    cache_dir = os.path.join(frame_dir, 'cache')
+    resized = False
+    try:
+        record = Cache(cache_dir, max_size, GeoNames(os.path.join(frame_dir, 'geonames'), log), log).renew(photo)
+        resized = True
+        if record is not None:
+            update_in_set(frame_dir, record)
+    except BaseException as e:  # Stopped as well
+        if not resized:
+            drop_resized(cache_dir, photo, log)
+        raise RotatedNotShown(f'{photo.path} is rotated, the frame does not show it yet: {type(e).__name__}: {e}')
+
+
+def drop_resized(cache_dir: str, photo: Photo, log: Log) -> None:
+    """Deletes the resized photo: its record does not count without it, so the photo is resized again."""
+    try:
+        os.remove(os.path.join(cache_dir, photo.day_key, photo_id(photo.path) + '.jpg'))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log(f'old resized photo of {photo.path} not deleted: {e}')
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1043,6 +1272,11 @@ def build_parser() -> argparse.ArgumentParser:
     block.add_argument('--folders', required=True, help='folder config file, gets the line !<file name>')
     block.add_argument('--day-key', required=True, help='day key of the photo')
     block.add_argument('--id', dest='photo_id', required=True, help='id of the photo')
+
+    rotate = commands.add_parser('rotate-photo', help='turn the original of a photo by its EXIF orientation')
+    rotate.add_argument('--day-key', required=True, help='day key of the photo')
+    rotate.add_argument('--id', dest='photo_id', required=True, help='id of the photo')
+    rotate.add_argument('--degrees', type=int, choices=(90, 180, 270), required=True, help='clockwise')
     return parser
 
 
@@ -1061,12 +1295,17 @@ def main(argv: Optional[List[str]] = None, log: Log = log_stdout) -> int:
                 prepare_day(args.dir, args.day_key, args.from_id, args.before, args.after, args.size, log)
             elif args.command == 'block-photo':
                 block_photo(args.folders, args.dir, args.day_key, args.photo_id, log)
+            elif args.command == 'rotate-photo':
+                rotate_photo(args.dir, args.day_key, args.photo_id, args.degrees, args.size, log)
     except LockBusy as e:
         log(f'another photoFrame.py command holds {e}')
         return EXIT_LOCK_BUSY
     except Stopped:
         log('stopped')
         return EXIT_STOPPED
+    except RotatedNotShown as e:
+        log(f'not shown: {e}')
+        return EXIT_NOT_SHOWN
     except (PhotoFrameError, OSError) as e:
         log(f'failed: {e}')
         return EXIT_FAILED

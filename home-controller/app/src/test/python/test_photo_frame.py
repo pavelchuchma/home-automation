@@ -8,12 +8,14 @@ import os
 import pathlib
 import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'main', 'dist', 'script'))
 import photoFrame as pf  # noqa: E402
@@ -949,6 +951,234 @@ class BlockPhotoTest(unittest.TestCase):
         self.assertIn('!' + self.NAME, self.config_lines())
         self.assertEqual(pf.EXIT_FAILED, pf.main(arguments, self.messages.append))
         self.assertTrue(self.messages[-1].startswith('failed: photo '), self.messages)
+
+
+@unittest.skipIf(Image is None, 'Pillow is not installed')
+class OrientationTest(unittest.TestCase):
+    def test_turns_match_the_pixels(self):
+        from PIL import ImageOps
+        stored = Image.new('L', (3, 2))
+        stored.putdata([10, 20, 30, 40, 50, 60])
+
+        def shown(orientation):
+            image = stored.copy()
+            image.getexif()[0x0112] = orientation
+            return ImageOps.exif_transpose(image)
+
+        turns = {90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}  # Pillow turns to the left
+        for orientation in range(1, 9):
+            for degrees, transpose in turns.items():
+                expected = shown(orientation).transpose(transpose)
+                actual = shown(pf.turned_orientation(orientation, degrees))
+                self.assertEqual((expected.size, expected.tobytes()), (actual.size, actual.tobytes()),
+                                 (orientation, degrees))
+
+    def test_value_outside_the_standard_counts_as_upright(self):
+        self.assertEqual(6, pf.turned_orientation(0, 90))
+        self.assertEqual(8, pf.turned_orientation(9, 270))
+
+
+class WriteOrientationTest(unittest.TestCase):
+    REST = b'\xff\xdb\x00\x04\x01\x02' + b'\xff\xda\x00\x02scans\xff\xd9trailer'
+    JFIF = b'\xff\xe0\x00\x07JFIF\0'
+
+    @staticmethod
+    def tiff(order, *entries, tail=b''):
+        """An EXIF block with IFD0 at 8; an entry is tag, type, count, value."""
+        return ((b'II*\0' if order == '<' else b'MM\0*') + struct.pack(order + 'IH', 8, len(entries))
+                + b''.join(struct.pack(order + 'HHII', *entry) for entry in entries)
+                + struct.pack(order + 'I', 77) + tail)
+
+    def jpeg(self, *segments):
+        return b'\xff\xd8' + b''.join(segments) + self.REST
+
+    def test_only_the_value_changes(self):
+        for order, before, after in (('<', 1, 6), ('>', 1 << 16, 6 << 16)):
+            # the pointer of the maker notes leads out of the block, exiftool refuses such a photo
+            broken = (0x927C, 932, 5, 0xFFFFFF)
+            old = self.jpeg(self.JFIF, pf.exif_segment(self.tiff(order, (0x112, 3, 1, before), broken, tail=b'xyz')))
+            new = self.jpeg(self.JFIF, pf.exif_segment(self.tiff(order, (0x112, 3, 1, after), broken, tail=b'xyz')))
+            self.assertEqual(new, pf.jpeg_with_orientation(old, 6))
+
+    def test_missing_tag_moves_nothing(self):
+        for order in '<>':
+            old = self.tiff(order, (0x10F, 4, 1, 5), (0x8769, 4, 1, 40), tail=b'odd')
+            new = pf.tiff_with_orientation(old, 8)
+            self.assertEqual(old[8:], new[8:len(old)])
+            ifd = struct.unpack_from(order + 'I', new, 4)[0]
+            self.assertEqual(0, ifd % 2)
+            self.assertEqual((3, 0x10F, 0x112, 0x8769, 77), (
+                *struct.unpack_from(order + 'H', new, ifd),
+                *(struct.unpack_from(order + 'H', new, ifd + 2 + 12 * i)[0] for i in range(3)),
+                *struct.unpack_from(order + 'I', new, ifd + 38)))
+
+    def test_photo_without_exif(self):
+        new = pf.jpeg_with_orientation(self.jpeg(self.JFIF), 6)
+        self.assertTrue(new.startswith(b'\xff\xd8' + self.JFIF + b'\xff\xe1'))
+        self.assertTrue(new.endswith(self.REST))
+        self.assertTrue(pf.jpeg_with_orientation(self.jpeg(), 6).startswith(b'\xff\xd8\xff\xe1'))
+
+    def test_xmp_orientation(self):
+        def xmp(value):
+            body = pf.XMP_HEADER + f'<a tiff:Orientation="{value}"/><tiff:Orientation>{value}</tiff:Orientation>'.encode()
+            return b'\xff\xe1' + struct.pack('>H', len(body) + 2) + body
+        self.assertIn(xmp(8), pf.jpeg_with_orientation(self.jpeg(xmp(1)), 8))
+
+    def test_refused(self):
+        full = pf.exif_segment(self.tiff('<', (0x10F, 4, 1, 5), tail=bytes(0xFFFF - 40)))
+        for data in (b'GIF89a', b'\xff\xd8\xff\xdb', self.jpeg(full),
+                     self.jpeg(pf.exif_segment(b'II*\0\xff\xff\0\0')), self.jpeg(pf.exif_segment(b'??'))):
+            with self.assertRaises(pf.PhotoFrameError):
+                pf.jpeg_with_orientation(data, 6)
+
+
+@unittest.skipIf(Image is None, 'Pillow is not installed')
+class RotatePhotoTest(unittest.TestCase):
+    KEY = '2026-03-01'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.photos = os.path.join(self.root, 'photos')
+        self.frame = os.path.join(self.root, 'frame')
+        self.photo = os.path.join(self.photos, '2026-03-01 10.00.00.jpg')
+        save_photo(self.photo, (64, 48), taken='2026:03:01 10:00:00')
+        self.plain = os.path.join(self.photos, '2026-03-01 11.00.00.jpg')
+        Image.new('RGB', (64, 48), (10, 200, 30)).save(self.plain)  # no EXIF at all
+        os.utime(self.photo, (1_000_000_000, 1_000_000_000))
+        self.config = os.path.join(self.root, 'folders.cfg')
+        with open(self.config, 'w') as f:
+            f.write(self.photos)
+        url = make_geonames_source(os.path.join(self.root, 'geonames-source'))
+        self.manifest_path = pf.prepare_day_set(self.config, self.frame, 100, 10, DAY_END, (32, 32), 10 ** 9, seed=1,
+                                                now=datetime.datetime(2026, 11, 25, 4, 0), geonames_url=url, log=silent)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rotate(self, path, degrees):
+        pf.rotate_photo(self.frame, self.KEY, pf.photo_id(path), degrees, (32, 32), silent)
+
+    def entry(self, path):
+        with open(self.manifest_path) as f:
+            return next(p for p in json.load(f)['photos'] if p['id'] == pf.photo_id(path))
+
+    def cached_size(self, path):
+        with Image.open(os.path.join(self.frame, 'cache', self.KEY, pf.photo_id(path) + '.jpg')) as image:
+            return image.size
+
+    def test_original_cache_and_set(self):
+        backup = os.path.join(self.root, 'backup.jpg')
+        os.link(self.photo, backup)
+        with open(self.photo, 'rb') as f:
+            data = pf.without_metadata(f.read())
+        self.assertEqual((32, 24), self.cached_size(self.photo))
+        self.rotate(self.photo, 90)
+        self.assertEqual((6, (64, 48)), pf.read_orientation(self.photo))
+        with open(self.photo, 'rb') as f:
+            self.assertEqual(data, pf.without_metadata(f.read()))
+        self.assertEqual(1_000_000_000, os.stat(self.photo).st_mtime)
+        with Image.open(self.photo) as image:
+            self.assertEqual('2026-03-01T10:00:00', pf.read_exif(image).taken)
+        self.assertEqual((24, 32), self.cached_size(self.photo))
+        entry = self.entry(self.photo)
+        self.assertEqual((24, 32, 6), (entry['w'], entry['h'], entry['o']))
+        self.assertEqual(1, self.entry(self.plain)['o'])
+        self.assertEqual((1, (64, 48)), pf.read_orientation(backup))
+        self.assertEqual(sorted([os.path.basename(self.photo), os.path.basename(self.plain)]),
+                         sorted(os.listdir(self.photos)))
+
+    def test_rotations_add_up(self):
+        for degrees, orientation in ((90, 6), (180, 8), (90, 1), (270, 8)):
+            self.rotate(self.photo, degrees)
+            self.assertEqual(orientation, pf.read_orientation(self.photo)[0])
+
+    def test_photo_without_exif(self):
+        self.rotate(self.plain, 270)
+        self.assertEqual(8, pf.read_orientation(self.plain)[0])
+        self.assertEqual((24, 32), self.cached_size(self.plain))
+
+    def test_photo_that_is_not_resized(self):
+        shutil.rmtree(os.path.join(self.frame, 'cache'))
+        self.rotate(self.photo, 90)
+        self.assertEqual(6, pf.read_orientation(self.photo)[0])
+
+    def test_failure_leaves_the_photo(self):
+        with open(self.photo, 'rb') as f:
+            data = f.read()
+        damaged = data.replace(b'Exif\0\0MM', b'Exif\0\0XX').replace(b'Exif\0\0II', b'Exif\0\0XX')
+        self.assertNotEqual(data, damaged)
+        with open(self.photo, 'wb') as f:
+            f.write(damaged)
+        with self.assertRaises(pf.PhotoFrameError):
+            self.rotate(self.photo, 90)
+        with open(self.photo, 'rb') as f:
+            self.assertEqual(damaged, f.read())
+        self.assertEqual(2, len(os.listdir(self.photos)))
+        self.assertEqual((32, 24), self.cached_size(self.photo))
+
+    def test_failure_after_the_rotation(self):
+        for error in (OSError('flash drive'), pf.Stopped()):
+            before = pf.read_orientation(self.photo)[0]
+            with mock.patch.object(pf, 'resize_photo', side_effect=error):
+                with self.assertRaises(pf.RotatedNotShown):
+                    self.rotate(self.photo, 90)
+            self.assertEqual(pf.turned_orientation(before, 90), pf.read_orientation(self.photo)[0])
+            # the old resized photo is gone, so the next use of the photo resizes it again
+            cache = pf.Cache(os.path.join(self.frame, 'cache'), (32, 32), pf.GeoNames(self.root, silent), silent)
+            self.assertNotIn(pf.photo_id(self.photo), cache.ready(self.KEY))
+            record = cache.ensure(pf.find_in_index(self.frame, self.KEY, pf.photo_id(self.photo)))
+            self.assertEqual(pf.read_orientation(self.photo)[0], record['o'])
+
+    def test_failure_of_the_set_keeps_the_resized_photo(self):
+        with mock.patch.object(pf, 'update_in_set', side_effect=OSError('flash drive')):
+            with self.assertRaises(pf.RotatedNotShown):
+                self.rotate(self.photo, 90)
+        self.assertEqual(6, pf.read_orientation(self.photo)[0])
+        self.assertEqual((24, 32), self.cached_size(self.photo))
+
+    def test_failure_after_the_rotation_has_its_exit_code(self):
+        messages = []
+        arguments = ['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0', 'rotate-photo',
+                     '--day-key', self.KEY, '--id', pf.photo_id(self.photo), '--degrees', '90']
+        with mock.patch.object(pf, 'resize_photo', side_effect=OSError('flash drive')):
+            self.assertEqual(pf.EXIT_NOT_SHOWN, pf.main(arguments, messages.append))
+        self.assertTrue(messages[-1].startswith(f'not shown: {self.photo} is rotated'), messages)
+
+    def test_owner_stays(self):
+        st = os.stat(self.photo)
+        with mock.patch.object(pf.os, 'chown') as chown:
+            pf.write_orientation(self.photo, 6, silent)
+        chown.assert_called_once_with(os.path.join(os.path.realpath(self.photos), '.rotate-2026-03-01 10.00.00.jpg'),
+                                      st.st_uid, st.st_gid)
+
+    def test_owner_that_cannot_be_set(self):
+        messages = []
+        with mock.patch.object(pf.os, 'chown', side_effect=[PermissionError(), None]) as chown:
+            pf.write_orientation(self.photo, 6, messages.append)
+        self.assertEqual((-1, os.stat(self.photo).st_gid), chown.call_args.args[1:])
+        self.assertEqual([], messages)
+        with mock.patch.object(pf.os, 'chown', side_effect=PermissionError()):
+            pf.write_orientation(self.photo, 3, messages.append)
+        self.assertEqual(3, pf.read_orientation(self.photo)[0])
+        self.assertEqual(1, len(messages), messages)
+        self.assertIn('does not keep its owner', messages[0])
+
+    def test_link_stays_a_link(self):
+        link = os.path.join(self.root, 'link.jpg')
+        os.symlink(self.photo, link)
+        pf.write_orientation(link, 6, silent)
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(6, pf.read_orientation(self.photo)[0])
+
+    def test_command_line(self):
+        messages = []
+        arguments = ['--dir', self.frame, '--size', '32x32', '--memory-limit-mb', '0', 'rotate-photo',
+                     '--day-key', self.KEY, '--id', pf.photo_id(self.photo), '--degrees', '180']
+        self.assertEqual(0, pf.main(arguments, messages.append), messages)
+        self.assertEqual([f'rotated {self.photo} by 180 degrees, orientation 1 -> 3'], messages)
+        os.remove(self.photo)
+        self.assertEqual(pf.EXIT_FAILED, pf.main(arguments, messages.append))
 
 
 if __name__ == '__main__':

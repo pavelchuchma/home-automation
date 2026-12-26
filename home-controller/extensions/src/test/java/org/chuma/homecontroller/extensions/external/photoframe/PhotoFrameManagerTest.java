@@ -400,4 +400,62 @@ public class PhotoFrameManagerTest {
         processes.get(2).end();
         awaitIdle(manager);
     }
+
+    @Test
+    public void rotationTellsItsState() throws InterruptedException {
+        PhotoFrameManager manager = manager(true);
+        long first = manager.rotatePhoto(DAY_A, PHOTO_1, 90);
+        long second = manager.rotatePhoto(DAY_A, PHOTO_1, 270);
+        Assert.assertNotEquals(first, second);
+        awaitStarted(1);
+        Assert.assertEquals(List.of("rotate-photo", "--day-key", DAY_A, "--id", PHOTO_1, "--degrees", "90"),
+                started.get(0).subList(started.get(0).indexOf("rotate-photo"), started.get(0).size()));
+        Assert.assertEquals(PhotoFrameManager.RotationState.RUNNING, manager.rotationState(first));
+        processes.get(0).end();
+        awaitStarted(2);
+        Assert.assertEquals(PhotoFrameManager.RotationState.DONE, manager.rotationState(first));
+        Assert.assertEquals(PhotoFrameManager.RotationState.RUNNING, manager.rotationState(second));
+        processes.get(1).end();
+        awaitIdle(manager);
+        Assert.assertEquals(PhotoFrameManager.RotationState.DONE, manager.rotationState(second));
+        Assert.assertNull(manager.rotationState(1));
+    }
+
+    @Test
+    public void rotationThatFails() throws InterruptedException {
+        PhotoFrameManager manager = new PhotoFrameManager(config, command -> {
+            throw new IOException("no python");
+        }, true);
+        long ticket = manager.rotatePhoto(DAY_A, PHOTO_1, 90);
+        awaitIdle(manager);
+        Assert.assertEquals(PhotoFrameManager.RotationState.FAILED, manager.rotationState(ticket));
+    }
+
+    @Test
+    public void rotationStateFollowsTheExitCode() throws InterruptedException {
+        int[] exitCodes = {1, PhotoFrameManager.EXIT_NOT_SHOWN};
+        PhotoFrameManager manager = new PhotoFrameManager(config, command -> {
+            FakeProcess process = new FakeProcess(exitCodes[processes.size()], "");
+            processes.add(process);
+            process.end();
+            return process;
+        }, true);
+        long failed = manager.rotatePhoto(DAY_A, PHOTO_1, 90);
+        long notShown = manager.rotatePhoto(DAY_A, PHOTO_1, 90);
+        awaitStarted(2);
+        awaitIdle(manager);
+        Assert.assertEquals(PhotoFrameManager.RotationState.FAILED, manager.rotationState(failed));
+        Assert.assertEquals(PhotoFrameManager.RotationState.NOT_SHOWN, manager.rotationState(notShown));
+    }
+
+    @Test
+    public void malformedRotationsAreRefused() {
+        PhotoFrameManager manager = manager(true);
+        Assert.assertThrows(IllegalArgumentException.class, () -> manager.rotatePhoto("../x", PHOTO_1, 90));
+        Assert.assertThrows(IllegalArgumentException.class, () -> manager.rotatePhoto(DAY_A, null, 90));
+        for (int degrees : new int[]{0, 45, -90, 360}) {
+            Assert.assertThrows(IllegalArgumentException.class, () -> manager.rotatePhoto(DAY_A, PHOTO_1, degrees));
+        }
+        Assert.assertFalse(manager.isRunning());
+    }
 }

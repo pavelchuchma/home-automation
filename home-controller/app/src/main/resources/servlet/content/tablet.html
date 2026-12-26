@@ -23,6 +23,7 @@
     <img class="photo" alt="">
     <p class="message" hidden></p>
     <p class="loading" hidden></p>
+    <p class="failure" hidden></p>
     <div class="confirm" hidden>
         <p>Tuto fotku už nikdy nezobrazovat?</p>
         <button type="button" data-action="confirm-block">Nezobrazovat</button>
@@ -35,14 +36,20 @@
     </div>
     <div class="caption"></div>
     <div class="buttons">
-        <button type="button" data-action="previous" title="Předchozí">&#x2039;</button>
-        <button type="button" data-action="day" title="Tento den">&#x1F4C5;</button>
-        <button type="button" data-action="random" title="Zpět na náhodné fotky">&#x1F500;</button>
-        <button type="button" data-action="share" title="Stáhnout do telefonu">&#x1F4F2;</button>
-        <button type="button" data-action="block" title="Už nezobrazovat">&#x1F6AB;</button>
-        <button type="button" data-action="camera" title="Kamera u dveří">&#x1F3A5;</button>
-        <button type="button" data-action="home" title="Domů">&#x1F3E0;</button>
-        <button type="button" data-action="next" title="Další">&#x203A;</button>
+        <div class="main">
+            <button type="button" data-action="home" title="Domů">&#x1F3E0;</button>
+            <button type="button" data-action="camera" title="Kamera u dveří">&#x1F3A5;</button>
+            <button type="button" data-action="day" title="Tento den">&#x1F4C5;</button>
+            <button type="button" data-action="random" title="Zpět na náhodné fotky">&#x1F500;</button>
+            <button type="button" data-action="share" title="Stáhnout do telefonu">&#x1F4F2;</button>
+            <button type="button" data-action="block" title="Už nezobrazovat">&#x1F6AB;</button>
+        </div>
+        <div class="answer">
+            <button type="button" data-action="save-turn">Uložit</button>
+            <button type="button" data-action="cancel-turn">Zrušit</button>
+        </div>
+        <button type="button" data-action="turn-left" title="Otočit doleva"><svg viewBox="0 0 24 24"><path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+        <button type="button" data-action="turn-right" title="Otočit doprava"><svg viewBox="0 0 24 24"><path d="M23 4v6h-6M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
     </div>
 </div>
 <div id="doorCamera" hidden>
