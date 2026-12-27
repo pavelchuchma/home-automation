@@ -1251,6 +1251,8 @@ for the door camera". Class and file names are proposals. One camera for now (po
   `/nodes`), one tap, no confirmation, far from each other.
 - Home goes to the console (as in the photo frame) and mutes the entrance PIR for 3 minutes.
   A ring during that time shows the camera again.
+  (2026-12-27: the mute is 10 s, on the owner's word. With 3 minutes, movement at the door
+  showed nothing on the tablet for 3 minutes after every Home.)
 - Activity of the vestibule PIRs `pirZadHVch` ("Zadveri hore vchod") or `pirZadHCh` ("Zadveri
   hore chodba") mutes the entrance PIR for 3 minutes: somebody who leaves the house walks
   through the vestibule first and does not wake the tablet.

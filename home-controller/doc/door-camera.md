@@ -216,9 +216,12 @@ The view is on while one of its parts holds:
 | door opener | the door button of the view | 30 s after the press |
 
 - **Mute:** an edge of a vestibule PIR (`pirZadHVch`, `pirZadHCh`) or the Home button mutes
-  the entrance PIR for 3 minutes. Somebody who leaves the house walks through the vestibule
+  the entrance PIR for 10 s. Somebody who leaves the house walks through the vestibule
   first and does not start a view. A muted PIR neither starts nor holds a view; a ring is not
   touched. A PIR still active when the mute runs out starts nothing, only its next activation.
+  It was 3 minutes until 2026-12-27; with that, movement at the door showed nothing for
+  3 minutes after every Home. The vestibule PIRs are not bound at present
+  (`doorCameraVestibule` in `PiConfigurator`), so only Home mutes.
 - **Limit:** after a movement view ran into its 3 minutes, the PIR starts a view again only
   when it was inactive for 60 s before the activation.
 - **Home** ends the whole view and mutes the PIR; a ring right after it shows the camera again.

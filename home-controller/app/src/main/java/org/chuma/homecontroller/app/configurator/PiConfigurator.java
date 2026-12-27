@@ -1043,7 +1043,7 @@ public class PiConfigurator extends AbstractConfigurator {
             return null;
         }
         DoorCameraController.Config config = new DoorCameraController.Config(
-                Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofMinutes(3),
+                Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofSeconds(10),
                 Duration.ofMinutes(3), Duration.ofSeconds(60));
         return new DoorCameraController(config, screen, Clock.systemDefaultZone());
     }
