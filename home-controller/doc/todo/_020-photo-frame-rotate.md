@@ -2,13 +2,17 @@
 id: 020
 title: Photo frame, rotate the original of the photo on the screen
 type: enhancement
-status: in-testing
+status: done
 priority: low
 component: app
 created: 2026-12-26
+resolved: 2026-12-27
 ---
 
 # Photo frame: rotate the original of the photo on the screen
+
+Status 2026-12-27 (closed): the checks on the devices are done by the owner on the deployed
+application. The change is committed as `10df07c`. Closed, see [Resolution](#resolution).
 
 Status 2026-12-26: agreed with the owner, implemented and deployed, the tablet page reloaded. Not
 committed. Open: the checks on the tablet at the end; no real photo was rotated yet.
@@ -70,13 +74,14 @@ In a sample of 250 photos it refused 28.
 3. ✅ The page. Tried in headless Chrome on the Mac against a stub server that calls the real
    script on made-up photos: cancel, save, failure, day view, two rotations at once, time out.
 4. ✅ `doc/photo-frame.md`, `RaspberryPI/Install.md` §16, `CLAUDE.md`.
-5. ⏳ `exiftool` on the Pi, deploy, reload of the tablet page, checks below.
+5. ✅ `exiftool` on the Pi, deploy, reload of the tablet page, checks below.
    2026-12-26: `exiftool` 12.57 installed; the script tests pass on the Pi on temporary files
    (Pillow 9.4), except one that needs the source tree. Deployed with `deploy-pi.sh`, no light
    was on; the log of the start holds only the known Robonect ERROR. Page reloaded with
    `show_page.py`.
    2026-12-26 (evening): the fix of "Refused photos" done, tested and
    deployed, the page reloaded, `exiftool` removed from the Pi. Open: the checks below.
+   2026-12-27: the checks below are done by the owner.
 
 ## Code review (2026-12-26)
 
@@ -112,6 +117,23 @@ view case); that script is not in the repository.
 
 ## To check on the devices
 
-- Touch of the buttons and the look of the turned photo on the tablet.
-- A rotation with the photo disk spun down.
-- The rotated original on a computer.
+Checked by the owner on 2026-12-27.
+
+- ✅ Touch of the buttons and the look of the turned photo on the tablet.
+- ✅ A rotation with the photo disk spun down.
+- ✅ The rotated original on a computer.
+
+## Resolution
+
+Closed on 2026-12-27.
+
+- ↺ ↻ at the right edge of the photo frame turn the photo; "Uložit" writes the turn to the
+  EXIF orientation of the original (`photoFrame.py rotate-photo`, code of our own, no
+  `exiftool`) and the resized photo is made again. `POST /rest/photoframe/rotate` answers
+  with a ticket and the page asks for its state.
+- Commit: `10df07c`.
+- Tests: `RotatePhotoTest` in `test_photo_frame.py`, `PhotoFrameManagerTest`,
+  `PhotoFrameRotationTest`.
+- Tested by the owner on the deployed application, see "To check on the devices".
+- Left as they are: item 6 of the code review and the known gap of its item 2.
+- Documentation: `doc/photo-frame.md` ("Rotation").

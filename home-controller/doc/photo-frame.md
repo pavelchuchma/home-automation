@@ -5,7 +5,7 @@ how home-controller turns the tablet screen off and on by presence, and how to r
 the log. The door camera view of the same page is in [door-camera.md](door-camera.md).
 Design, decisions and the history of the implementation in
 `doc/todo/008-photo-frame.md`; the download of a photo to a phone in
-`doc/todo/_019-photo-frame-qr-download.md`, the rotation in `doc/todo/020-photo-frame-rotate.md`. The tablet itself (FreeKiosk, its REST API, the device)
+`doc/todo/_019-photo-frame-qr-download.md`, the rotation in `doc/todo/_020-photo-frame-rotate.md`. The tablet itself (FreeKiosk, its REST API, the device)
 is described in `../tablet/README.md` at the repo root; installation on the Pi in
 `../RaspberryPI/Install.md` §16.
 

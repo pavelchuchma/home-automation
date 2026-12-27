@@ -106,7 +106,7 @@ Other notable directories:
   PIRs over FreeKiosk, quiet hours, the parked mode, the wake for a door
   view), the options and the log lines. Design in
   `doc/todo/008-photo-frame.md`, `doc/todo/_019-photo-frame-qr-download.md` and
-  `doc/todo/020-photo-frame-rotate.md`.
+  `doc/todo/_020-photo-frame-rotate.md`.
 - `doc/door-camera.md` — the door cameras: a separate Raspberry Pi Zero 2 W
   with two HP Webcam HD 3300, each streaming MJPEG with its own `ustreamer`
   (ports 8080 and 8081) over a USB hub with built-in Ethernet, Wi-Fi as
