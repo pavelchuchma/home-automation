@@ -2,13 +2,18 @@
 id: 018
 title: Door camera in the console, the stream through home-controller
 type: enhancement
-status: in-progress
+status: in-testing
 priority: medium
 component: app
 created: 2026-12-24
 ---
 
 # Door camera in the console, the stream through home-controller
+
+Status 2026-12-27 (deployed): both commits are on the house Pi since 14:12 and checked there
+as far as it goes without the owner, see step 7. Left for the owner: a look at the tablet
+(delay, the swap of the connections, daylight) and at a phone, on the Wi-Fi and over the VPN,
+and the door opener of the console (not pressed in the checks, it opens the door).
 
 Status 2026-12-27 (after the code review): the findings of the review are worked in, see
 [Code review](#code-review-2026-12-27): 14 unit tests of `DoorCameraHandlerTest` and 60
@@ -177,8 +182,35 @@ watch for a stuck status poll while the camera is shown.
    2026-12-27: also `doc/photo-frame.md` (the console buttons, the option) and
    `RaspberryPI/Install.md` §16 (the option is the address for home-controller; the value
    on the Pi stays).
-7. ⬜ Deploy only when the owner asks; the owner checks on the tablet (latency, two
+7. ⏳ Deploy only when the owner asks; the owner checks on the tablet (latency, two
    connections at the swap, 30 fps full screen) and on the phone over the VPN.
+
+   2026-12-27: deployed with `deploy-pi.sh` at 14:12 on the owner's order (the lights that
+   were on, Prádelna 2 and 3, were set again). The start is clean: the only ERROR kind of the
+   new log, `Failed to refresh Robonect state`, is in every log before the deploy too. Checked
+   on the deployed application:
+   - `GET /rest/doorcamera` gives the path; the stream through home-controller has the
+     content type of the camera and 29.7 fps (42 Mbit/s in daylight); also over the VPN
+     address of the Pi.
+   - Headless Chrome on the Mac, 19 checks pass: the console shows 🎥, the picture of the
+     real camera (1280 × 800) arrives 0.1 s after the button, the connection is replaced
+     every 5 s with at most 2 clients on the camera and the picture stays, 🏠 closes the
+     view and the camera loses its client; the same through the shell page `/tablet`. The
+     door opener was not pressed and the sign of life of the page was blocked, so the screen
+     control of the tablet did not see the Mac.
+   - The wall tablet: its page was still the one loaded before the deploy. In the first
+     view after it (movement, 14:14 to 14:16) the camera logged only clients with the address
+     of the home Pi, a new one every 5 s; before the deploy they had the address of the
+     tablet. So the old page takes the stream through home-controller too.
+   - No `Door camera stream` WARN and no `failed to process` in the log after all of it.
+   - Delay: measured on the Pi and on a Mac on Wi-Fi, numbers in `doc/door-camera.md`
+     ("Stream through home-controller"). No difference to the direct way with one viewer;
+     with the tablet and the Mac watching at once the Mac fell up to 1 s behind for some
+     seconds (finding 1 of the review, or the Wi-Fi itself).
+
+   ⬜ Left for the owner: the view on the tablet itself (delay, daylight, the page after its
+   reload), a phone on the Wi-Fi and over the VPN (the size of the buttons, the zoom, the
+   delay), and 🚪 of the console.
 
 ## Code review (2026-12-27)
 

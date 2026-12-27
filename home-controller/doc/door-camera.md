@@ -193,6 +193,10 @@ screen for a view are not tried yet; the list is in todo 008, "To check on the t
 
 Status 2026-12-27: the stream goes through home-controller and the console has its own view
 (todo 018); covered by unit tests against a fake camera and checked in headless Chrome.
+Deployed the same day; the first view of the tablet after it (movement, with the page still
+loaded from before the deploy) took the stream through home-controller: the camera logged
+only clients with the address of the home Pi, a new one every 5 s. Not looked at on the
+tablet or on a phone yet.
 
 The tablet page `/tablet` ([photo-frame.md](photo-frame.md)) has the camera as a layer above
 the console and the photo frame. `DoorCameraController` in home-controller decides when it
@@ -299,9 +303,19 @@ where the camera Pi is not reachable, and the stream is on the same server as th
 - The stream now counts into the 6 connections a browser opens to one server: 2 streams while
   the page replaces the connection, the status requests of the console and the photos of the
   frame. The console stops its status requests while its view is shown.
-- Not measured yet: the delay the hop adds on the tablet (estimate 1 to 10 ms, both Pis are
-  on wired Ethernet), and the stream on a phone over the VPN (about 5 Mbit/s per viewer).
-- The estimate holds only for a viewer whose link is faster than the stream. On a slower
+- Measured on 2026-12-27 in daylight (frames of about 177 KB, 42 Mbit/s), as the age of a
+  frame at its arrival (the `X-Timestamp` of `ustreamer`), in connections of 5 s:
+  - on the home Pi itself: 30 fps both ways; a frame is 3 to 16 ms old straight from the
+    camera and 7 to 20 ms through home-controller, with a single frame of about 150 ms every
+    few seconds;
+  - on a Mac on Wi-Fi: 30 fps both ways and no difference in the age that could be told from
+    the noise of the Wi-Fi (single frames of 100 to 400 ms late on either way);
+  - the same Mac while the tablet showed the camera too (two viewers on the Wi-Fi, 84 Mbit/s):
+    8 to 25 fps for the first 5 s and frames up to 1 s old, then 30 fps again. The direct
+    way was not measured in that moment.
+- Not measured yet: the delay as seen on the tablet, and the stream on a phone over the VPN
+  (from the Mac over the VPN address the stream came at about 6.5 Mbit/s).
+- The numbers hold only for a viewer whose link is faster than the stream. On a slower
   link (a phone over the VPN, the tablet on weak Wi-Fi in daylight) the frames wait in the
   buffers of two connections instead of one, so the picture can fall behind and jump back to
   now with each new connection, every 5 s. If that shows, the answer is a snapshot mode
@@ -377,7 +391,9 @@ INFO  Door camera stream: the camera sends again
 5 s, or the connection broke) are a WARN only for the first failure after a connection that
 got data, as a page asks again every few seconds; the failures that follow are DEBUG
 (`still failing, …`), until `the camera sends again`. A page that is gone is DEBUG too. No
-line says that somebody watches.
+line says that somebody watches. The DEBUG lines are not written by the application as it
+is set up (`logback.xml` has `org.chuma.homecontroller.app` at INFO); who watched and when
+is in the journal of `ustreamer` on the camera Pi (`Registered client`).
 
 ### Tests
 
