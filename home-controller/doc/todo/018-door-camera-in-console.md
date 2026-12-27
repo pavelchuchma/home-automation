@@ -305,6 +305,18 @@ refresh...` a few times when the console comes back from the page cache of the b
 request that was in flight. The refresh goes on: 5 status requests in 4 s after each way of
 return (Back, 🏠, `history.back()`), the page restored from the cache every time.
 
+Deployed with `deploy-pi.sh` at 16:38 (the six lights that were on were set again); the start
+is clean, the only ERROR kind is again `Failed to refresh Robonect state`. Checked on the
+deployed application in headless Chrome, 19 checks pass: 🎥 of the console goes to `/camera`
+and the picture of the real camera (1280 × 800) arrives and stays over a swap of the
+connection; Back returns to the console and the camera loses its client; Forward shows the
+camera again; 🏠 returns; the page opened by its address shows the picture and 🏠 goes to
+the console; the shell page `/tablet` still opens its own view. The door opener was not
+pressed. No `Door camera stream` warning and no `failed to process` in the log afterwards.
+
+⬜ Left for the owner, as in step 7: the page on a phone (Wi-Fi and VPN, Back of the phone,
+a shortcut to `/camera`), 🚪 of the page, and the view on the tablet.
+
 ## Later, not part of this issue
 
 - The camera Pi accepts ports 8080/8081 only from the home Pi (firewall), recorded in
