@@ -170,8 +170,8 @@ Phones and computers open `/` and never see the frame.
   (only when home-controller has one). The console shows 📷 only inside `/tablet`: the
   shell sets the body classes `in-tablet` and `has-camera` of the console document at every
   load of the iframe, and the buttons call `window.tabletShell` of the shell
-  (`addTabletButtons()` in `floorPlan.js`). Outside the shell 🎥 opens the camera view of
-  the console itself ([door-camera.md](door-camera.md#view-in-the-console)).
+  (`addTabletButtons()` in `floorPlan.js`). Outside the shell 🎥 goes to the camera
+  page `/camera` ([door-camera.md](door-camera.md#camera-page)).
 - The door camera covers the console or the frame and gives the view back afterwards
   ([door-camera.md](door-camera.md#page)); its 📷 button goes to the frame whatever it covered. The frame is paused meanwhile (`pause()`,
   `resume()`): it keeps its photo and its day view, and the time of the photo, or the time

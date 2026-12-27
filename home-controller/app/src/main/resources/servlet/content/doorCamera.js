@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Door camera view of the tablet shell and of the console: the MJPEG stream of the camera, passed through by
+ * Door camera view of the tablet shell and of the camera page: the MJPEG stream of the camera, passed through by
  * home-controller, with the buttons Home, photos (tablet shell only) and door opener over it. The stream is an image
  * element that exists only while the view is shown, so the camera sends nothing otherwise. The page decides when the
  * view is shown.

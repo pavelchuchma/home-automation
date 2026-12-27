@@ -10,6 +10,12 @@ created: 2026-12-24
 
 # Door camera in the console, the stream through home-controller
 
+Status 2026-12-27 (camera page): the owner tried the console view and Back of the browser
+left the console instead of closing the camera. The view of the console is now a page of its
+own, `/camera`; see [Camera on its own page](#camera-on-its-own-page-2026-12-27). What the
+steps and the review say about the view inside the console (the layer, `Status.pause()`, the
+`z-index`) holds only for the first deploy.
+
 Status 2026-12-27 (deployed): both commits are on the house Pi since 14:12 and checked there
 as far as it goes without the owner, see step 7. Left for the owner: a look at the tablet
 (delay, the swap of the connections, daylight) and at a phone, on the Wi-Fi and over the VPN,
@@ -88,6 +94,10 @@ too.
 - The tablet's own logic does not change: `streamUrl` present = there is a camera.
 
 ### Console outside the tablet (`floorPlan.*`)
+
+❌ 2026-12-27: the view inside the console was built and deployed, then replaced by the camera
+page, see [Camera on its own page](#camera-on-its-own-page-2026-12-27). The button, the body
+class and the door opener action stay as written here.
 
 - `floorPlan.html`: loads `doorCamera.css` and `doorCamera.js`, and has a
   `<div id="doorCamera" hidden>` with the message, 🏠 and 🚪 (no 📷).
@@ -251,6 +261,49 @@ HTTP/1.0 client, every blocking call bounded (connect 2 s, read 5 s, write 30 s)
 
 Checked again in headless Chrome after the fixes, with 4 more checks for the hidden page:
 60 of 60 pass.
+
+## Camera on its own page (2026-12-27)
+
+The owner, after the first deploy: Back of the browser does not close the camera. The view
+was a layer of the console page, so the browser had nothing to go back to and left the
+console. Decided with the owner: the camera of the console is a page of its own.
+
+- ✅ `/camera` (`camera.html`, `camera.js`), registered by `PiConfigurator` only with a door
+  camera. The 🎥 button of the console goes there (`location.assign`); inside the tablet
+  shell it still calls the shell.
+- ✅ The page holds what the layer did: the stream, 🏠, 🚪 by the servlet action, 60 s
+  without a touch, no stream while hidden. 🏠 and the 60 s go back in the history when the
+  page was opened from the console, and to the console when it was opened by its address
+  (a shortcut on a phone). A hidden page now only drops the stream and takes it again when
+  shown, as the page has nothing else to show.
+- ✅ Removed from the console: the layer in `floorPlan.html`, its code in `floorPlan.js`,
+  the rules in `floorPlan.css`, and `Status.pause()` / `resume()`, which nothing uses any
+  more (the console is not loaded while the camera page is shown).
+- ✅ The page has a `viewport`, so on a phone the buttons have their full size (they were
+  120 px of a 980 px wide layout in the console) and the picture can be zoomed.
+- Alternative not taken: keep the layer and add a history entry when it opens. Less code,
+  but no address for a shortcut, and a reload with the view open leaves an empty step in the
+  history.
+
+Checked in headless Chrome against the local server with a fake camera, 45 of 46 checks pass:
+- the console has no camera layer; 🎥 goes to `/camera`, the picture arrives through
+  home-controller, no status request of the console meanwhile; 🚪 calls only the servlet
+  action;
+- Back of the browser returns to the console, which draws and asks for the status again, and
+  the camera loses its client; Forward shows the camera again; 🏠 goes back in the history
+  without a new entry;
+- a hidden page takes no stream and shows the picture again afterwards; 60 s without a touch
+  (restarted by a touch) return to the console;
+- opened by its address: the picture, 🏠 goes to the console and the camera page is not left
+  in the history;
+- without a door camera: no button, `/camera` and `/camera.html` end in the console;
+- phone (390 × 844): the page is 390 px wide, both buttons inside the window;
+- tablet shell: 🎥 of the console opens the view of the shell and the console stays on `/`.
+
+The one that fails is "no page errors": `status.js` logs its `Refresh inProgress, skipping the
+refresh...` a few times when the console comes back from the page cache of the browser with a
+request that was in flight. The refresh goes on: 5 status requests in 4 s after each way of
+return (Back, 🏠, `history.back()`), the page restored from the cache every time.
 
 ## Later, not part of this issue
 

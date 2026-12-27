@@ -55,13 +55,6 @@ body:not(.has-camera) .tabletButtons button[data-action="camera"] {
     display: none;
 }
 
-/* door camera view of the console: above the settings sheets; the page can be zoomed on a phone, so the gestures
-   stay. Overrides doorCamera.css, which is loaded before this file. */
-#doorCamera {
-    z-index: 200;
-    touch-action: auto;
-}
-
 .tabletButtons {
     display: flex;
     gap: 4px;

@@ -968,6 +968,8 @@ public class PiConfigurator extends AbstractConfigurator {
             wsHandlers.add(new DoorCameraWebSocketHandler(doorCameraController));
             handlers.add(new DoorCameraHandler(doorCameraController, bzucakAction,
                     OptionsSingleton.get(DOOR_CAMERA_STREAM_URL)));
+            // the camera as a page of its own, opened by the camera button of the console
+            handlers.add(new StaticPage("/camera", "/camera.html", null));
         }
         // shell page of the wall tablet: console and photo frame; not linked from the other pages
         handlers.add(new StaticPage("/tablet", "/tablet.html", null));

@@ -1,4 +1,4 @@
-/* door camera view: covers the console and the photo frame in the tablet shell, the page in the console */
+/* door camera view: covers the console and the photo frame in the tablet shell, and is all of the camera page */
 #doorCamera[hidden],
 #doorCamera .message[hidden] {
     display: none;
@@ -69,4 +69,14 @@
 #doorCamera button[data-action="open"].lit {
     border-color: #fff;
     background: rgba(40, 160, 60, 0.9);
+}
+
+/* camera page: black also while the view is stopped; the picture can be zoomed with the fingers there */
+body.cameraPage {
+    margin: 0;
+    background: #000;
+}
+
+body.cameraPage #doorCamera {
+    touch-action: auto;
 }

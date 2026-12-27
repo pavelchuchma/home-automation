@@ -9,16 +9,8 @@ let toolbar;
 let floorImages = [];
 
 const DOOR_CAMERA_PATH = '/rest/doorcamera';
-// the relay only: the door opener of /rest/doorcamera also shows the camera on the wall tablet
-const DOOR_OPENER_PATH = '/rest/servletActions/action?id=openDoor&action=perform';
-// the camera view closes after this time without a touch
-const CAMERA_SECONDS = 60;
-const CAMERA_ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
-// path of the camera stream; null = home-controller has no door camera
-let cameraStreamUrl = null;
-let doorCamera = null;
-let cameraShown = false;
-let cameraTimer = null;
+// the door camera as a page of its own, see camera.js
+const CAMERA_PAGE_PATH = '/camera';
 
 window.onload = function () {
     try {
@@ -86,7 +78,7 @@ function onLoadContinue(floors) {
 
 /**
  * Photo frame and door camera buttons below the widgets. The photo frame one is visible only in the wall tablet
- * shell (see tablet.js), which also has the camera view there; elsewhere the page shows its own camera view.
+ * shell (see tablet.js), which also has the camera view there; elsewhere the camera button goes to the camera page.
  */
 function addTabletButtons(table) {
     const buttons = table.appendChild(document.createElement('tr')).appendChild(document.createElement('td'))
@@ -95,7 +87,7 @@ function addTabletButtons(table) {
     const definitions = [
         {action: 'frame', label: '\u{1F4F7}', title: 'Fotky', run: shell => shell?.showFrame()},
         {action: 'camera', label: '\u{1F3A5}', title: 'Kamera u dveří',
-            run: shell => (shell !== undefined) ? shell.openCamera() : openCamera()},
+            run: shell => (shell !== undefined) ? shell.openCamera() : location.assign(CAMERA_PAGE_PATH)},
     ];
     for (const definition of definitions) {
         const button = buttons.appendChild(document.createElement('button'));
@@ -117,57 +109,11 @@ async function findDoorCamera() {
         }
         const state = await response.json();
         if (state.streamUrl) {
-            cameraStreamUrl = state.streamUrl;
             document.body.classList.add('has-camera');
         }
     } catch (e) {
         console.warn('Door camera request failed', e);
     }
-}
-
-/** The camera view of the page, on demand only: nothing here follows the door bell. */
-function openCamera() {
-    if (cameraStreamUrl === null || cameraShown) {
-        return;
-    }
-    if (doorCamera === null) {
-        doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: closeCamera, onOpen: openDoor});
-        CAMERA_ACTIVITY_EVENTS.forEach(type => document.addEventListener(type, restartCameraTimer, {passive: true}));
-        // a page nobody looks at takes no stream
-        document.addEventListener('visibilitychange', () => {
-            if (document.hidden && cameraShown) {
-                closeCamera();
-            }
-        });
-    }
-    cameraShown = true;
-    status.pause();
-    doorCamera.show(cameraStreamUrl);
-    restartCameraTimer();
-}
-
-function closeCamera() {
-    cameraShown = false;
-    clearTimeout(cameraTimer);
-    doorCamera.hide();
-    status.resume();
-}
-
-function restartCameraTimer() {
-    clearTimeout(cameraTimer);
-    if (cameraShown) {
-        cameraTimer = setTimeout(closeCamera, CAMERA_SECONDS * 1000);
-    }
-}
-
-function openDoor() {
-    fetch(getBaseUrl() + DOOR_OPENER_PATH)
-        .then(response => {
-            if (!response.ok) {
-                console.error(`Door opener failed with ${response.status}`);
-            }
-        })
-        .catch(e => console.error('Door opener failed', e));
 }
 
 // with all floors shown there is nothing to switch by the stairs

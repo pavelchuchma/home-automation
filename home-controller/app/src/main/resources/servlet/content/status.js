@@ -2,7 +2,6 @@
 
 class Status {
     refreshInProgress = false;
-    paused = false;
 
     constructor(statusRefreshPath, refreshIntervalMs, onRefreshFunction, components, baseUrl, factoryMethod) {
         this.statusRefreshPath = statusRefreshPath;
@@ -35,19 +34,9 @@ class Status {
         });
     }
 
-    /** Stops the refresh while something covers the page. */
-    pause() {
-        this.paused = true;
-    }
-
-    resume() {
-        this.paused = false;
-        this._refreshImpl();
-    }
-
     _refreshImpl() {
-        // nothing to show: paused, a hidden page, or the console hidden behind the photo frame of the tablet shell
-        if (this.paused || document.hidden || window.frameElement?.hidden) {
+        // nothing to show: a hidden page, or the console hidden behind the photo frame of the tablet shell
+        if (document.hidden || window.frameElement?.hidden) {
             return;
         }
         if (this.refreshInProgress) {

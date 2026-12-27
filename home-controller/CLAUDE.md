@@ -114,7 +114,8 @@ Other notable directories:
   `/rest/doorcamera`, the web socket `/web-socket/tablet`, the camera layer
   of the page and the log lines; the stream passed through home-controller
   (`/rest/doorcamera/stream`, so the pages never talk to the camera Pi); and
-  the view on demand in the console (🎥 button, door opener by the relay only).
+  the camera page `/camera`, opened by the 🎥 button of the console (door
+  opener by the relay only).
 - `../tablet/` (repo root, outside this module) — the wall tablet (Galaxy
   Tab A, non-rooted Android 11) driven from this app through the FreeKiosk
   REST API: device, FreeKiosk setup and API, test results, helper scripts.
