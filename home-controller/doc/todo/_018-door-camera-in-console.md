@@ -2,13 +2,18 @@
 id: 018
 title: Door camera in the console, the stream through home-controller
 type: enhancement
-status: in-testing
+status: done
 priority: medium
 component: app
 created: 2026-12-24
+resolved: 2026-12-27
 ---
 
 # Door camera in the console, the stream through home-controller
+
+Status 2026-12-27 (closed): tested by the owner on the deployed application: the tablet, a
+phone, and over the VPN. Over the VPN the picture is slower, but usable. Closed, see
+[Resolution](#resolution).
 
 Status 2026-12-27 (camera page): the owner tried the console view and Back of the browser
 left the console instead of closing the camera. The view of the console is now a page of its
@@ -192,7 +197,7 @@ watch for a stuck status poll while the camera is shown.
    2026-12-27: also `doc/photo-frame.md` (the console buttons, the option) and
    `RaspberryPI/Install.md` §16 (the option is the address for home-controller; the value
    on the Pi stays).
-7. ⏳ Deploy only when the owner asks; the owner checks on the tablet (latency, two
+7. ✅ Deploy only when the owner asks; the owner checks on the tablet (latency, two
    connections at the swap, 30 fps full screen) and on the phone over the VPN.
 
    2026-12-27: deployed with `deploy-pi.sh` at 14:12 on the owner's order (the lights that
@@ -218,7 +223,11 @@ watch for a stuck status poll while the camera is shown.
      with the tablet and the Mac watching at once the Mac fell up to 1 s behind for some
      seconds (finding 1 of the review, or the Wi-Fi itself).
 
-   ⬜ Left for the owner: the view on the tablet itself (delay, daylight, the page after its
+   2026-12-27: tested by the owner: the tablet, a phone, and over the VPN, where the picture
+   is slower but usable. The issue is closed. The list below stays as it was written; the
+   owner did not say anything about 🚪 of the camera page.
+
+   Left for the owner: the view on the tablet itself (delay, daylight, the page after its
    reload), a phone on the Wi-Fi and over the VPN (the size of the buttons, the zoom, the
    delay), and 🚪 of the console.
 
@@ -232,7 +241,10 @@ in about 50 ms, no ERROR), a client that stops reading (thread released after th
 timeout of Jetty), a client that resets while the camera still answers, HEAD = 405, an
 HTTP/1.0 client, every blocking call bounded (connect 2 s, read 5 s, write 30 s).
 
-1. ⬜ **Risk: one more hop of buffering.** With a viewer slower than the stream the frames
+1. ❌ **Risk: one more hop of buffering.** (2026-12-27: nothing changed in the code. The
+   owner tested the tablet, a phone and the VPN: over the VPN the picture is slower but
+   usable, so no snapshot mode for now. It stays described as a known limit in
+   `doc/door-camera.md`.) With a viewer slower than the stream the frames
    wait in the buffers of two connections, so the picture can fall behind and jump back with
    every new connection (5 s). Reasoned, not measured. Nothing changed in the code; written
    to `doc/door-camera.md` ("Stream through home-controller") and to be looked for in step 7,
@@ -314,8 +326,29 @@ camera again; 🏠 returns; the page opened by its address shows the picture and
 the console; the shell page `/tablet` still opens its own view. The door opener was not
 pressed. No `Door camera stream` warning and no `failed to process` in the log afterwards.
 
-⬜ Left for the owner, as in step 7: the page on a phone (Wi-Fi and VPN, Back of the phone,
+2026-12-27: tested by the owner on the tablet, on a phone and over the VPN (slower there, but
+usable). Left for him at that time, as in step 7: the page on a phone (Wi-Fi and VPN, Back of the phone,
 a shortcut to `/camera`), 🚪 of the page, and the view on the tablet.
+
+## Resolution
+
+Closed on 2026-12-27.
+
+- `GET /rest/doorcamera/stream` in `DoorCameraHandler` passes the camera stream through
+  home-controller for every page, the wall tablet included; the state names the stream by
+  that path and `doorCamera.streamUrl` is the camera address for home-controller only.
+- The console shows 🎥 wherever home-controller has a door camera. Outside the tablet shell
+  the button goes to the camera page `/camera` (`camera.html`, `camera.js`): the stream, 🏠,
+  the door opener by the relay only, 60 s without a touch. The first version, a layer inside
+  the console, was replaced the same day because Back of the browser left the console.
+- Commits: `7573e80` (stream and the first console view), `005fd51` (code review findings),
+  `dd8a9f2` (camera page), with `dbf77c8` and `e10c36f` for the records of the two deploys.
+- Tests: `DoorCameraHandlerTest` (14 tests, fake camera on a local port); the pages checked
+  in headless Chrome locally and against the deployed application.
+- Tested by the owner on 2026-12-27: the wall tablet, a phone, and over the VPN. Over the
+  VPN the picture is slower, but usable.
+- Documentation: `doc/door-camera.md` ("Stream through home-controller", "Camera page").
+- Not done here, see below: the firewall on the camera Pi, a snapshot mode, the second camera.
 
 ## Later, not part of this issue
 

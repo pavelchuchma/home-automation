@@ -8,7 +8,7 @@ the console opens it on every device as a page of its own; see [Camera page](#ca
 pages get the stream from home-controller, which passes it through. This document
 describes the device, how it is set up, how to check it, and the tablet side. Design and
 history in "Door camera view" of [todo/008-photo-frame.md](todo/008-photo-frame.md) and in
-[todo/018-door-camera-in-console.md](todo/018-door-camera-in-console.md).
+[todo/_018-door-camera-in-console.md](todo/_018-door-camera-in-console.md).
 
 The camera Pi is not the home-automation Pi, so its setup is here and not in
 `RaspberryPI/Install.md`. Its hostname stays out of git: this document writes
@@ -196,8 +196,9 @@ the camera page (todo 018); covered by unit tests against a fake camera and chec
 headless Chrome.
 Deployed the same day; the first view of the tablet after it (movement, with the page still
 loaded from before the deploy) took the stream through home-controller: the camera logged
-only clients with the address of the home Pi, a new one every 5 s. Not looked at on the
-tablet or on a phone yet.
+only clients with the address of the home Pi, a new one every 5 s. Tested by the owner the
+same day on the tablet, on a phone and over the VPN: it works, over the VPN the picture is
+slower but usable.
 
 The tablet page `/tablet` ([photo-frame.md](photo-frame.md)) has the camera as a layer above
 the console and the photo frame. `DoorCameraController` in home-controller decides when it
@@ -314,8 +315,9 @@ where the camera Pi is not reachable, and the stream is on the same server as th
   - the same Mac while the tablet showed the camera too (two viewers on the Wi-Fi, 84 Mbit/s):
     8 to 25 fps for the first 5 s and frames up to 1 s old, then 30 fps again. The direct
     way was not measured in that moment.
-- Not measured yet: the delay as seen on the tablet, and the stream on a phone over the VPN
-  (from the Mac over the VPN address the stream came at about 6.5 Mbit/s).
+- Not measured: the delay as seen on the tablet and on a phone over the VPN. The owner tried
+  both on 2026-12-27: fine on the tablet and on a phone, slower over the VPN but usable (from
+  the Mac over the VPN address the stream came at about 6.5 Mbit/s).
 - The numbers hold only for a viewer whose link is faster than the stream. On a slower
   link (a phone over the VPN, the tablet on weak Wi-Fi in daylight) the frames wait in the
   buffers of two connections instead of one, so the picture can fall behind and jump back to
@@ -422,7 +424,7 @@ has a door camera: on a PC, on a phone, over the VPN too. Outside the tablet she
 goes to the camera page `/camera` (`camera.html`, `camera.js`). It is a page of its own, so
 Back of the browser returns to the console, and the camera has an address that can be opened
 directly or kept as a shortcut on a phone. Design in
-[todo/018-door-camera-in-console.md](todo/018-door-camera-in-console.md).
+[todo/_018-door-camera-in-console.md](todo/_018-door-camera-in-console.md).
 
 - At its load the console asks `GET /rest/doorcamera`; an answer with `streamUrl` sets the
   body class `has-camera`, which shows the button. A home-controller without a door camera
