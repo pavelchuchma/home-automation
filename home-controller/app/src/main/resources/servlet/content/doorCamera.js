@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * Door camera view of the tablet shell: the MJPEG stream of the camera with the buttons Home, photos and door
- * opener over it. The stream is an image element that exists only while the view is shown, so the camera sends nothing
- * otherwise. The shell decides when the view is shown.
+ * Door camera view of the tablet shell and of the console: the MJPEG stream of the camera, passed through by
+ * home-controller, with the buttons Home, photos (tablet shell only) and door opener over it. The stream is an image
+ * element that exists only while the view is shown, so the camera sends nothing otherwise. The page decides when the
+ * view is shown.
  */
 class DoorCamera {
     static RETRY_MS = 2000;
@@ -19,7 +20,8 @@ class DoorCamera {
 
     /**
      * @param root element of the view
-     * @param callbacks onHome: called by the Home button, onPhotos: called by the photos button
+     * @param callbacks onHome: called by the Home button, onOpen: called by the door opener button,
+     *                  onPhotos: called by the photos button, for a view that has one
      */
     constructor(root, callbacks) {
         this.root = root;
@@ -40,10 +42,13 @@ class DoorCamera {
         this.litTimer = null;
 
         root.querySelector('button[data-action="home"]').addEventListener('click', () => this._onHome());
-        root.querySelector('button[data-action="photos"]').addEventListener('click', () => this._onPhotos());
+        root.querySelector('button[data-action="photos"]')?.addEventListener('click', () => this._onPhotos());
         this.openButton.addEventListener('click', () => this._onOpen());
     }
 
+    /**
+     * @param streamUrl path of the stream on home-controller
+     */
     show(streamUrl) {
         this.streamUrl = streamUrl;
         this.root.hidden = false;
@@ -63,6 +68,11 @@ class DoorCamera {
     /** Tells home-controller that Home or photos ended its view; it mutes the entrance PIR there. */
     reportHome() {
         DoorCamera._post('/home');
+    }
+
+    /** Door opener of the tablet shell: home-controller opens the door and holds its view on the tablet. */
+    openDoorWithView() {
+        DoorCamera._post('/open');
     }
 
     _arm() {
@@ -96,9 +106,12 @@ class DoorCamera {
         }, DoorCamera.FRAME_POLL_MS);
     }
 
-    /** Each connection has its own address, so the browser cannot answer it from a connection it already has. */
+    /**
+     * The same server as the state and the buttons. Each connection has its own address, so the browser cannot
+     * answer it from a connection it already has.
+     */
     _connectionUrl() {
-        const url = new URL(this.streamUrl, location.href);
+        const url = new URL(getBaseUrl() + this.streamUrl);
         url.searchParams.set('connection', String(++this.connections));
         return url.toString();
     }
@@ -170,7 +183,7 @@ class DoorCamera {
         if (!this.armed) {
             return;
         }
-        DoorCamera._post('/open');
+        this.callbacks.onOpen();
         this.openButton.classList.add('lit');
         clearTimeout(this.litTimer);
         this.litTimer = setTimeout(() => this.openButton.classList.remove('lit'), DoorCamera.OPEN_LIT_MS);

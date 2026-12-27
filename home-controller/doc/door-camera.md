@@ -3,9 +3,12 @@
 Two identical USB webcams on a separate Raspberry Pi Zero 2 W stream MJPEG over wired
 Ethernet, through a USB hub with built-in Ethernet; Wi-Fi stays connected as a fallback.
 home-controller shows camera 1 on the wall tablet when the door bell rings or the PIR at the
-entrance sees movement; see [View on the wall tablet](#view-on-the-wall-tablet). This document
+entrance sees movement; see [View on the wall tablet](#view-on-the-wall-tablet). The console
+shows it on a button on every device; see [View in the console](#view-in-the-console). The
+pages get the stream from home-controller, which passes it through. This document
 describes the device, how it is set up, how to check it, and the tablet side. Design and
-history in "Door camera view" of [todo/008-photo-frame.md](todo/008-photo-frame.md).
+history in "Door camera view" of [todo/008-photo-frame.md](todo/008-photo-frame.md) and in
+[todo/018-door-camera-in-console.md](todo/018-door-camera-in-console.md).
 
 The camera Pi is not the home-automation Pi, so its setup is here and not in
 `RaspberryPI/Install.md`. Its hostname stays out of git: this document writes
@@ -188,6 +191,9 @@ set and the log says `Door camera control started`. First try on the tablet (own
 the camera and the door opener of the view opens the door. A ring, movement and the wake of the
 screen for a view are not tried yet; the list is in todo 008, "To check on the tablet".
 
+Status 2026-12-27: the stream goes through home-controller and the console has its own view
+(todo 018); covered by unit tests against a fake camera and checked in headless Chrome.
+
 The tablet page `/tablet` ([photo-frame.md](photo-frame.md)) has the camera as a layer above
 the console and the photo frame. `DoorCameraController` in home-controller decides when it
 shows; the page only follows. Only the Pi deployment (`PiConfigurator`) has it, and only
@@ -244,14 +250,15 @@ The view is on while one of its parts holds:
   page opens a new connection in a second `<img>` under the shown one and removes the old image
   once the new one has a picture; the camera sees a second client for a moment. A stopped
   stream gives the message after at most 9 s. Each connection adds `?connection=N` to the
-  address, which `ustreamer` ignores.
+  address, which home-controller does not pass on to the camera.
 - Buttons over the video: Home (🏠, bottom left) goes to the console; photos (📷, beside
   Home) goes to the photo frame, to the same photo when the frame was under the camera; the
   door opener (🚪, bottom right) runs the `bzucakDvere` relay for 5 s, one tap, no
   confirmation, and stays green for those 5 s. All three ignore taps for the first second
   after the view appears and are dimmed meanwhile, so a tap aimed at the console or the frame below opens no door.
 - 🎥 among the photo frame buttons, or below the widgets of the console, opens the view on
-  demand. It is local to the page: closed after 60 s without a touch (`cameraSeconds` in
+  demand. Inside the shell the button of the console opens this view, not the one of the
+  console. It is local to the page: closed after 60 s without a touch (`cameraSeconds` in
   `getPhotoFrameConfig()`), back to the frame or the console it covered. A view of
   home-controller takes it over and then ends it.
 - The page asks `GET /rest/doorcamera` at its load and opens the web socket when the answer
@@ -260,18 +267,40 @@ The view is on while one of its parts holds:
 - When the socket is closed for 10 s, a view shown by home-controller is closed, so a stopped
   home-controller does not leave the camera on. The socket reconnects every second. The page
   asks for the state again when it becomes visible.
-- The state request, the socket and the buttons all go to `getBaseUrl()`, so the page never
-  shows the state of one server and opens the door of another.
+- The state request, the socket, the buttons and the stream all go to `getBaseUrl()`, so the
+  page never shows the state or the picture of one server and opens the door of another. The
+  state names the stream by its path only.
 
 ### Option
 
-`doorCamera.streamUrl` in `cfg/app.properties`: the stream as the tablet reaches it,
-`http://<camera-ip>:8080/stream`. An IP address, as the tablet does not resolve `.local`
-names; use the Ethernet address of the camera Pi (see "Checked on the wall tablet"). Empty =
-no door camera: no controller, no handlers, the bell and the PIRs work as before. It is read
-at start-up only. A malformed URL is rejected when the option is saved; found at start-up, it
-is logged at ERROR and the door camera stays off. The stream goes from the camera Pi to the
-tablet directly, not through home-controller.
+`doorCamera.streamUrl` in `cfg/app.properties`: the stream as home-controller reaches it,
+`http://<camera-ip>:8080/stream`; use the Ethernet address of the camera Pi (see "Checked on
+the wall tablet"). No page gets this address. Empty = no door camera: no controller, no
+handlers, no 🎥 button, the bell and the PIRs work as before. It is read at start-up only. A
+malformed URL is rejected when the option is saved; found at start-up, it is logged at ERROR
+and the door camera stays off.
+
+### Stream through home-controller
+
+`GET /rest/doorcamera/stream` passes the stream of the camera on, for the tablet and for
+every other page. So a page needs only the address of home-controller: it works over the VPN,
+where the camera Pi is not reachable, and the stream is on the same server as the page.
+
+- Each request opens its own connection to the camera (connect timeout 2 s). The content
+  type of the camera is passed on, and every piece that was read is sent at once, so no frame
+  waits in a buffer.
+- A camera that does not answer, or answers with another status than 200: `502`. The page
+  shows "Kamera nedostupná" and tries again.
+- A camera that sends nothing for 5 s ends the stream; the next connection of the page then
+  fails or gets pictures again.
+- A page that is gone (it drops a connection every 5 s by design) ends the request and closes
+  the connection to the camera.
+- Each viewer holds one thread of the web server for the time of the stream.
+- The stream now counts into the 6 connections a browser opens to one server: 2 streams while
+  the page replaces the connection, the status requests of the console and the photos of the
+  frame. The console stops its status requests while its view is shown.
+- Not measured yet: the delay the hop adds on the tablet (estimate 1 to 10 ms, both Pis are
+  on wired Ethernet), and the stream on a phone over the VPN (about 5 Mbit/s per viewer).
 
 ### REST and web socket
 
@@ -280,6 +309,7 @@ tablet directly, not through home-controller.
 | Request | Answer |
 | --- | --- |
 | `GET` | the state, as in the web socket message |
+| `GET /stream` | the camera stream, see [Stream through home-controller](#stream-through-home-controller); `502` when the camera does not answer |
 | `POST /home` | ends the view and mutes the entrance PIR, 204; the page sends it only for a view shown by home-controller |
 | `POST /open` | runs the door opener and holds the view for 30 s, 204 |
 
@@ -290,12 +320,13 @@ connected page on a change, to a page when it connects, and as the answer to the
 `state`:
 
 ```json
-{"show": true, "reason": "ring", "streamUrl": "http://<camera-ip>:8080/stream"}
+{"show": true, "reason": "ring", "streamUrl": "/rest/doorcamera/stream"}
 ```
 
 `reason` is the part that holds the view: `ring`, `movement` or `door_opener` (a ring before
-movement before the door opener), `null` when hidden. `streamUrl` is always there. A page can
-get the same state twice.
+movement before the door opener), `null` when hidden. `streamUrl` is always there: the path
+of the stream on home-controller, to which the page adds `getBaseUrl()`. A page can get the
+same state twice.
 
 The handler pings every connected page each 60 s. Jetty closes a web socket without traffic
 after 5 minutes, and the state changes only with a ring or movement; without the ping the page
@@ -308,8 +339,9 @@ would lose the connection and reconnect all day.
 | `DoorCameraController` | `extensions/.../external/tablet/` | the parts of the view, the mute and the limit, on its own thread ("DoorCameraController"); the sensor actions only queue work |
 | `TabletScreenController` | same | implements `DoorCameraController.Screen`: the wake and the screen off after the view |
 | `DoorCameraWebSocketHandler` | `app/.../servlet/ws/` | the state for the pages, sent on its own thread |
-| `DoorCameraHandler` | `app/.../servlet/rest/` | Home, the door opener, the state |
+| `DoorCameraHandler` | `app/.../servlet/rest/` | Home, the door opener, the state, the stream |
 | `doorCamera.js`, `doorCamera.css`, `tablet.js` | `app/src/main/resources/servlet/content/` | the camera layer; `tablet.js` switches the views and owns the socket |
+| `floorPlan.js`, `floorPlan.html`, `floorPlan.css` | same | the 🎥 button and the camera view of the console |
 
 ### Log
 
@@ -328,6 +360,19 @@ Door camera view off: doorCamera.streamUrl not set
 `Door camera: the wake of the tablet reported no end in 5 min` a WARN. The mute and an ignored
 movement are DEBUG only, as the vestibule PIRs fire all day.
 
+The stream:
+
+```
+WARN  Door camera stream: no answer of the camera: java.net.ConnectException: Connection refused
+INFO  Door camera stream: the camera answers again
+WARN  Door camera stream: the camera stopped: java.net.SocketTimeoutException: Read timed out
+```
+
+`no answer` is logged once, when a request fails after one that worked, as a page asks again
+every 2 s; the requests that fail after it are DEBUG, and so is a page that is gone. `the
+camera stopped` (silent for 5 s, or the connection broke) comes once per connection. No line
+says that somebody watches.
+
 ### Tests
 
 No test talks to the camera, the tablet, the bell or the door opener:
@@ -338,9 +383,39 @@ No test talks to the camera, the tablet, the bell or the door opener:
 ```
 
 `DoorCameraControllerTest` drives the controller with a clock; `DoorCameraHandlerTest` starts
-a local Jetty with both handlers and follows a ring over HTTP and the web socket. The page has
-no automated test; how it was checked in headless Chrome is in step 4 of the plan in
-todo 008 and in findings 3 to 5 of todo 012.
+a local Jetty with both handlers and follows a ring over HTTP and the web socket. For the
+stream it starts a fake camera on a local port: the bytes and the content type arrive, a page
+that leaves closes the connection to the camera, a camera that is down or answers an error
+gives 502, a silent camera ends the stream. The pages have no automated test; how they were
+checked in headless Chrome is in step 4 of the plan in todo 008, in findings 3 to 5 of
+todo 012 and in step 4 of todo 018.
+
+## View in the console
+
+The console (`/`, `floorPlan.*`) has the 🎥 button below its widgets wherever home-controller
+has a door camera: on a PC, on a phone, over the VPN too. Design in
+[todo/018-door-camera-in-console.md](todo/018-door-camera-in-console.md).
+
+- At its load the page asks `GET /rest/doorcamera`; an answer with `streamUrl` sets the body
+  class `has-camera`, which shows the button. A home-controller without a door camera
+  redirects the request, and there is no button.
+- 🎥 shows the camera over the whole page, with the same `doorCamera.js` as the tablet: the
+  stream through home-controller, a new connection every 5 s, "Kamera nedostupná", the
+  buttons without effect for the first second.
+- Only the button opens the view. The console does not follow the door bell or the entrance
+  PIR and has no web socket.
+- 🏠 (bottom left) closes the view, and so do 60 s without a touch (`CAMERA_SECONDS` in
+  `floorPlan.js`). There is no photos button.
+- 🚪 (bottom right) runs the relay of the door opener for 5 s through the servlet action
+  `openDoor` (`/rest/servletActions/action?id=openDoor&action=perform`). It does not use
+  `POST /rest/doorcamera/open`, which would also show the camera on the wall tablet and wake
+  its screen.
+- While the view is shown the page does not ask for the status of the house
+  (`Status.pause()`); it asks again at once when the view closes.
+- Inside the tablet shell the button calls the shell (`window.parent.tabletShell`), so the
+  view of the shell shows, not this one.
+- On a phone the page can be zoomed, so the view keeps the zoom gestures; on the tablet
+  they are off.
 
 ## Installation
 

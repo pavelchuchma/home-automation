@@ -43,7 +43,8 @@ window.onload = function () {
     consoleFrame = document.getElementById('console');
     photoFrame = new PhotoFrame(document.getElementById('photoFrame'), config, showConsole, reloadForNewSet,
         () => openCamera('demand'));
-    doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: onCameraHome, onPhotos: onCameraPhotos});
+    doorCamera = new DoorCamera(document.getElementById('doorCamera'),
+        {onHome: onCameraHome, onPhotos: onCameraPhotos, onOpen: () => doorCamera.openDoorWithView()});
     // called by the buttons of the console
     window.tabletShell = {showFrame, openCamera: () => openCamera('demand')};
 

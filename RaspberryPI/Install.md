@@ -722,13 +722,15 @@ or the PIR at the entrance sees movement
 in `/usr/local/bin/homeAutomation/cfg/app.properties`:
 
 ```properties
-# MJPEG stream of the door camera as the tablet reaches it; empty = no door camera view
+# MJPEG stream of the door camera as home-controller reaches it; empty = no door camera view
 doorCamera.streamUrl=http://<camera-ip>:8080/stream
 ```
 
-Use the IP address of the camera Pi's Ethernet interface, not its name: the
-tablet does not resolve `.local` names. Give that interface a fixed address
-first (DHCP reservation on the router). Restart home-controller afterwards.
+Use the IP address of the camera Pi's Ethernet interface. Since 2026-12-27
+home-controller passes the stream on to the pages (`/rest/doorcamera/stream`),
+so only this Pi has to reach that address; the value is the same as before. Give
+that interface a fixed address first (DHCP reservation on the router). Restart
+home-controller afterwards.
 The log then says `Door camera control started`; the tablet page finds the
 camera within 30 s without a reload.
 
@@ -947,6 +949,7 @@ is an automount (section 5), and `exportfs` at boot should trigger it.
 | 2026-12-22 | §16: the folder config file renamed to `cfg/photo-frame-folders.cfg`; its folders now are `Akce` and `Rodinka` under `/mnt/External4T-2/photos-work` (owner) | The photo frame shows the photos of the second 4T disk; a `.cfg` name for a config file |
 | 2026-12-22 | §5, §16: `f2fs-tools` installed (the package also rebuilt the initramfs images); `/mnt/flash` formatted as F2FS (label `flash`, partition type 83), new UUID in `/etc/fstab` without the vfat options, old file kept as `/etc/fstab.bak.20261222`; root directory owned by `pi`. The cache, the index and GeoNames were made again | On vfat a write into an existing day folder took about 2 s on this drive and a nightly run 18 to 30 minutes; measured on F2FS: 36 ms and a run of 188 s |
 | 2026-12-22 | §16: the folder config file also holds `!<file name>` lines, appended by home-controller for photos blocked on the tablet; nothing to set up on the Pi | Photo frame (todo 008), blocking a photo |
+| 2026-12-27 | §16: `doorCamera.streamUrl` is now the address for home-controller, not for the tablet; the value on the Pi stays | The pages get the stream through home-controller (todo 018) |
 
 ## Open hardware issue
 

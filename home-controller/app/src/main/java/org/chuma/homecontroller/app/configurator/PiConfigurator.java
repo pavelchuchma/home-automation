@@ -965,9 +965,9 @@ public class PiConfigurator extends AbstractConfigurator {
         handlers.add(new OptionsHandler(OptionsSingleton.getInstance()));
         handlers.add(new PhotoFrameHandler(photoFrameConfig.dir(), photoFrameManager, tabletScreenController));
         if (doorCamera) {
-            String streamUrl = OptionsSingleton.get(DOOR_CAMERA_STREAM_URL);
-            wsHandlers.add(new DoorCameraWebSocketHandler(doorCameraController, streamUrl));
-            handlers.add(new DoorCameraHandler(doorCameraController, bzucakAction, streamUrl));
+            wsHandlers.add(new DoorCameraWebSocketHandler(doorCameraController));
+            handlers.add(new DoorCameraHandler(doorCameraController, bzucakAction,
+                    OptionsSingleton.get(DOOR_CAMERA_STREAM_URL)));
         }
         // shell page of the wall tablet: console and photo frame; not linked from the other pages
         handlers.add(new StaticPage("/tablet", "/tablet.html", null));

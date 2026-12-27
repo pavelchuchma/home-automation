@@ -67,7 +67,7 @@ Options in `cfg/app.properties` (defaults in `default-app.properties`):
 | `tablet.api.url` | FreeKiosk REST API, `http://<tablet-ip>:8080`; empty = no screen control |
 | `tablet.api.key` | `X-Api-Key`, empty while FreeKiosk has none |
 | `tablet.page.url` | the page the tablet shows (`http://<pi-ip>/tablet`), loaded after a wake when another one is shown; empty = not checked |
-| `doorCamera.streamUrl` | the stream of the door camera; empty = no door camera view. See [door-camera.md](door-camera.md#option) |
+| `doorCamera.streamUrl` | the stream of the door camera as home-controller reaches it; empty = no door camera view. See [door-camera.md](door-camera.md#option) |
 
 The two tablet URLs must be http(s) URLs with a host. A malformed one is rejected when the option
 is saved; found at start-up, it is logged at ERROR and the screen control stays off.
@@ -167,10 +167,11 @@ Phones and computers open `/` and never see the frame.
   random photos in the day view), 📲 the photo into a phone, 🚫 never show this photo again,
   and at the right edge ↺ ↻ rotation. Photos are changed by a swipe only.
 - Below the widgets of the console: 📷 starts the frame at once, 🎥 opens the door camera
-  (only when home-controller has one). The console shows them only inside `/tablet`: the
+  (only when home-controller has one). The console shows 📷 only inside `/tablet`: the
   shell sets the body classes `in-tablet` and `has-camera` of the console document at every
   load of the iframe, and the buttons call `window.tabletShell` of the shell
-  (`addTabletButtons()` in `floorPlan.js`).
+  (`addTabletButtons()` in `floorPlan.js`). Outside the shell 🎥 opens the camera view of
+  the console itself ([door-camera.md](door-camera.md#view-in-the-console)).
 - The door camera covers the console or the frame and gives the view back afterwards
   ([door-camera.md](door-camera.md#page)); its 📷 button goes to the frame whatever it covered. The frame is paused meanwhile (`pause()`,
   `resume()`): it keeps its photo and its day view, and the time of the photo, or the time

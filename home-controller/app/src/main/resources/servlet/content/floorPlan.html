@@ -3,6 +3,7 @@
 <head>
     <title>Domeček</title>
     <script src="lib/svg.min.js"></script>
+    <link href='doorCamera.css' rel='stylesheet' type='text/css'/>
     <link href='floorPlan.css' rel='stylesheet' type='text/css'/>
     <link href='settingsSheet.css' rel='stylesheet' type='text/css'/>
     <link href="favicon.png" rel="icon" type="image/png">
@@ -31,6 +32,7 @@
     <script src="getBackendUrl.js"></script>
     <script src="configuration.js"></script>
     <script src="items/toolbar.js"></script>
+    <script src="doorCamera.js"></script>
     <script src="floorPlan.js"></script>
 </head>
 <body>
@@ -59,5 +61,10 @@
             </table>
         </td>
 </table>
+<div id="doorCamera" hidden>
+    <p class="message" hidden></p>
+    <button type="button" data-action="home" title="Zavřít">&#x1F3E0;</button>
+    <button type="button" data-action="open" title="Bzučák">&#x1F6AA;</button>
+</div>
 </body>
 </html>

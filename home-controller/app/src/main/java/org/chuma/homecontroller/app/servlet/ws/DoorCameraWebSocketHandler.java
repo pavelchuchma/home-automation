@@ -29,7 +29,6 @@ public class DoorCameraWebSocketHandler extends AbstractWebSocketHandler impleme
     static final Duration PING_PERIOD = Duration.ofSeconds(60);
 
     private final DoorCameraController controller;
-    private final String streamUrl;
     private final Set<Adapter> clients = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService sender = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread thread = new Thread(r, "DoorCameraWebSocket");
@@ -37,20 +36,16 @@ public class DoorCameraWebSocketHandler extends AbstractWebSocketHandler impleme
         return thread;
     });
 
-    /**
-     * @param streamUrl address of the camera stream, as the tablet reaches it
-     */
-    public DoorCameraWebSocketHandler(DoorCameraController controller, String streamUrl) {
-        this(controller, streamUrl, PING_PERIOD);
+    public DoorCameraWebSocketHandler(DoorCameraController controller) {
+        this(controller, PING_PERIOD);
     }
 
     /**
      * @param pingPeriod how often the connected pages are pinged
      */
-    public DoorCameraWebSocketHandler(DoorCameraController controller, String streamUrl, Duration pingPeriod) {
+    public DoorCameraWebSocketHandler(DoorCameraController controller, Duration pingPeriod) {
         super(PATH);
         this.controller = controller;
-        this.streamUrl = streamUrl;
         controller.setListener(this);
         sender.scheduleWithFixedDelay(this::pingClients, pingPeriod.toMillis(), pingPeriod.toMillis(), TimeUnit.MILLISECONDS);
     }
@@ -69,7 +64,7 @@ public class DoorCameraWebSocketHandler extends AbstractWebSocketHandler impleme
     }
 
     private void sendState(Adapter client) {
-        client.sendText(DoorCameraHandler.stateJson(controller.getState(), streamUrl));
+        client.sendText(DoorCameraHandler.stateJson(controller.getState()));
     }
 
     @Override
