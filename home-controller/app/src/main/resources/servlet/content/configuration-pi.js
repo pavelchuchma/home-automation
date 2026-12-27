@@ -162,6 +162,8 @@ function getComponents() {
         new LightItem('svSklepPravy', 565, 500, 0),
         new LightItem('svLampaLozniceLeva', 275, 1280 + 50, 1),
         new LightItem('svLampaLoznicePrava', 275, 1280 - 50, 1),
+
+        new GarageItem('garage', 55, 70, 1),
     ].concat(getLouversComponents(), getPwmLightComponents(), getSensorComponents(), getInfraHeaters());
 }
 
@@ -192,15 +194,15 @@ function getToolbarItems() {
 
         new ToolBarItem('louversUp', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, .3, 0, 50, 60)
-        }, [LouversItem.name, StairsItem.name], 'up', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'up', 1),
 
         new ToolBarItem('louversOutshine', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 0, 50, 60);
-        }, [LouversItem.name, StairsItem.name], 'outshine', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'outshine', 1),
 
         new ToolBarItem('louversDown', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 1, 50, 60);
-        }, [LouversItem.name, StairsItem.name], 'blind', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'blind', 1),
 
         new ToolBarItem('valveToggle', function (x, y, svg) {
             AirValveItem.drawIcon(svg, x + 10, y - 5, 1, 'red');

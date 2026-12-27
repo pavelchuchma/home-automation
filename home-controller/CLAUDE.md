@@ -81,6 +81,12 @@ Other notable directories:
   groups with a common bottom edge (`LouversGroupController`): the start delay
   rule on the way down, how a delayed start is cancelled, and how a group shows
   on the `/louvers` page.
+- `doc/garage.md` — the garage door: one relay that steps the drive by pulses,
+  two end contacts, `GarageManager` (states, pulses per command, position
+  estimated from the measured travel time, the timeout to an unknown position,
+  the read of the contacts after a start), `/rest/garage`, the icon in the
+  plan driven by the louvers tools (acts only on a click into it), and the log
+  lines.
 - `doc/nodes.md` — the PIC nodes on the CAN bus: firmware in `pic/node` at the
   repo root (node ID is compiled in), node 1 as the USB/CAN bridge, the UART
   framing and CAN mapping, the reboot/initialization lifecycle, connector pin

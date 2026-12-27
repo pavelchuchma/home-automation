@@ -143,7 +143,8 @@ function onPlanClick(event, plan) {
     let selectedToolbar = toolbar.getCurrent();
     const item = findNearestItem(point.x, point.y, plan.floor, status.componentMap.values(),
         item => selectedToolbar.isApplicable(item) && !isHidden(item));
-    if (item === undefined) {
+    // an item with a hit area acts only on a click into it; a click next to it does nothing
+    if (item === undefined || (item.isHit !== undefined && !item.isHit(point.x, point.y))) {
         return;
     }
 

@@ -36,6 +36,7 @@ import org.chuma.homecontroller.app.servlet.rest.DoorCameraHandler;
 import org.chuma.homecontroller.app.servlet.rest.ElectricitySpotPriceHandler;
 import org.chuma.homecontroller.app.servlet.rest.FloorHeaterHandler;
 import org.chuma.homecontroller.app.servlet.rest.FuturaHandler;
+import org.chuma.homecontroller.app.servlet.rest.GarageHandler;
 import org.chuma.homecontroller.app.servlet.rest.HvacHandler;
 import org.chuma.homecontroller.app.servlet.rest.InverterHandler;
 import org.chuma.homecontroller.app.servlet.rest.LouversHandler;
@@ -54,7 +55,9 @@ import org.chuma.homecontroller.app.servlet.ws.DoorCameraWebSocketHandler;
 import org.chuma.homecontroller.app.servlet.ws.WebSocketHandler;
 import org.chuma.homecontroller.base.node.BridgeFirmware;
 import org.chuma.homecontroller.base.node.Node;
+import org.chuma.homecontroller.base.node.NodePin;
 import org.chuma.homecontroller.base.node.OutputNodePin;
+import org.chuma.homecontroller.base.node.Pic;
 import org.chuma.homecontroller.base.utils.OptionsSingleton;
 import org.chuma.homecontroller.controller.ActionBinding;
 import org.chuma.homecontroller.controller.PirStatus;
@@ -99,6 +102,7 @@ import org.chuma.homecontroller.extensions.external.boiler.BoilerManager;
 import org.chuma.homecontroller.extensions.external.floorheater.FloorHeaterManager;
 import org.chuma.homecontroller.extensions.external.floorheater.FloorHeaterManager.Room;
 import org.chuma.homecontroller.extensions.external.futura.FuturaMonitor;
+import org.chuma.homecontroller.extensions.external.garage.GarageContactSync;
 import org.chuma.homecontroller.extensions.external.garage.GarageManager;
 import org.chuma.homecontroller.extensions.external.inverter.ElectricitySpotPriceMonitor;
 import org.chuma.homecontroller.extensions.external.inverter.InverterManager;
@@ -545,7 +549,6 @@ public class PiConfigurator extends AbstractConfigurator {
         // zadveri
         configurePwmLights(zadveriSwA1, WallSwitch.Side.LEFT, 0.8, zadveriPwmActor);
 
-        SwitchOnActionWithTimer ovladacGarazAction = new SwitchOnActionWithTimer(ovladacGaraz, 0, 500);
         GarageManager garageManager = new GarageManager(ovladacGaraz);
         nodeListener.addActionBinding(new ActionBinding(zadveriSwA1.getRightUpperButton(), new GenericCodeAction(t -> garageManager.open()), null));
         nodeListener.addActionBinding(new ActionBinding(zadveriSwA1.getRightBottomButton(), new GenericCodeAction(t -> garageManager.close()), null));
@@ -822,10 +825,12 @@ public class PiConfigurator extends AbstractConfigurator {
                 podlahaObyvak, podlahaKoupelnaDole, podlahaChodbaDole);
 
         GenericInputDevice cidlaGaraz = new GenericInputDevice("cidlaGaraz", garazVzadu, 3);
-        setupMagneticSensor(cidlaGaraz.getIn1AndActivate(), "mgntGH", "Garaz hore",
+        NodePin garazHoreKontakt = cidlaGaraz.getIn1AndActivate();
+        NodePin garazDoleKontakt = cidlaGaraz.getIn2AndActivate();
+        setupMagneticSensor(garazHoreKontakt, "mgntGH", "Garaz hore",
                 new GenericCodeAction(t -> garageManager.onOpenContactPressed()),
                 new GenericCodeAction(t -> garageManager.onOpenContactReleased()));
-        setupMagneticSensor(cidlaGaraz.getIn2AndActivate(), "mgntGD", "Garaz dole",
+        setupMagneticSensor(garazDoleKontakt, "mgntGD", "Garaz dole",
                 new Action[]{
                         garazIndicator.getOnAction(),
                         new GenericCodeAction(t -> garageManager.onClosedContactPressed()),
@@ -835,6 +840,7 @@ public class PiConfigurator extends AbstractConfigurator {
                         new GenericCodeAction(t -> garageManager.onClosedContactReleased()),
                 }
         );
+        new GarageContactSync(garageManager, () -> isInputLow(garazHoreKontakt), () -> isInputLow(garazDoleKontakt)).start();
 
         WaterPumpMonitor waterPumpMonitor = new WaterPumpMonitor();
         GenericInputDevice cidlaRozvadec = new GenericInputDevice("cidlaRozvadec", rozvadecDole, 3);
@@ -912,7 +918,7 @@ public class PiConfigurator extends AbstractConfigurator {
 
         List<ServletAction> servletActions = new ArrayList<>();
         servletActions.add(new ServletAction("openDoor", "Bzučák", bzucakAction));
-        servletActions.add(new ServletAction("openGarage", "Garáž", ovladacGarazAction));
+        servletActions.add(new ServletAction("openGarage", "Garáž", new GenericCodeAction(t -> garageManager.pulse())));
 
         //test wall switch application
 //        WallSwitch testSw = new WallSwitch("testSwA", switchTestNode, 1, 0.01);
@@ -952,7 +958,8 @@ public class PiConfigurator extends AbstractConfigurator {
                 new BoilerHandler(boilerManager.getBoilerMonitor()),
                 new FloorHeaterHandler(floorHeaterManager),
                 new ElectricitySpotPriceHandler(priceMonitor),
-                new RobonectHandler(robonectMonitor));
+                new RobonectHandler(robonectMonitor),
+                new GarageHandler(garageManager, "Garáž"));
 //        configureSimulator(pages, wsHandlers, false);
         // rest/all handler
         List<Handler> handlers = new ArrayList<>();
@@ -1046,6 +1053,14 @@ public class PiConfigurator extends AbstractConfigurator {
                 Duration.ofSeconds(60), Duration.ofSeconds(30), Duration.ofSeconds(30), Duration.ofSeconds(10),
                 Duration.ofMinutes(3), Duration.ofSeconds(60));
         return new DoorCameraController(config, screen, Clock.systemDefaultZone());
+    }
+
+    /**
+     * @return whether the input pin is low (a magnetic contact is pressed), null when the node did not answer
+     */
+    private static Boolean isInputLow(NodePin pin) throws IOException {
+        int port = pin.getNode().readMemory(Pic.PORTA + pin.getPin().getPortIndex());
+        return (port < 0) ? null : (port & pin.getPin().getBitMask()) == 0;
     }
 
     private static Action[] actions(Action... actions) {
