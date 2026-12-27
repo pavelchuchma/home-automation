@@ -24,7 +24,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.eclipse.jetty.server.Server;
@@ -32,6 +37,7 @@ import org.eclipse.jetty.server.ServerConnector;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import org.chuma.homecontroller.app.servlet.Handler;
 import org.chuma.homecontroller.app.servlet.Servlet;
@@ -80,11 +86,49 @@ public class DoorCameraHandlerTest {
         void send(OutputStream out) throws IOException, InterruptedException;
     }
 
+    /** Collects what a logger writes, at every level, while the test runs. */
+    private static class LogWatch extends AppenderBase<ILoggingEvent> {
+        private final List<String> lines = new CopyOnWriteArrayList<>();
+        private final Logger logger;
+        private final Level levelBefore;
+
+        LogWatch(Class<?> loggerOf) {
+            logger = (Logger) LoggerFactory.getLogger(loggerOf.getName());
+            levelBefore = logger.getLevel();
+            logger.setLevel(Level.DEBUG);
+            start();
+            logger.addAppender(this);
+        }
+
+        @Override
+        protected void append(ILoggingEvent event) {
+            lines.add(event.getLevel() + " " + event.getFormattedMessage());
+        }
+
+        List<String> lines(String prefix) {
+            return lines.stream().filter(line -> line.startsWith(prefix)).toList();
+        }
+
+        boolean waitFor(String prefix) throws InterruptedException {
+            for (int i = 0; i < 500 && lines(prefix).isEmpty(); i++) {
+                Thread.sleep(10);
+            }
+            return !lines(prefix).isEmpty();
+        }
+
+        void close() {
+            logger.detachAppender(this);
+            logger.setLevel(levelBefore);
+        }
+    }
+
     private final List<String> calls = new ArrayList<>();
     private final List<String> cameraRequests = new CopyOnWriteArrayList<>();
     // counted down when the fake camera cannot write any more
     private final CountDownLatch cameraConnectionClosed = new CountDownLatch(1);
     private final ExecutorService cameraExecutor = Executors.newCachedThreadPool();
+    private final AtomicInteger cameraStatus = new AtomicInteger(200);
+    private final List<LogWatch> logWatches = new ArrayList<>();
     private DoorCameraController controller;
     private Server server;
     private HttpServer camera;
@@ -104,6 +148,13 @@ public class DoorCameraHandlerTest {
             camera.stop(0);
         }
         cameraExecutor.shutdownNow();
+        logWatches.forEach(LogWatch::close);
+    }
+
+    private LogWatch watchLog(Class<?> loggerOf) {
+        LogWatch watch = new LogWatch(loggerOf);
+        logWatches.add(watch);
+        return watch;
     }
 
     private DoorCameraHandler fakeHandler() {
@@ -207,12 +258,7 @@ public class DoorCameraHandlerTest {
     /** The page gets what the camera sends, under the content type of the camera. */
     @Test
     public void streamIsPassedOn() throws Exception {
-        startCamera(200, out -> {
-            for (int i = 0; i < 3; i++) {
-                out.write(FRAME);
-                out.flush();
-            }
-        });
+        startCamera(DoorCameraHandlerTest::sendThreeFrames);
         startServer();
         HttpResponse<byte[]> response = sendStreamRequest("?connection=7", HttpResponse.BodyHandlers.ofByteArray());
         Assert.assertEquals(200, response.statusCode());
@@ -223,15 +269,21 @@ public class DoorCameraHandlerTest {
         Assert.assertEquals("the query of the page stays here", List.of("GET /stream"), cameraRequests);
     }
 
+    /** A page drops its connection every few seconds: that ends the request quietly, not as a failed one. */
     @Test
     public void pageThatLeavesClosesTheCameraConnection() throws Exception {
-        startCamera(200, DoorCameraHandlerTest::sendFramesForever);
+        LogWatch handlerLog = watchLog(DoorCameraHandler.class);
+        LogWatch servletLog = watchLog(Servlet.class);
+        startCamera(DoorCameraHandlerTest::sendFramesForever);
         startServer();
         HttpResponse<InputStream> response = sendStreamRequest("", HttpResponse.BodyHandlers.ofInputStream());
         try (InputStream body = response.body()) {
             Assert.assertEquals(FRAME.length, body.readNBytes(FRAME.length).length);
         }
         Assert.assertTrue("the camera lost its client", cameraConnectionClosed.await(5, TimeUnit.SECONDS));
+        Assert.assertTrue("the handler saw the page leave", handlerLog.waitFor("DEBUG Door camera stream: the page is gone"));
+        Assert.assertEquals(List.of(), handlerLog.lines("WARN"));
+        Assert.assertEquals(List.of(), servletLog.lines("ERROR"));
     }
 
     @Test
@@ -245,18 +297,54 @@ public class DoorCameraHandlerTest {
 
     @Test
     public void cameraErrorGives502() throws Exception {
-        startCamera(503, out -> {
-        });
+        cameraStatus.set(503);
+        startCamera(DoorCameraHandlerTest::sendThreeFrames);
         startServer();
         Assert.assertEquals(502, sendStreamRequest("", HttpResponse.BodyHandlers.discarding()).statusCode());
+    }
+
+    /** The stream comes from the address that is set, wherever the camera points to. */
+    @Test
+    public void redirectOfTheCameraIsNotFollowed() throws Exception {
+        cameraStatus.set(302);
+        startCamera(DoorCameraHandlerTest::sendThreeFrames);
+        startServer();
+        Assert.assertEquals(502, sendStreamRequest("", HttpResponse.BodyHandlers.discarding()).statusCode());
+        Assert.assertEquals(List.of("GET /stream"), cameraRequests);
+    }
+
+    /** A page asks again every few seconds while the camera is down: only the changes are warned about. */
+    @Test
+    public void cameraFailureIsLoggedOnce() throws Exception {
+        LogWatch log = watchLog(DoorCameraHandler.class);
+        cameraStatus.set(503);
+        startCamera(DoorCameraHandlerTest::sendThreeFrames);
+        startServer();
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals(502, sendStreamRequest("", HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+        Assert.assertEquals(List.of("WARN Door camera stream: no answer of the camera: java.io.IOException: HTTP status 503"),
+                log.lines("WARN"));
+        Assert.assertEquals(List.of(), log.lines("INFO"));
+
+        cameraStatus.set(200);
+        for (int i = 0; i < 2; i++) {
+            Assert.assertEquals(200, sendStreamRequest("", HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+        Assert.assertEquals(List.of("INFO Door camera stream: the camera sends again"), log.lines("INFO"));
+
+        cameraStatus.set(503);
+        Assert.assertEquals(502, sendStreamRequest("", HttpResponse.BodyHandlers.discarding()).statusCode());
+        Assert.assertEquals(2, log.lines("WARN").size());
     }
 
     /** A camera that keeps the connection and sends nothing must not hold the page for ever. */
     @Test
     public void silentCameraEndsTheStream() throws Exception {
-        cameraReadTimeout = Duration.ofMillis(300);
+        LogWatch log = watchLog(DoorCameraHandler.class);
+        cameraReadTimeout = Duration.ofSeconds(1);
         CountDownLatch pageDone = new CountDownLatch(1);
-        startCamera(200, out -> {
+        startCamera(out -> {
             out.write(FRAME);
             out.flush();
             pageDone.await();
@@ -268,17 +356,26 @@ public class DoorCameraHandlerTest {
         HttpResponse<byte[]> response = HttpClient.newHttpClient()
                 .sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).get(5, TimeUnit.SECONDS);
         Assert.assertArrayEquals(FRAME, response.body());
+        Assert.assertEquals(List.of("WARN Door camera stream: the camera stopped: java.net.SocketTimeoutException: Read timed out"),
+                log.lines("WARN"));
         pageDone.countDown();
         Assert.assertTrue("the camera lost its client", cameraConnectionClosed.await(5, TimeUnit.SECONDS));
     }
 
     @Test
     public void streamIsGetOnly() throws Exception {
-        startCamera(200, DoorCameraHandlerTest::sendFramesForever);
+        startCamera(DoorCameraHandlerTest::sendFramesForever);
         startServer();
         Assert.assertEquals(405, send(HttpClient.newHttpClient(), "POST", "/stream").statusCode());
         Assert.assertEquals(404, send(HttpClient.newHttpClient(), "GET", "/stream/x").statusCode());
         Assert.assertEquals(List.of(), cameraRequests);
+    }
+
+    private static void sendThreeFrames(OutputStream out) throws IOException {
+        for (int i = 0; i < 3; i++) {
+            out.write(FRAME);
+            out.flush();
+        }
     }
 
     private static void sendFramesForever(OutputStream out) throws IOException, InterruptedException {
@@ -289,19 +386,24 @@ public class DoorCameraHandlerTest {
         }
     }
 
-    /** A camera on a local port: answers /stream with the status and the body. */
-    private void startCamera(int status, CameraBody body) throws IOException {
+    /** A camera on a local port: answers /stream with cameraStatus and the body. */
+    private void startCamera(CameraBody body) throws IOException {
         camera = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         camera.setExecutor(cameraExecutor);
-        camera.createContext("/stream", exchange -> serveCamera(exchange, status, body));
+        camera.createContext("/stream", exchange -> serveCamera(exchange, body));
+        camera.createContext("/elsewhere", exchange -> serveCamera(exchange, body));
         camera.start();
         cameraUrl = "http://localhost:" + camera.getAddress().getPort() + "/stream";
     }
 
-    private void serveCamera(HttpExchange exchange, int status, CameraBody body) {
+    private void serveCamera(HttpExchange exchange, CameraBody body) {
         cameraRequests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
         try (exchange) {
+            int status = "/elsewhere".equals(exchange.getRequestURI().getPath()) ? 200 : cameraStatus.get();
             exchange.getResponseHeaders().add("Content-Type", CAMERA_CONTENT_TYPE);
+            if (status == 302) {
+                exchange.getResponseHeaders().add("Location", "/elsewhere");
+            }
             exchange.sendResponseHeaders(status, 0);
             body.send(exchange.getResponseBody());
         } catch (IOException e) {

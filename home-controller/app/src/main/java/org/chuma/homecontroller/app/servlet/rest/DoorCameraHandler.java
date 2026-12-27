@@ -5,8 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.MalformedURLException;
 import java.net.Proxy;
 import java.net.URI;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
@@ -40,10 +42,10 @@ public class DoorCameraHandler implements Handler {
 
     private final DoorCameraController controller;
     private final Action doorOpener;
-    private final String cameraStreamUrl;
+    private final URL cameraStreamUrl;
     private final int connectTimeoutMs;
     private final int readTimeoutMs;
-    // the camera did not answer the last time; a page asks again every 2 s, so only the change is logged
+    // the last connection got no picture; a page asks again every few seconds, so only the change is logged
     private final AtomicBoolean cameraDown = new AtomicBoolean();
 
     /**
@@ -61,7 +63,11 @@ public class DoorCameraHandler implements Handler {
                       Duration connectTimeout, Duration readTimeout) {
         this.controller = controller;
         this.doorOpener = doorOpener;
-        this.cameraStreamUrl = cameraStreamUrl;
+        try {
+            this.cameraStreamUrl = URI.create(cameraStreamUrl).toURL();
+        } catch (MalformedURLException e) {
+            throw new IllegalArgumentException("Invalid camera stream address " + cameraStreamUrl, e);
+        }
         this.connectTimeoutMs = (int) connectTimeout.toMillis();
         this.readTimeoutMs = (int) readTimeout.toMillis();
     }
@@ -86,6 +92,8 @@ public class DoorCameraHandler implements Handler {
         if (status == HttpServletResponse.SC_OK) {
             byte[] body = stateJson(controller.getState()).getBytes(StandardCharsets.UTF_8);
             response.setContentType(PhotoFrameHandler.JSON);
+            // read also by a console that is served from another address
+            response.setHeader("Access-Control-Allow-Origin", "*");
             response.setHeader("Cache-Control", PhotoFrameHandler.NO_CACHE);
             response.setContentLength(body.length);
             response.getOutputStream().write(body);
@@ -129,9 +137,10 @@ public class DoorCameraHandler implements Handler {
             InputStream in;
             String contentType;
             try {
-                camera = (HttpURLConnection) URI.create(cameraStreamUrl).toURL().openConnection(Proxy.NO_PROXY);
+                camera = (HttpURLConnection) cameraStreamUrl.openConnection(Proxy.NO_PROXY);
                 camera.setConnectTimeout(connectTimeoutMs);
                 camera.setReadTimeout(readTimeoutMs);
+                camera.setInstanceFollowRedirects(false);
                 int status = camera.getResponseCode();
                 if (status != HttpURLConnection.HTTP_OK) {
                     throw new IOException("HTTP status " + status);
@@ -139,16 +148,9 @@ public class DoorCameraHandler implements Handler {
                 in = camera.getInputStream();
                 contentType = camera.getContentType();
             } catch (IOException e) {
-                if (cameraDown.compareAndSet(false, true)) {
-                    log.warn("Door camera stream: no answer of the camera: {}", e.toString());
-                } else {
-                    log.debug("Door camera stream: still no answer of the camera: {}", e.toString());
-                }
+                logCameraFailure("no answer of the camera", e);
                 response.sendError(HttpServletResponse.SC_BAD_GATEWAY);
                 return;
-            }
-            if (cameraDown.compareAndSet(true, false)) {
-                log.info("Door camera stream: the camera answers again");
             }
             response.setContentType(contentType);
             response.setHeader("Cache-Control", PhotoFrameHandler.NO_CACHE);
@@ -167,22 +169,34 @@ public class DoorCameraHandler implements Handler {
      *
      * @throws IOException the page is gone
      */
-    private static void copyStream(InputStream in, OutputStream out) throws IOException {
+    private void copyStream(InputStream in, OutputStream out) throws IOException {
         byte[] buffer = new byte[BUFFER_SIZE];
         while (true) {
             int length;
             try {
                 length = in.read(buffer);
             } catch (IOException e) {
-                log.warn("Door camera stream: the camera stopped: {}", e.toString());
+                logCameraFailure("the camera stopped", e);
                 return;
             }
             if (length < 0) {
                 log.debug("Door camera stream: ended by the camera");
                 return;
             }
+            if (cameraDown.compareAndSet(true, false)) {
+                log.info("Door camera stream: the camera sends again");
+            }
             out.write(buffer, 0, length);
             out.flush();
+        }
+    }
+
+    /** A WARN for the first failure after a connection that got a picture, DEBUG for those that follow. */
+    private void logCameraFailure(String what, IOException e) {
+        if (cameraDown.compareAndSet(false, true)) {
+            log.warn("Door camera stream: {}: {}", what, e.toString());
+        } else {
+            log.debug("Door camera stream: still failing, {}: {}", what, e.toString());
         }
     }
 

@@ -289,8 +289,8 @@ where the camera Pi is not reachable, and the stream is on the same server as th
 - Each request opens its own connection to the camera (connect timeout 2 s). The content
   type of the camera is passed on, and every piece that was read is sent at once, so no frame
   waits in a buffer.
-- A camera that does not answer, or answers with another status than 200: `502`. The page
-  shows "Kamera nedostupná" and tries again.
+- A camera that does not answer, or answers with another status than 200 (a redirect is not
+  followed): `502`. The page shows "Kamera nedostupná" and tries again.
 - A camera that sends nothing for 5 s ends the stream; the next connection of the page then
   fails or gets pictures again.
 - A page that is gone (it drops a connection every 5 s by design) ends the request and closes
@@ -301,6 +301,11 @@ where the camera Pi is not reachable, and the stream is on the same server as th
   frame. The console stops its status requests while its view is shown.
 - Not measured yet: the delay the hop adds on the tablet (estimate 1 to 10 ms, both Pis are
   on wired Ethernet), and the stream on a phone over the VPN (about 5 Mbit/s per viewer).
+- The estimate holds only for a viewer whose link is faster than the stream. On a slower
+  link (a phone over the VPN, the tablet on weak Wi-Fi in daylight) the frames wait in the
+  buffers of two connections instead of one, so the picture can fall behind and jump back to
+  now with each new connection, every 5 s. If that shows, the answer is a snapshot mode
+  (todo 018, decision 4) or dropping frames here.
 
 ### REST and web socket
 
@@ -308,7 +313,7 @@ where the camera Pi is not reachable, and the stream is on the same server as th
 
 | Request | Answer |
 | --- | --- |
-| `GET` | the state, as in the web socket message |
+| `GET` | the state, as in the web socket message; with `Access-Control-Allow-Origin: *`, so a console served from another address (`default.backed.url`) finds the camera too |
 | `GET /stream` | the camera stream, see [Stream through home-controller](#stream-through-home-controller); `502` when the camera does not answer |
 | `POST /home` | ends the view and mutes the entrance PIR, 204; the page sends it only for a view shown by home-controller |
 | `POST /open` | runs the door opener and holds the view for 30 s, 204 |
@@ -364,14 +369,15 @@ The stream:
 
 ```
 WARN  Door camera stream: no answer of the camera: java.net.ConnectException: Connection refused
-INFO  Door camera stream: the camera answers again
 WARN  Door camera stream: the camera stopped: java.net.SocketTimeoutException: Read timed out
+INFO  Door camera stream: the camera sends again
 ```
 
-`no answer` is logged once, when a request fails after one that worked, as a page asks again
-every 2 s; the requests that fail after it are DEBUG, and so is a page that is gone. `the
-camera stopped` (silent for 5 s, or the connection broke) comes once per connection. No line
-says that somebody watches.
+`no answer` (no connection, or another status than 200) and `the camera stopped` (silent for
+5 s, or the connection broke) are a WARN only for the first failure after a connection that
+got data, as a page asks again every few seconds; the failures that follow are DEBUG
+(`still failing, …`), until `the camera sends again`. A page that is gone is DEBUG too. No
+line says that somebody watches.
 
 ### Tests
 
@@ -385,8 +391,9 @@ No test talks to the camera, the tablet, the bell or the door opener:
 `DoorCameraControllerTest` drives the controller with a clock; `DoorCameraHandlerTest` starts
 a local Jetty with both handlers and follows a ring over HTTP and the web socket. For the
 stream it starts a fake camera on a local port: the bytes and the content type arrive, a page
-that leaves closes the connection to the camera, a camera that is down or answers an error
-gives 502, a silent camera ends the stream. The pages have no automated test; how they were
+that leaves closes the connection to the camera and logs no error, a camera that is down or
+answers an error or a redirect gives 502, a silent camera ends the stream, a failing camera
+is warned about once. The pages have no automated test; how they were
 checked in headless Chrome is in step 4 of the plan in todo 008, in findings 3 to 5 of
 todo 012 and in step 4 of todo 018.
 
@@ -405,7 +412,8 @@ has a door camera: on a PC, on a phone, over the VPN too. Design in
 - Only the button opens the view. The console does not follow the door bell or the entrance
   PIR and has no web socket.
 - 🏠 (bottom left) closes the view, and so do 60 s without a touch (`CAMERA_SECONDS` in
-  `floorPlan.js`). There is no photos button.
+  `floorPlan.js`) and a page that gets hidden (another tab, a locked phone), so no stream
+  runs for nobody. There is no photos button.
 - 🚪 (bottom right) runs the relay of the door opener for 5 s through the servlet action
   `openDoor` (`/rest/servletActions/action?id=openDoor&action=perform`). It does not use
   `POST /rest/doorcamera/open`, which would also show the camera on the wall tablet and wake

@@ -133,6 +133,12 @@ function openCamera() {
     if (doorCamera === null) {
         doorCamera = new DoorCamera(document.getElementById('doorCamera'), {onHome: closeCamera, onOpen: openDoor});
         CAMERA_ACTIVITY_EVENTS.forEach(type => document.addEventListener(type, restartCameraTimer, {passive: true}));
+        // a page nobody looks at takes no stream
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && cameraShown) {
+                closeCamera();
+            }
+        });
     }
     cameraShown = true;
     status.pause();

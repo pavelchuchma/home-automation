@@ -1,4 +1,4 @@
-/* door camera view of the tablet shell: covers the console and the photo frame */
+/* door camera view: covers the console and the photo frame in the tablet shell, the page in the console */
 #doorCamera[hidden],
 #doorCamera .message[hidden] {
     display: none;

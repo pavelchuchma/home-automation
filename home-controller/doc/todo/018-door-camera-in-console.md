@@ -10,6 +10,11 @@ created: 2026-12-24
 
 # Door camera in the console, the stream through home-controller
 
+Status 2026-12-27 (after the code review): the findings of the review are worked in, see
+[Code review](#code-review-2026-12-27): 14 unit tests of `DoorCameraHandlerTest` and 60
+checks in headless Chrome pass. Open: step 7 (deploy, the check on the tablet and on the phone
+over the VPN).
+
 Status 2026-12-27: steps 1 to 6 ✅ (code, tests, pages, documentation), checked on the Mac
 only: 12 unit tests of `DoorCameraHandlerTest` and 56 checks in headless Chrome against a
 local server with a fake camera. Open: the code review and step 7 (deploy, the check on the
@@ -174,6 +179,46 @@ watch for a stuck status poll while the camera is shown.
    on the Pi stays).
 7. ⬜ Deploy only when the owner asks; the owner checks on the tablet (latency, two
    connections at the swap, 30 fps full screen) and on the phone over the VPN.
+
+## Code review (2026-12-27)
+
+Review of the implementation commit by a separate agent: all changed files and their
+neighbours read, the unit tests run, and the proxy tried in a throwaway harness (real
+`Servlet` and handler on Jetty, a fake camera, raw-socket clients). No bug that breaks the
+feature. Found correct there: a page that leaves mid-stream (DEBUG, camera connection closed
+in about 50 ms, no ERROR), a client that stops reading (thread released after the 30 s idle
+timeout of Jetty), a client that resets while the camera still answers, HEAD = 405, an
+HTTP/1.0 client, every blocking call bounded (connect 2 s, read 5 s, write 30 s).
+
+1. ⬜ **Risk: one more hop of buffering.** With a viewer slower than the stream the frames
+   wait in the buffers of two connections, so the picture can fall behind and jump back with
+   every new connection (5 s). Reasoned, not measured. Nothing changed in the code; written
+   to `doc/door-camera.md` ("Stream through home-controller") and to be looked for in step 7,
+   on the phone over the VPN and on the tablet in daylight. If it shows: snapshot mode
+   (decision 4) or dropping frames in the proxy.
+2. ✅ **Stale option description.** `default-app.properties` (shown on the options page) and
+   the header of `doorCamera.css` still spoke of the tablet. Both reworded.
+3. ✅ **A WARN per connection for a camera that accepts and stays silent**, about 10 a
+   minute per viewer, and WARN / INFO in turns. Now one flag for both failures: a WARN for
+   the first failure after a connection that got data, DEBUG after it, and the INFO
+   (`the camera sends again`) only when data arrive, not at the status 200.
+4. ✅ **The console view went on streaming on a hidden page** (a locked phone, another tab)
+   until the 60 s ran out. The view now closes when the page gets hidden.
+5. ✅ **No CORS header on the state**, so a console served from another address
+   (`default.backed.url`) found no camera. `GET /rest/doorcamera` now sends
+   `Access-Control-Allow-Origin: *`, as the other REST handlers do. The tablet shell on
+   such a host is not covered (its buttons and the web socket were never meant for it).
+6. ✅ **`sendStream` promised to throw nothing but an address that is no URI would.** Not
+   reachable (the option is checked before the handler exists); the URL is now built once in
+   the constructor.
+7. ✅ **Redirects of the camera were followed.** Turned off; a redirect is a 502.
+8. ✅ **Test gaps.** Added: a page that leaves logs "the page is gone" at DEBUG and neither
+   a WARN nor an ERROR of `Servlet`; the failing camera is warned about once, with the INFO
+   in between; a redirect is not followed. The read timeout of the silent camera test is 1 s
+   instead of 300 ms, as it also covers the wait for the headers.
+
+Checked again in headless Chrome after the fixes, with 4 more checks for the hidden page:
+60 of 60 pass.
 
 ## Later, not part of this issue
 
