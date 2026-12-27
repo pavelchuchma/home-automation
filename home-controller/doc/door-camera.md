@@ -296,15 +296,26 @@ every other page. So a page needs only the address of home-controller: it works 
 where the camera Pi is not reachable, and the stream is on the same server as the page.
 
 - Each request opens its own connection to the camera (connect timeout 2 s). The content
-  type of the camera is passed on, and every piece that was read is sent at once, so no frame
-  waits in a buffer.
+  type of the camera is passed on.
+- **A slow page gets fewer frames, not old ones.** A thread of its own ("DoorCameraStream")
+  reads the camera as fast as it sends and cuts the stream into frames (`MjpegFrameReader`:
+  the headers of a part, the picture by its `Content-Length`, and the boundary line after
+  it). It keeps only the newest frame for the page; a frame the page did not take before the
+  next one came is left out. The thread of the request sends a frame, and when that is done
+  takes the newest one. The send buffer of the connection to the page is set to 64 KB
+  (`SEND_BUFFER_SIZE`), as what waits there is old when it arrives. The first frame is
+  always sent: it holds the boundary line that opens the stream.
+- A stream that cannot be cut into frames (no `Content-Length`, as with `advance_headers=1`
+  of `ustreamer`) is passed on byte by byte as it comes, with one WARN; a slow page then sees
+  it late again.
 - A camera that does not answer, or answers with another status than 200 (a redirect is not
   followed): `502`. The page shows "Kamera nedostupná" and tries again.
 - A camera that sends nothing for 5 s ends the stream; the next connection of the page then
   fails or gets pictures again.
-- A page that is gone (it drops a connection every 5 s by design) ends the request and closes
-  the connection to the camera.
-- Each viewer holds one thread of the web server for the time of the stream.
+- A page that is gone (it drops a connection every 5 s by design) ends the request, and the
+  reading thread closes the connection to the camera with the next frame.
+- Each viewer holds one thread of the web server and one reading thread for the time of the
+  stream.
 - The stream now counts into the 6 connections a browser opens to one server: 2 streams while
   the page replaces the connection, the status requests of the console inside the tablet
   shell and the photos of the frame.
@@ -326,6 +337,30 @@ where the camera Pi is not reachable, and the stream is on the same server as th
   buffers of two connections instead of one, so the picture can fall behind and jump back to
   now with each new connection, every 5 s. If that shows, the answer is a snapshot mode
   (todo 018, decision 4) or dropping frames here.
+- Measured for a slow viewer on 2026-12-27, in the evening (the camera gave 7.7 fps; frames of
+  57 KB in the dark, 3.6 Mbit/s, and about 220 KB with the light at the entrance on,
+  13.6 Mbit/s):
+  - over the VPN address of the home Pi, from the Mac at home (the tunnel passed about
+    5 Mbit/s): with the dark picture 7.6 fps and frames 0.1 s old (0.6 s at most); with the
+    lit picture 2.8 fps and frames 1.5 to 2 s old, up to 4 s and still growing after 20 s;
+  - a reader on the LAN held to 2 Mbit/s (dark picture): frames 1.5 s old straight from the
+    camera, 4.7 s through home-controller; held to 1 Mbit/s: 3.2 s and 11 s.
+
+  So for a viewer slower than the stream home-controller made the delay about three times
+  what the camera alone gives. That was before the frames were left out.
+- Measured the same evening with the frames left out (dark picture, 7.7 fps, 3.7 Mbit/s):
+  - a viewer on the LAN at full speed: 7.7 fps and frames 10 ms old, both straight from the
+    camera and through home-controller;
+  - a reader held to 2 Mbit/s: frames 2.0 s old straight from the camera, 1.15 s through
+    home-controller (4.7 s before); held to 1 Mbit/s: 3.2 s and 2.1 s (11 s before). What is
+    left is the send buffer, the frame that is being sent and the buffer of the reader;
+  - over the VPN address (round trip 42 to 198 ms, 77 ms on average): 6.0 to 7.4 fps, frames
+    0.2 to 0.4 s old in the middle, 1.3 s at most, and not growing.
+
+  Not measured yet with the frames left out: the lit picture over the VPN, and daylight
+  (42 Mbit/s) on the tablet. A send buffer of 64 KB carries about its size per round trip,
+  so on a link with a long round trip it can hold the stream below what the link would
+  carry; frames are then left out, the picture does not fall behind.
 
 ### REST and web socket
 
@@ -365,6 +400,7 @@ would lose the connection and reconnect all day.
 | `TabletScreenController` | same | implements `DoorCameraController.Screen`: the wake and the screen off after the view |
 | `DoorCameraWebSocketHandler` | `app/.../servlet/ws/` | the state for the pages, sent on its own thread |
 | `DoorCameraHandler` | `app/.../servlet/rest/` | Home, the door opener, the state, the stream |
+| `MjpegFrameReader` | same | cuts the stream of the camera into frames that can be left out |
 | `doorCamera.js`, `doorCamera.css`, `tablet.js` | `app/src/main/resources/servlet/content/` | the camera layer; `tablet.js` switches the views and owns the socket |
 | `floorPlan.js`, `floorPlan.css` | same | the 🎥 button of the console |
 | `camera.html`, `camera.js` | same | the camera page `/camera`, registered by `PiConfigurator` only with a door camera |
@@ -392,12 +428,15 @@ The stream:
 WARN  Door camera stream: no answer of the camera: java.net.ConnectException: Connection refused
 WARN  Door camera stream: the camera stopped: java.net.SocketTimeoutException: Read timed out
 INFO  Door camera stream: the camera sends again
+WARN  Door camera stream: not cut into frames, a slow page will see it late: a part without Content-Length
 ```
 
 `no answer` (no connection, or another status than 200) and `the camera stopped` (silent for
 5 s, or the connection broke) are a WARN only for the first failure after a connection that
 got data, as a page asks again every few seconds; the failures that follow are DEBUG
-(`still failing, …`), until `the camera sends again`. A page that is gone is DEBUG too. No
+(`still failing, …`), until `the camera sends again`. `not cut into frames` is logged once
+after a start: the stream of the camera has another shape than expected and is passed on
+whole. A page that is gone is DEBUG too. No
 line says that somebody watches. The DEBUG lines are not written by the application as it
 is set up (`logback.xml` has `org.chuma.homecontroller.app` at INFO); who watched and when
 is in the journal of `ustreamer` on the camera Pi (`Registered client`).
@@ -408,7 +447,7 @@ No test talks to the camera, the tablet, the bell or the door opener:
 
 ```
 ./gradlew :extensions:test --tests "*DoorCameraControllerTest*" --tests "*TabletScreenControllerTest*"
-./gradlew :app:test --tests "*DoorCameraHandlerTest*"
+./gradlew :app:test --tests "*DoorCameraHandlerTest*" --tests "*MjpegFrameReaderTest*"
 ```
 
 `DoorCameraControllerTest` drives the controller with a clock; `DoorCameraHandlerTest` starts
@@ -416,7 +455,13 @@ a local Jetty with both handlers and follows a ring over HTTP and the web socket
 stream it starts a fake camera on a local port: the bytes and the content type arrive, a page
 that leaves closes the connection to the camera and logs no error, a camera that is down or
 answers an error or a redirect gives 502, a silent camera ends the stream, a failing camera
-is warned about once. The pages have no automated test; how they were
+is warned about once, a stream without frame lengths is passed on whole. A slow page is
+tested without a network (the buffers of the system would hide it): a camera stream of
+100 frames a second and a page that takes a tenth of it; the page gets whole frames, fewer of
+them, each one fresh when its sending starts. The test server listens on `127.0.0.1` only: a
+port it got on every address could be one that another program holds on `127.0.0.1`, and
+the requests of the test went there. `MjpegFrameReaderTest` covers the cutting. The pages
+have no automated test; how they were
 checked in headless Chrome is in step 4 of the plan in todo 008, in findings 3 to 5 of
 todo 012 and in step 4 of todo 018.
 

@@ -11,6 +11,12 @@ resolved: 2026-12-27
 
 # Door camera in the console, the stream through home-controller
 
+Status 2026-12-27 (evening, after the close): the owner found the picture slow. Measured: for
+a viewer slower than the stream the delay through home-controller was about three times that
+of the camera alone (review finding 1). ✅ Fixed the same evening on the owner's word: the
+stream is cut into frames and a slow page gets fewer frames, not old ones; deployed at 17:54.
+See review finding 1 below and "Stream through home-controller" in `doc/door-camera.md`.
+
 Status 2026-12-27 (closed): tested by the owner on the deployed application: the tablet, a
 phone, and over the VPN. Over the VPN the picture is slower, but usable. Closed, see
 [Resolution](#resolution).
@@ -241,7 +247,15 @@ in about 50 ms, no ERROR), a client that stops reading (thread released after th
 timeout of Jetty), a client that resets while the camera still answers, HEAD = 405, an
 HTTP/1.0 client, every blocking call bounded (connect 2 s, read 5 s, write 30 s).
 
-1. ❌ **Risk: one more hop of buffering.** (2026-12-27: nothing changed in the code. The
+1. ✅ **Risk: one more hop of buffering.** (2026-12-27, evening: the risk was real. A reader
+   held to 2 Mbit/s got frames 4.7 s old through home-controller and 1.5 s old from the
+   camera; over the VPN the lit picture fell 2 to 4 s behind. Done: `MjpegFrameReader` cuts
+   the stream into frames, `DoorCameraHandler` keeps only the newest one for the page and
+   sets the send buffer to 64 KB. Afterwards 1.15 s for the reader held to 2 Mbit/s, and 0.2
+   to 0.4 s over the VPN with the dark picture. Tests: `MjpegFrameReaderTest`, and
+   `slowPageGetsFewerFramesNotOldOnes` in `DoorCameraHandlerTest`. Not checked yet: the lit
+   picture over the VPN and daylight on the tablet.)
+   (Earlier the same day, ❌: nothing changed in the code. The
    owner tested the tablet, a phone and the VPN: over the VPN the picture is slower but
    usable, so no snapshot mode for now. It stays described as a known limit in
    `doc/door-camera.md`.) With a viewer slower than the stream the frames

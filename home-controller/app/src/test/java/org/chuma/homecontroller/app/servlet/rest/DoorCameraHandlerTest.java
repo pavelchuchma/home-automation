@@ -1,5 +1,7 @@
 package org.chuma.homecontroller.app.servlet.rest;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletionStage;
@@ -51,6 +54,7 @@ import org.chuma.homecontroller.extensions.external.tablet.DoorCameraController.
 public class DoorCameraHandlerTest {
     private static final String STREAM_URL = "http://192.0.2.20:8080/stream";
     private static final String STREAM_PATH = "/rest/doorcamera/stream";
+    private static final String LOCAL_ADDRESS = "127.0.0.1";
     private static final String CAMERA_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=frame";
     private static final byte[] FRAME = ("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n"
             + "JPEG\r\n").getBytes(StandardCharsets.US_ASCII);
@@ -362,6 +366,55 @@ public class DoorCameraHandlerTest {
         Assert.assertTrue("the camera lost its client", cameraConnectionClosed.await(5, TimeUnit.SECONDS));
     }
 
+    /**
+     * The camera sends 100 frames a second, the page takes a tenth of that. It must get whole frames, fewer of
+     * them, and each one fresh when its sending starts.
+     */
+    @Test
+    public void slowPageGetsFewerFramesNotOldOnes() throws Exception {
+        FrameSource camera = new FrameSource(20_000, 10);
+        SlowPage page = new SlowPage(200_000, Duration.ofSeconds(2), camera);
+        CountDownLatch cameraClosed = new CountDownLatch(1);
+        Assert.assertThrows(IOException.class, () -> fakeHandler().passOn(camera, cameraClosed::countDown, page));
+        Assert.assertTrue("the camera connection is closed", cameraClosed.await(5, TimeUnit.SECONDS));
+
+        MjpegFrameReader frames = new MjpegFrameReader(new ByteArrayInputStream(page.received.toByteArray()));
+        List<Integer> numbers = new ArrayList<>();
+        byte[] frame;
+        while ((frame = frames.readFrame()) != null) {
+            numbers.add(camera.checkFrame(frame));
+        }
+        Assert.assertEquals("the stream starts with the first frame", 1, (int) numbers.get(0));
+        for (int i = 1; i < numbers.size(); i++) {
+            Assert.assertTrue("in order: " + numbers, numbers.get(i) > numbers.get(i - 1));
+        }
+        int last = numbers.get(numbers.size() - 1);
+        Assert.assertTrue("the camera was read at its speed: " + numbers, last > 100);
+        Assert.assertTrue("most frames were left out: " + numbers, numbers.size() < last / 3);
+        Assert.assertTrue("frames behind the camera when their sending started: " + page.behind,
+                page.behind.stream().skip(1).allMatch(behind -> behind <= 5));
+    }
+
+    /** A stream without frame lengths cannot be thinned: it is passed on as it comes, with one warning. */
+    @Test
+    public void streamWithoutFrameLengthsIsPassedOnWhole() throws Exception {
+        LogWatch log = watchLog(DoorCameraHandler.class);
+        String part = "--frame\r\nContent-Type: image/jpeg\r\n\r\nJPEG\r\n";
+        startCamera(out -> {
+            for (int i = 0; i < 3; i++) {
+                out.write(part.getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            }
+        });
+        startServer();
+        for (int i = 0; i < 2; i++) {
+            HttpResponse<byte[]> response = sendStreamRequest("", HttpResponse.BodyHandlers.ofByteArray());
+            Assert.assertEquals(part.repeat(3), new String(response.body(), StandardCharsets.US_ASCII));
+        }
+        Assert.assertEquals(List.of("WARN Door camera stream: not cut into frames, a slow page will see it late: "
+                + "a part without Content-Length"), log.lines("WARN"));
+    }
+
     @Test
     public void streamIsGetOnly() throws Exception {
         startCamera(DoorCameraHandlerTest::sendFramesForever);
@@ -371,10 +424,12 @@ public class DoorCameraHandlerTest {
         Assert.assertEquals(List.of(), cameraRequests);
     }
 
-    private static void sendThreeFrames(OutputStream out) throws IOException {
+    /** Slowly enough for a page to take every frame. */
+    private static void sendThreeFrames(OutputStream out) throws IOException, InterruptedException {
         for (int i = 0; i < 3; i++) {
             out.write(FRAME);
             out.flush();
+            Thread.sleep(100);
         }
     }
 
@@ -383,6 +438,109 @@ public class DoorCameraHandlerTest {
             out.write(FRAME);
             out.flush();
             Thread.sleep(10);
+        }
+    }
+
+    /** A camera stream without a network: numbered frames, one every few milliseconds. */
+    private static class FrameSource extends InputStream {
+        private final int pictureLength;
+        private final int periodMs;
+        private final long start = System.nanoTime();
+        private volatile int number;
+        private byte[] frame = "--frame\r\n".getBytes(StandardCharsets.US_ASCII);
+        private int position;
+
+        FrameSource(int pictureLength, int periodMs) {
+            this.pictureLength = pictureLength;
+            this.periodMs = periodMs;
+        }
+
+        int sent() {
+            return number;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            read(one, 0, 1);
+            return one[0] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (position == frame.length) {
+                number++;
+                long wait = start + TimeUnit.MILLISECONDS.toNanos((long) number * periodMs) - System.nanoTime();
+                try {
+                    TimeUnit.NANOSECONDS.sleep(Math.max(0, wait));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+                byte[] picture = new byte[pictureLength];
+                Arrays.fill(picture, (byte) number);
+                byte[] numberText = String.format("%08d", number).getBytes(StandardCharsets.US_ASCII);
+                System.arraycopy(numberText, 0, picture, 0, numberText.length);
+                String headers = "Content-Type: image/jpeg\r\nContent-Length: " + pictureLength + "\r\n\r\n";
+                frame = (headers + new String(picture, StandardCharsets.ISO_8859_1) + "\r\n--frame\r\n")
+                        .getBytes(StandardCharsets.ISO_8859_1);
+                position = 0;
+            }
+            int count = Math.min(length, frame.length - position);
+            System.arraycopy(frame, position, buffer, offset, count);
+            position += count;
+            return count;
+        }
+
+        /**
+         * @return the number of a frame, after a check that the frame is whole
+         */
+        int checkFrame(byte[] frame) {
+            String text = new String(frame, StandardCharsets.ISO_8859_1);
+            int pictureStart = text.indexOf("\r\n\r\n") + 4;
+            int frameNumber = Integer.parseInt(text.substring(pictureStart, pictureStart + 8));
+            for (int i = pictureStart + 8; i < pictureStart + pictureLength; i++) {
+                Assert.assertEquals("picture " + frameNumber + " is whole", (byte) frameNumber, frame[i]);
+            }
+            Assert.assertEquals("\r\n--frame\r\n", text.substring(pictureStart + pictureLength));
+            return frameNumber;
+        }
+    }
+
+    /** A page on a slow link: takes a given number of bytes a second, and is gone after a time. */
+    private static class SlowPage extends OutputStream {
+        final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        // for every frame: how many newer frames the camera had sent when the sending of this one started
+        final List<Integer> behind = new ArrayList<>();
+        private final long bytesPerSecond;
+        private final long end;
+        private final FrameSource camera;
+
+        SlowPage(long bytesPerSecond, Duration time, FrameSource camera) {
+            this.bytesPerSecond = bytesPerSecond;
+            this.end = System.nanoTime() + time.toNanos();
+            this.camera = camera;
+        }
+
+        @Override
+        public void write(int value) throws IOException {
+            write(new byte[]{(byte) value}, 0, 1);
+        }
+
+        @Override
+        public void write(byte[] piece, int offset, int length) throws IOException {
+            if (System.nanoTime() > end) {
+                throw new IOException("the page is gone");
+            }
+            int sentBefore = camera.sent();
+            try {
+                TimeUnit.NANOSECONDS.sleep(length * 1_000_000_000L / bytesPerSecond);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException(e);
+            }
+            received.write(piece, offset, length);
+            behind.add(sentBefore - camera.checkFrame(Arrays.copyOfRange(piece, offset, offset + length)));
         }
     }
 
@@ -430,8 +588,12 @@ public class DoorCameraHandlerTest {
                         DoorCameraHandler.CONNECT_TIMEOUT, cameraReadTimeout));
         List<WebSocketHandler> wsHandlers = List.of(new DoorCameraWebSocketHandler(controller, pingPeriod));
         server = Servlet.createServer(new Servlet(handlers, "/", wsHandlers), 0);
+        // on this address only: a port taken on every address may be one that another program holds on 127.0.0.1,
+        // and the requests would go there
+        ServerConnector connector = (ServerConnector) server.getConnectors()[0];
+        connector.setHost(LOCAL_ADDRESS);
         server.start();
-        address = "localhost:" + ((ServerConnector) server.getConnectors()[0]).getLocalPort();
+        address = LOCAL_ADDRESS + ":" + connector.getLocalPort();
     }
 
     private HttpResponse<String> send(HttpClient client, String method, String subPath) throws Exception {
