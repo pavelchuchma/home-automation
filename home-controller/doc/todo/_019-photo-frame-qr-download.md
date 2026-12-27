@@ -2,13 +2,17 @@
 id: 019
 title: Photo frame, QR code with a download link of the photo on the screen
 type: enhancement
-status: in-testing
+status: done
 priority: low
 component: app
 created: 2026-12-25
+resolved: 2026-12-27
 ---
 
 # Photo frame: QR code with a download link of the photo on the screen
+
+Status 2026-12-27 (closed): tested by the owner on the deployed application, with an Android
+phone. An iPhone was not tried. Closed, see [Resolution](#resolution).
 
 Status 2026-12-25 (afternoon): deployed to the Pi, the tablet page reloaded. On the Pi a
 link was made and its original downloaded from the Mac, with the headers for Android and
@@ -190,7 +194,7 @@ the home network is fine.
 4. ✅ `doc/photo-frame.md`: the button, the two requests in the REST table, the log lines,
    the tests.
    2026-12-25: done, section "Download to a phone"; `CLAUDE.md` names it.
-5. ⏳ Deploy and the checks below.
+5. ✅ Deploy and the checks below.
    2026-12-25: deployed with `deploy-pi.sh`, twice (the second time with the IPv6 fix); no
    light was on. The log of the start holds only ERROR lines of kinds that earlier starts
    have too (a node without an answer to the build time request, Robonect). On the Pi:
@@ -199,10 +203,14 @@ the home network is fine.
    whole (0.3 MB, a JPEG) with `attachment` for an Android `User-Agent` and `inline` for an
    iPhone one; an unknown id answers 404. The tablet page was reloaded over FreeKiosk
    (`show_page.py`). Still open: the list below, all of it needs the tablet or a phone.
+   2026-12-27: tested by the owner, without an iPhone; the issue is closed.
 
 No test touches the tablet or the photo disks.
 
 ## To check on the devices
+
+2026-12-27: the owner reported the feature as tested, without a result for each point. The
+list stays as it was written; the iPhone was not tried and no download time was noted.
 
 - The 📲 glyph on the tablet (Android 11 WebView).
 - The code scanned from the usual distance, also with a bright photo behind the panel.
@@ -214,7 +222,23 @@ No test touches the tablet or the photo disks.
   choose another folder. The gallery shows that folder as an album. iPhone not tried yet.
 - Time from the press to the end of the download with the disk spun down.
 
+## Resolution
+
+Closed on 2026-12-27.
+
+- 📲 on the photo frame shows a QR code with a link to the original of the photo;
+  `POST /rest/photoframe/share` makes the link and `GET /rest/photoframe/original/…` sends
+  the file, found by `PhotoIndex`.
+- Commit: `f4d83c1`.
+- Tests: `PhotoIndexTest`, `PhotoFrameDownloadTest`, `PhotoIdTest` in `test_photo_frame.py`.
+- Tested by the owner on the deployed application; on Android the file ends in `Download`.
+- Not verified: an iPhone (only the `inline` header for its `User-Agent` was checked), and
+  the time of a download with the disk spun down (not recorded).
+- Documentation: `doc/photo-frame.md` ("Download to a phone").
+
 ## Questions for the owner
+
+2026-12-25: all answered, see "Proposed decisions".
 
 1. The original, or is the resized photo (1920 × 1200) enough? Proposed: the original.
 2. Which phones will scan the code, Android only or iPhones too? It decides `attachment`

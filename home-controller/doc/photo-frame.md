@@ -5,7 +5,7 @@ how home-controller turns the tablet screen off and on by presence, and how to r
 the log. The door camera view of the same page is in [door-camera.md](door-camera.md).
 Design, decisions and the history of the implementation in
 `doc/todo/008-photo-frame.md`; the download of a photo to a phone in
-`doc/todo/019-photo-frame-qr-download.md`, the rotation in `doc/todo/020-photo-frame-rotate.md`. The tablet itself (FreeKiosk, its REST API, the device)
+`doc/todo/_019-photo-frame-qr-download.md`, the rotation in `doc/todo/020-photo-frame-rotate.md`. The tablet itself (FreeKiosk, its REST API, the device)
 is described in `../tablet/README.md` at the repo root; installation on the Pi in
 `../RaspberryPI/Install.md` §16.
 
@@ -302,7 +302,7 @@ slideshow and in the day view. A phone on the home network scans it and gets the
 - `GET /original/…` sends the file under its original name: as a download
   (`Content-Disposition: attachment`), but shown in the browser (`inline`) for an iPhone or
   iPad, where a shown photo can be saved to the gallery by a long press and a download
-  would end in Files. A file that is gone, or a name that is not UTF-8, answers 404.
+  would end in Files (not tried on an iPhone yet). A file that is gone, or a name that is not UTF-8, answers 404.
 - The path of an original comes from the index only, never from the request: a photo
   outside the included folders, or a blocked one, cannot be read. The link has no time
   limit and needs no login, like the rest of the application: whoever is on the home
