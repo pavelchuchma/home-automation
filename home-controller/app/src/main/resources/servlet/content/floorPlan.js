@@ -1,7 +1,15 @@
-// landscape layout: all floors side by side fitted to the window height, tools and widgets in columns
+// landscape layout: all floors and the tools side by side fitted to the window height, the widgets in columns
+// enlarged to fill the rest of the window
 let wideView = false;
-// page margins above and below the plan in the wide view
-const PLAN_VERTICAL_MARGIN = 16;
+// page margins above and below the content in the wide view
+const WIDE_VERTICAL_MARGIN = 16;
+// size of a widget, see AdditionalSvgToolItem, and of the tablet buttons, see floorPlan.css
+const WIDGET_WIDTH = 110;
+const TABLET_BUTTONS_HEIGHT = 50;
+// the widgets of the wide view are never enlarged above this
+const WIDGET_MAX_SCALE = 2.5;
+// wide view: heights of the widgets and the tablet buttons at their own size, by column
+let widgetColumnHeights = [];
 // shown floors, each {floor, svg, image, items}
 let plans = [];
 let status;
@@ -16,8 +24,11 @@ window.onload = function () {
     try {
         wideView = isWideViewAllowed() && window.innerWidth > window.innerHeight;
         document.body.classList.toggle('wide', wideView);
-        toolbar = new Toolbar('toolsContainer', wideView);
+        toolbar = new Toolbar('toolsContainer');
         toolbar.createMenuIcon('/nodes');
+        if (wideView) {
+            fitToWindowHeight(toolbar.svg, toolbar.width, toolbar.height);
+        }
 
         const loaded = [];
         for (const imageSrc of getFloorImages()) {
@@ -28,23 +39,47 @@ window.onload = function () {
         }
         // the default view shows one floor and switches it by the stairs
         const floors = wideView ? [...floorImages.keys()] : [0];
-        Promise.all(floors.map(floor => loaded[floor])).then(() => onLoadContinue(floors));
+        Promise.all(floors.map(floor => loaded[floor])).then(whenLaidOut).then(() => onLoadContinue(floors));
     } catch (e) {
         printException(e);
     }
 };
 
+/**
+ * Resolves once the page has a layout. The tablet shell can hide the console while it loads, and a hidden page
+ * has no sizes to measure: texts would be misplaced and the widgets scaled wrong.
+ */
+function whenLaidOut() {
+    if (document.body.clientWidth > 0) {
+        return Promise.resolve();
+    }
+    return new Promise(resolve => {
+        const observer = new ResizeObserver(() => {
+            if (document.body.clientWidth > 0) {
+                observer.disconnect();
+                resolve();
+            }
+        });
+        observer.observe(document.body);
+    });
+}
+
+/** Wide view: shrinks an SVG of the given size to the window height; it never grows above that size. */
+function fitToWindowHeight(svg, width, height) {
+    svg.css('width', `min(${width}px, calc((100vh - ${WIDE_VERTICAL_MARGIN}px) * ${width / height}))`);
+}
+
 function createPlan(floor) {
     const floorImage = floorImages[floor];
     const width = floorImage.naturalWidth;
     const height = floorImage.naturalHeight;
-    // never above the natural image size: fits the window height in the wide view, the width left next to the
-    // toolbar otherwise
-    const fitWidth = wideView
-        ? `calc((100vh - ${PLAN_VERTICAL_MARGIN}px) * ${width / height})`
-        : 'calc(100vw - 150px)';
-    const svg = SVG().addTo('#planContainer').viewbox(0, 0, width, height)
-        .css('width', `min(${width}px, ${fitWidth})`);
+    const svg = SVG().addTo('#planContainer').viewbox(0, 0, width, height);
+    if (wideView) {
+        fitToWindowHeight(svg, width, height);
+    } else {
+        // never above the natural image size: fits the width left next to the toolbar
+        svg.css('width', `min(${width}px, calc(100vw - 150px))`);
+    }
     svg.addClass('floorPlan');
     const plan = {floor, svg, image: svg.image(floorImage.src).size(width, height), items: svg.group()};
     svg.on('click', event => onPlanClick(event, plan));
@@ -55,16 +90,8 @@ function onLoadContinue(floors) {
     try {
         plans = floors.map(floor => createPlan(floor));
 
-        const widgetTable = document.getElementById(wideView ? 'widgetTable' : 'toolbarTable');
         const additionalToolbars = getAdditionalToolbars();
-        for (const additionalToolbar of additionalToolbars) {
-            let tr = document.createElement('tr');
-            let td = document.createElement('td');
-            widgetTable.appendChild(tr).appendChild(td)
-            td.id = 'td-' + additionalToolbar.canvasId;
-            additionalToolbar.onCanvasCreated();
-        }
-        addTabletButtons(widgetTable);
+        createWidgets(additionalToolbars);
         findDoorCamera();
 
         status = new Status('/rest/all/status', 750, function () {
@@ -77,12 +104,75 @@ function onLoadContinue(floors) {
 }
 
 /**
+ * Widgets and the tablet buttons below them: in rows below the tools, or in the wide view in the columns given by
+ * the configuration, next to the tools.
+ */
+function createWidgets(widgets) {
+    if (!wideView) {
+        const table = document.getElementById('toolbarTable');
+        const addRow = () => table.appendChild(document.createElement('tr')).appendChild(document.createElement('td'));
+        for (const widget of widgets) {
+            addRow().id = 'td-' + widget.canvasId;
+            widget.onCanvasCreated();
+        }
+        addTabletButtons(addRow());
+        return;
+    }
+
+    const columnIds = getWideWidgetColumns();
+    const columns = columnIds.map(ids => ids.map(id => widgets.find(widget => widget.id === id))
+        .filter(widget => widget !== undefined));
+    columns.at(-1).push(...widgets.filter(widget => !columns.flat().includes(widget)));
+
+    widgetColumnHeights = [];
+    for (const columnWidgets of columns) {
+        const column = document.getElementById('widgetColumns').appendChild(document.createElement('div'));
+        column.className = 'widgetColumn';
+        for (const widget of columnWidgets) {
+            column.appendChild(document.createElement('div')).id = 'td-' + widget.canvasId;
+            widget.onCanvasCreated();
+        }
+        widgetColumnHeights.push(columnWidgets.map(widget => widget.canvasHeight));
+    }
+    addTabletButtons(document.querySelector('.widgetColumn:last-child'));
+    widgetColumnHeights.at(-1).push(TABLET_BUTTONS_HEIGHT);
+
+    layoutWidgets();
+    window.addEventListener('resize', layoutWidgets);
+    // a console resized while the tablet shell hides it is laid out when it is shown again
+    new ResizeObserver(layoutWidgets).observe(document.body);
+}
+
+/**
+ * Wide view: enlarges the widgets to fill the room right of the tools, as far as every column fits the window
+ * height. They never get smaller than their own size.
+ */
+function layoutWidgets() {
+    if (document.body.clientWidth === 0) {
+        // hidden by the tablet shell, nothing to measure
+        return;
+    }
+    const gap = parseFloat(getComputedStyle(document.body).getPropertyValue('--gap'));
+    const columnCount = widgetColumnHeights.length;
+    // right of the tools: a gap, the columns with gaps between them, the page margin
+    const freeWidth = window.innerWidth - document.getElementById('toolsContainer').getBoundingClientRect().right
+        - 2 * gap;
+    const freeHeight = window.innerHeight - WIDE_VERTICAL_MARGIN;
+
+    let scale = Math.min(WIDGET_MAX_SCALE, (freeWidth - (columnCount - 1) * gap) / (columnCount * WIDGET_WIDTH));
+    for (const heights of widgetColumnHeights) {
+        const height = heights.reduce((sum, h) => sum + h, 0);
+        scale = Math.min(scale, (freeHeight - (heights.length - 1) * gap) / height);
+    }
+    document.body.style.setProperty('--widget-scale', Math.max(1, scale));
+}
+
+/**
  * Photo frame and door camera buttons below the widgets. The photo frame one is visible only in the wall tablet
  * shell (see tablet.js), which also has the camera view there; elsewhere the camera button goes to the camera page.
  */
-function addTabletButtons(table) {
-    const buttons = table.appendChild(document.createElement('tr')).appendChild(document.createElement('td'))
-        .appendChild(document.createElement('div'));
+function addTabletButtons(parent) {
+    const buttons = parent.appendChild(document.createElement('div'));
     buttons.className = 'tabletButtons';
     const definitions = [
         {action: 'frame', label: '\u{1F4F7}', title: 'Fotky', run: shell => shell?.showFrame()},

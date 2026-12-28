@@ -7,7 +7,7 @@ td {
     height: auto;
 }
 
-/* wide view: floors, tool columns and widgets side by side with one gap between all of them */
+/* wide view: floors, tools and widget columns side by side with one gap between all of them */
 body.wide {
     --gap: 8px;
     margin: var(--gap);
@@ -30,9 +30,15 @@ body.wide #layout > tbody > tr > td + td {
 }
 
 body.wide #planContainer,
-body.wide #toolsContainer {
+body.wide #widgetColumns {
     display: flex;
     align-items: flex-start;
+    gap: var(--gap);
+}
+
+body.wide .widgetColumn {
+    display: flex;
+    flex-direction: column;
     gap: var(--gap);
 }
 
@@ -42,9 +48,15 @@ body.wide #planContainer {
     margin: 0 var(--gap);
 }
 
-body.wide #widgetTable svg {
+/* floorPlan.js fits the width of the tools to the window height and sets --widget-scale, which enlarges the widgets */
+body.wide #toolsContainer > svg,
+body.wide .widgetColumn > div > svg {
     display: block;
-    margin-bottom: var(--gap);
+    height: auto;
+}
+
+body.wide .widgetColumn > div > svg {
+    width: calc(var(--widget-scale, 1) * 110px);
 }
 
 /* photo frame button: only in the wall tablet shell (in-tablet, set by the shell); door camera button: wherever
@@ -55,19 +67,20 @@ body:not(.has-camera) .tabletButtons button[data-action="camera"] {
     display: none;
 }
 
+/* as large as the widgets above them */
 .tabletButtons {
     display: flex;
-    gap: 4px;
-    width: 110px;
+    gap: calc(var(--widget-scale, 1) * 4px);
+    width: calc(var(--widget-scale, 1) * 110px);
 }
 
 .tabletButtons button {
     flex: 1;
-    height: 50px;
+    height: calc(var(--widget-scale, 1) * 50px);
     padding: 0;
     border: 1px solid black;
     background: lightgray;
-    font-size: 28px;
+    font-size: calc(var(--widget-scale, 1) * 28px);
     line-height: 1;
     cursor: pointer;
 }

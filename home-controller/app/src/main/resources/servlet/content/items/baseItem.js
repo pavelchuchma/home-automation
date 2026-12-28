@@ -65,8 +65,9 @@ class AdditionalSvgToolItem extends BaseItem {
     }
 
     onCanvasCreated() {
-        // draw background
-        this.svg = SVG().addTo('#td-' + this.canvasId).size(this.canvasWidth, this.canvasHeight);
+        // the view box keeps the drawing coordinates when the page changes the size of the widget
+        this.svg = SVG().addTo('#td-' + this.canvasId).size(this.canvasWidth, this.canvasHeight)
+            .viewbox(0, 0, this.canvasWidth, this.canvasHeight);
         this.svg.attr('id', this.canvasId);
         const rect = this.svg.rect(this.canvasWidth, this.canvasHeight);
         rect.fill('lightgray').stroke({width: 1, color: 'black'});

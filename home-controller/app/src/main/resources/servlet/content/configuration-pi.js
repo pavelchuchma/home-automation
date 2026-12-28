@@ -4,7 +4,7 @@ function getFloorImages() {
     return ['img/1stFloor.jpg', 'img/2ndFloor.jpg'];
 }
 
-// wide view: in a window wider than tall, all floors side by side with tools and widgets in columns
+// wide view: in a window wider than tall, all floors side by side with the tools and columns of widgets
 function isWideViewAllowed() {
     return true;
 }
@@ -194,20 +194,20 @@ function getToolbarItems() {
 
         new ToolBarItem('louversUp', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, .3, 0, 50, 60)
-        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'up', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'up'),
 
         new ToolBarItem('louversOutshine', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 0, 50, 60);
-        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'outshine', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'outshine'),
 
         new ToolBarItem('louversDown', function (x, y, svg) {
             LouversItem.drawIcon(svg, x, y, 1, 1, 50, 60);
-        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'blind', 1),
+        }, [LouversItem.name, GarageItem.name, StairsItem.name], 'blind'),
 
         new ToolBarItem('valveToggle', function (x, y, svg) {
             AirValveItem.drawIcon(svg, x + 10, y - 5, 1, 'red');
             AirValveItem.drawIcon(svg, x - 10, y + 5, 0, 'green');
-        }, [AirValveItem.name, StairsItem.name], 'toggle', 1)
+        }, [AirValveItem.name, StairsItem.name], 'toggle')
     ];
 }
 
@@ -234,4 +234,12 @@ function getAdditionalToolbars() {
         new BoilerItem(),
         new RobonectItem(),
     ]
+}
+
+// wide view: ids of the widgets by column, top to bottom; a widget not named here goes to the last column
+function getWideWidgetColumns() {
+    return [
+        ['inverter', 'eprice', 'boiler'],
+        ['hvac', 'futura', 'wpump', 'robonect'],
+    ];
 }
